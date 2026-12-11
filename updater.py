@@ -8,8 +8,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.25"
-APP_TAG = "v0.25-beta.1"
+APP_VERSION = "0.26"
+APP_TAG = "v0.26-beta.1"
 REPO = "gabrielmoreno12/ccp-fiscal-releases"
 LATEST_URL = "https://api.github.com/repos/" + REPO + "/releases/latest"
 INSTALLER = "CCP_Fiscal_Setup.exe"
