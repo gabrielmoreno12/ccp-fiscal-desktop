@@ -1,4 +1,4 @@
-import os, sys, json, re, queue, threading, time, traceback, platform
+import os, sys, json, re, queue, threading, time, traceback, platform, subprocess
 from pathlib import Path
 from datetime import date, datetime, timedelta
 from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF
@@ -8,6 +8,7 @@ import credentials
 from core import run, HOSTS, valid_cnpj
 from report import money
 from batch import Control, Cancelled, parse_companies, execute
+from updater import check_latest, download_installer, APP_VERSION
 
 class Window(QMainWindow):
     def __init__(self):
@@ -18,7 +19,7 @@ class Window(QMainWindow):
         except Exception: saved={}
         try: ap=json.loads(self.appearance.read_text(encoding='utf-8'))
         except Exception: ap={}
-        self.q=queue.Queue(); self.busy=False; self.control=None; self.batch_results={}; self.failed=[]; self.batch_cfg=None; self.result=None; self.saved_cert=saved.get('cert',''); self.fields={}
+        self.q=queue.Queue(); self.update_busy=False; self.busy=False; self.control=None; self.batch_results={}; self.failed=[]; self.batch_cfg=None; self.result=None; self.saved_cert=saved.get('cert',''); self.fields={}
         central=QWidget(); self.setCentralWidget(central); outer=QHBoxLayout(central); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
         side=QFrame(); side.setObjectName('sidebar'); side.setFixedWidth(205); sl=QVBoxLayout(side); sl.setContentsMargins(16,24,16,16)
         brand=QLabel('CCP | Fiscal'); brand.setObjectName('brand'); sl.addWidget(brand); sl.addWidget(QLabel('NFS-e Downloader')); sl.addSpacing(24)
@@ -58,6 +59,7 @@ class Window(QMainWindow):
         b=QPushButton('Salvar configurações'); b.clicked.connect(self.save); fl.addRow(b); b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow(b)
         self.theme=QComboBox(); self.theme.addItems(['Claro','Escuro']); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
         self.size=QComboBox(); self.size.addItems(['9','10','12','14','16']); self.size.setCurrentText(str(ap.get('size',12))); fl.addRow('Fonte (pt)',self.size); self.theme.currentTextChanged.connect(self.apply); self.size.currentTextChanged.connect(self.apply)
+        self.update_button=QPushButton('Verificar atualizações'); self.update_button.clicked.connect(self.check_updates); fl.addRow('Atualizações',self.update_button)
         diag=QWidget(); dl=QVBoxLayout(diag); dl.setContentsMargins(24,20,24,20); self.stack.addWidget(diag); h=QLabel('Funcionamento / erros'); h.setObjectName('heading'); dl.addWidget(h); self.log=QPlainTextEdit(); self.log.setReadOnly(True); dl.addWidget(self.log,1); b=QPushButton('Exportar diagnóstico'); b.clicked.connect(self.export); dl.addWidget(b)
         batch=QWidget(); bl=QVBoxLayout(batch); bl.setContentsMargins(24,20,24,20); self.stack.addWidget(batch)
         h=QLabel('Consulta em lote'); h.setObjectName('heading'); bl.addWidget(h)
@@ -85,7 +87,55 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(4,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.22 | '+platform.system())
+        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.22 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+    def check_updates(self, silent=False):
+        if self.update_busy or self.busy:
+            if not silent:QMessageBox.information(self,'Atualizações','Finalize a consulta atual antes de verificar atualizações.')
+            return
+        self.update_busy=True; self.update_button.setEnabled(False)
+        def worker():
+            try:self.q.put(('update_check',check_latest(),silent))
+            except Exception:self.q.put(('update_error',silent))
+        threading.Thread(target=worker,daemon=True).start()
+    def on_update_check(self,info,silent):
+        self.update_busy=False; self.update_button.setEnabled(True)
+        if not info:
+            if not silent:QMessageBox.information(self,'Atualizações','Você já está na versão estável mais recente disponível.')
+            return
+        self.record('Aplicativo: atualização '+info['tag']+' disponível')
+        if self.busy:
+            self.statusBar().showMessage('Atualização disponível: '+info['tag']+'. Verifique após a consulta.',15000)
+            return
+        notes=(info.get('notes') or 'Correções e melhorias.').strip()[:700]
+        reply=QMessageBox.question(self,'Atualização disponível',
+            'Nova versão: '+info['tag']+'\nVersão atual: '+APP_VERSION+'\n\n'+notes+
+            '\n\nDeseja baixar o instalador oficial e verificar sua integridade?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if reply!=QMessageBox.StandardButton.Yes:return
+        self.update_busy=True; self.update_button.setEnabled(False)
+        self.statusBar().showMessage('Baixando atualização oficial…')
+        def worker():
+            try:
+                folder=self.base/'Atualizacoes'
+                path=download_installer(info,folder)
+                self.q.put(('update_ready',path))
+            except Exception:self.q.put(('update_error',False))
+        threading.Thread(target=worker,daemon=True).start()
+    def on_update_ready(self,path):
+        self.update_busy=False; self.update_button.setEnabled(True)
+        self.record('Aplicativo: instalador validado por SHA-256')
+        if self.busy:
+            QMessageBox.information(self,'Atualização','Instalador salvo em '+path+'; finalize a consulta antes de executar.')
+            return
+        answer=QMessageBox.question(self,'Atualização pronta',
+            'Instalador baixado e verificado por SHA-256.\n\nDeseja iniciar a instalação agora? O aplicativo será encerrado.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if answer==QMessageBox.StandardButton.Yes:
+            try:subprocess.Popen([path],cwd=str(Path(path).parent),close_fds=True)
+            except OSError:
+                self.record('Falha técnica: não foi possível executar o instalador')
+                QMessageBox.warning(self,'Atualização','Não foi possível iniciar o instalador.')
+            else:self.close()
     def navigate(self,i):
         self.stack.setCurrentIndex(i)
         for j,b in enumerate(self.nav):b.setChecked(i==j)
@@ -198,7 +248,12 @@ class Window(QMainWindow):
         while not self.q.empty():
             m=self.q.get()
             if isinstance(m,tuple):
-                if m[0]=='batch':self.batch_update(*m[1:])
+                if m[0]=='update_check':self.on_update_check(m[1],m[2])
+                elif m[0]=='update_error':
+                    self.update_busy=False; self.update_button.setEnabled(True); self.record('Falha técnica: consulta ou download de atualização')
+                    if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tente novamente.')
+                elif m[0]=='update_ready':self.on_update_ready(m[1])
+                elif m[0]=='batch':self.batch_update(*m[1:])
                 elif m[0]=='batch_done':self.batch_done(m[1])
                 elif m[0]=='report':self.result=m[1]; self.render()
                 elif m[0]=='done':
