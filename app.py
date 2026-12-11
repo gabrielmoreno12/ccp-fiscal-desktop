@@ -96,7 +96,7 @@ class Window(QMainWindow):
         self.update_busy=True; self.update_button.setEnabled(False)
         def worker():
             try:self.q.put(('update_check',check_latest(),silent))
-            except Exception:self.q.put(('update_error',silent))
+            except Exception as exc:self.q.put(('update_error',silent,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
     def on_update_check(self,info,silent):
         self.update_busy=False; self.update_button.setEnabled(True)
@@ -120,7 +120,7 @@ class Window(QMainWindow):
                 folder=self.base/'Atualizacoes'
                 path=download_installer(info,folder)
                 self.q.put(('update_ready',path))
-            except Exception:self.q.put(('update_error',False))
+            except Exception as exc:self.q.put(('update_error',False,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
     def on_update_ready(self,path):
         self.update_busy=False; self.update_button.setEnabled(True)
@@ -251,7 +251,7 @@ class Window(QMainWindow):
             if isinstance(m,tuple):
                 if m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
-                    self.update_busy=False; self.update_button.setEnabled(True); self.record('Falha técnica: consulta ou download de atualização')
+                    self.update_busy=False; self.update_button.setEnabled(True); self.record('Falha técnica: atualização | '+m[2])
                     if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tente novamente.')
                 elif m[0]=='update_ready':self.on_update_ready(m[1])
                 elif m[0]=='batch':self.batch_update(*m[1:])
