@@ -11,7 +11,7 @@ from batch import Control, Cancelled, parse_companies, execute
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.21'); self.resize(1240,820); self.setMinimumSize(850,600)
+        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.22'); self.resize(1240,820); self.setMinimumSize(850,600)
         self.base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; self.base.mkdir(parents=True,exist_ok=True)
         self.settings=self.base/'configuracoes.json'; self.appearance=self.base/'aparencia.json'; self.logfile=self.base/'diagnostico.txt'
         try: saved=credentials.load(self.settings)
@@ -25,7 +25,7 @@ class Window(QMainWindow):
         self.stack=QStackedWidget(); self.nav=[]
         for i,name in enumerate(['Consulta fiscal','Configurações','Diagnóstico','Consulta em lote']):
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav.append(b)
-        sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.21')); outer.addWidget(side); outer.addWidget(self.stack,1)
+        sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.22')); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
         form=QGridLayout(); prev=date.today().replace(day=1)-timedelta(days=1)
@@ -85,7 +85,7 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(4,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.21 | '+platform.system())
+        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.22 | '+platform.system())
     def navigate(self,i):
         self.stack.setCurrentIndex(i)
         for j,b in enumerate(self.nav):b.setChecked(i==j)
