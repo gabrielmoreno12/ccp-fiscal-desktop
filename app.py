@@ -10,6 +10,7 @@ from report import money
 from batch import Control, Cancelled, parse_companies, execute
 from updater import check_latest, download_installer, APP_VERSION
 from safety import fiscal_status, backup_settings
+from sat import probe
 
 class MoneyLabel(QLabel):
     def setText(self,value):
@@ -45,7 +46,7 @@ class BlockProgress(QProgressBar):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.27'); self.resize(1240,820); self.setMinimumSize(850,600)
+        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.28'); self.resize(1240,820); self.setMinimumSize(850,600)
         self.base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; self.base.mkdir(parents=True,exist_ok=True)
         self.settings=self.base/'configuracoes.json'; self.appearance=self.base/'aparencia.json'; self.logfile=self.base/'diagnostico.txt'
         try: saved=credentials.load(self.settings)
@@ -57,9 +58,9 @@ class Window(QMainWindow):
         side=QFrame(); side.setObjectName('sidebar'); side.setFixedWidth(205); sl=QVBoxLayout(side); sl.setContentsMargins(16,24,16,16)
         brand=QLabel('CCP | Fiscal'); brand.setObjectName('brand'); sl.addWidget(brand); sl.addWidget(QLabel('NFS-e Downloader')); sl.addSpacing(24)
         self.stack=QStackedWidget(); self.nav=[]
-        for i,name in enumerate(['Consulta fiscal','Configurações','Diagnóstico','Consulta em lote']):
+        for i,name in enumerate(['Consulta fiscal','Configurações','Diagnóstico','Consulta em lote','NF-e Comércio']):
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav.append(b)
-        self.sidebar_update=QPushButton('Atualizar app'); self.sidebar_update.clicked.connect(lambda:self.check_updates()); sl.addWidget(self.sidebar_update); self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.27')); outer.addWidget(side); outer.addWidget(self.stack,1)
+        self.sidebar_update=QPushButton('Atualizar app'); self.sidebar_update.clicked.connect(lambda:self.check_updates()); sl.addWidget(self.sidebar_update); self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.28')); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
         form=QGridLayout(); prev=date.today().replace(day=1)-timedelta(days=1)
@@ -121,7 +122,7 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(4,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.27 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+        self.build_sat(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def check_updates(self, silent=False):
         if self.update_busy or self.busy:
             if not silent:QMessageBox.information(self,'Atualizações','Finalize a consulta atual antes de verificar atualizações.')
@@ -188,6 +189,29 @@ class Window(QMainWindow):
         if col==money_col:
             item=table.item(row,col)
             if item:self.copy_money(item.text())
+    def build_sat(self):
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20)
+        self.stack.addWidget(page)
+        heading=QLabel('NF-e Comércio — SEFAZ/SC'); heading.setObjectName('heading'); layout.addWidget(heading)
+        layout.addWidget(QLabel('Beta: teste de conexão com o certificado A1 cadastrado.'))
+        self.sat_status=QLabel('Aguardando teste de conexão'); self.sat_status.setWordWrap(True); layout.addWidget(self.sat_status)
+        self.sat_go=QPushButton('Testar conexão SAT'); self.sat_go.clicked.connect(self.start_sat); layout.addWidget(self.sat_go)
+        self.sat_progress=BlockProgress(); self.sat_progress.setFixedHeight(10); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
+        tabs=QTabWidget()
+        for name in ('Entradas','Saídas'):
+            table=QTableWidget(0,6); table.setHorizontalHeaderLabels(['Número','Emissão','Empresa','CFOP','Situação','Valor']); table.setShowGrid(False); table.setAlternatingRowColors(True); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); tabs.addTab(table,name)
+        layout.addWidget(tabs,1)
+        layout.addWidget(QLabel('Consulta fiscal ainda não habilitada: aguardando validação do contrato SOAP.'))
+    def start_sat(self):
+        if self.busy or self.update_busy:return
+        cfg=self.get_config()
+        if not cfg.get('cert') or not cfg.get('password'):
+            QMessageBox.warning(self,'SAT','Configure o certificado e a senha primeiro.'); return
+        self.busy=True; self.sat_go.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show(); self.sat_status.setText('Testando conexão…')
+        def worker():
+            try:self.q.put(('sat_done',True,probe(cfg['cert'],cfg['password'])))
+            except Exception as exc:self.q.put(('sat_done',False,type(exc).__name__))
+        threading.Thread(target=worker,daemon=True).start()
     def navigate(self,i):
         self.stack.setCurrentIndex(i)
         for j,b in enumerate(self.nav):b.setChecked(i==j)
@@ -300,7 +324,11 @@ class Window(QMainWindow):
         while not self.q.empty():
             m=self.q.get()
             if isinstance(m,tuple):
-                if m[0]=='update_check':self.on_update_check(m[1],m[2])
+                if m[0]=='sat_done':
+                    self.busy=False; self.sat_go.setEnabled(True); self.sat_progress.hide()
+                    msg=('WSDL recebido. Operações: '+', '.join(m[2])) if m[1] else ('Falha no teste SAT: '+m[2])
+                    self.sat_status.setText(msg); self.record(msg)
+                elif m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
                     self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
                     if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tente novamente.')
