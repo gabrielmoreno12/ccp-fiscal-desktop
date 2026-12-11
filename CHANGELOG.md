@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 0.24 — beta
+- Linear Slate global, contraste monetário, seleção de linhas suave e progresso arredondado.
+- Mantém tema escuro e preferências locais.
+
+## 0.23 — beta
+- Valores monetários copiáveis e progresso segmentado.
+
+
 ## 0.22 — beta (em validação)
 - Build Windows no GitHub Actions e instalador EXE independente de Python.
 - Verificação de atualizações estáveis no GitHub Releases pelo aplicativo.
