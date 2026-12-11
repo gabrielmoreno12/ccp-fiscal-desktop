@@ -1,0 +1,19 @@
+CCP Fiscal Desktop 0.21 — BETA
+Extraia todos os arquivos e execute INSTALAR.bat no Windows 10/11.
+Feche a versão anterior antes de instalar. O instalador usa Python e WinGet, internet necessária.
+Configurações: certificado, senha, pasta, ambiente, NSU, tema e fonte.
+Consulta fiscal: CNPJ, mês, ano, somente consultar ou baixar XML. Filtros não alteram totais.
+Diagnóstico: histórico e exportação TXT. Núcleo fiscal 0.13 preservado.
+Interface migrada para PySide6. Sem teste real Windows/API nesta entrega.
+
+Ver PDF: copia a chave da nota e abre a consulta pública oficial. Cole a chave (Ctrl+V), conclua a validação exigida e abra o DANFSe. Não baixa automaticamente.
+
+V0.17: ícone PDF compacto; linhas canceladas em vermelho suave nos dois temas, com prioridade sobre retenções.
+
+V0.17: filtro estrito DPS/prest/CNPJ antes de gravar XML; divergencias excluidas. Credenciais recuperadas sem regravar a cada consulta. Salve explicitamente em Configuracoes.
+
+V0.18: Consulta em lote: configure período e operação na tela fiscal, cole um CNPJ por linha na aba Lote. Pausa/cancelamento cooperativos entre requisições. Repetir pendências reinicia a empresa desde NSU 0; resultados somente na sessão. Não há cache fiscal persistente. Requisições sequenciais, com timeout e retentativas. Não confundir consulta parcial com ausência de movimento.
+
+V0.19: escolha mês, ano e operação diretamente na aba Consulta em lote. Consultar e baixar XML grava os arquivos por empresa e MM-AA. A tabela mostra XMLs gravados. Repetir pendências usa o período e operação originais.
+
+V0.21: nome obtido de notas de qualquer competência do prestador, cache SQLite e, em produção, consulta pública BrasilAPI pelo CNPJ. Somente CNPJ é enviado à BrasilAPI, sem certificado ou senha. Falha cadastral não altera resultado fiscal.

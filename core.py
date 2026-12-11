@@ -1,0 +1,151 @@
+import requests, base64, gzip, re, threading, queue, json
+from pathlib import Path
+from requests_pkcs12 import Pkcs12Adapter
+from defusedxml import ElementTree as ET
+
+HOSTS={'Produção':'https://adn.nfse.gov.br','Testes':'https://adn.producaorestrita.nfse.gov.br'}
+
+def getfield(d,name,default=None):
+    return next((v for k,v in d.items() if k.lower()==name.lower()),default)
+
+def decode(s):
+    b=base64.b64decode(s,validate=True)
+    return gzip.decompress(b) if b[:2]==b'\x1f\x8b' else b
+
+def valid_cnpj(s):
+    if len(s)!=14 or len(set(s))==1:return False
+    for n,w in [(12,[5,4,3,2,9,8,7,6,5,4,3,2]),(13,[6,5,4,3,2,9,8,7,6,5,4,3,2])]:
+        r=sum(int(a)*b for a,b in zip(s,w))%11
+        if int(s[n])!=(0 if r<2 else 11-r):return False
+    return True
+
+def company_folder(name, cnpj):
+    # Windows-safe component; CNPJ prevents collisions between companies.
+    clean=re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', name or '')
+    clean=' '.join(clean.split()).strip(' .')[:100].rstrip(' .')
+    return f'{clean} - {cnpj}' if clean else cnpj
+
+def run(cfg,log,ask,control=None):
+    from tempfile import TemporaryDirectory
+    if cfg['format']=='XML':
+        with TemporaryDirectory(prefix='ccp-nfse-') as tmp:
+            return run_query(cfg,log,ask,Path(tmp),control)
+    return run_query(cfg,log,ask,None,control)
+
+def run_query(cfg,log,ask,staging,control=None):
+    from report import note, event, build_report, provider_cnpj
+    from datetime import date
+    import time
+    def checkpoint():
+        if control: control.checkpoint()
+    def wait(seconds):
+        if control: control.wait(seconds)
+        else: time.sleep(seconds)
+    host=HOSTS[cfg['env']]; cnpj=re.sub(r'\D','',cfg['cnpj']); nsu=int(cfg['nsu'])
+    year=int(cfg['year']); month=int(cfg['month']); date(year,month,1)
+    if not valid_cnpj(cnpj) or nsu<0:raise ValueError('CNPJ ou NSU inválido')
+    download=cfg['format']=='XML'
+    counts={'XML':0,'PDF oficial':0,'Falhas':0,'Fora do mês':0,'Eventos ignorados':0,'Outros prestadores':0}
+    seen=set(); complete=False; keys=[]; notes={}; events={}; nsu_start=nsu
+    with requests.Session() as s:
+        try:
+            cert_bytes=Path(cfg['cert']).read_bytes()
+            s.mount(host+'/',Pkcs12Adapter(pkcs12_data=cert_bytes,pkcs12_password=cfg['password']))
+        except ValueError:
+            raise RuntimeError('Certificado A1: senha incorreta, PFX inválido ou incompatível') from None
+        except OSError:
+            raise RuntimeError('Certificado A1: arquivo indisponível; verifique sincronização local') from None
+        log('Aplicativo: certificado carregado em nova sessão TLS')
+        for batch in range(10000):
+            checkpoint()
+            log(f'Consultando NSU {nsu} — {cfg["env"]}')
+            for attempt in range(3):
+                checkpoint()
+                try:
+                    r=s.get(f'{host}/contribuintes/DFe/{nsu}',params={'cnpjConsulta':cnpj,'lote':'true'},timeout=(10,35),allow_redirects=False)
+                    if r.status_code not in (429,500,502,503,504) or attempt==2:break
+                except requests.exceptions.SSLError:
+                    raise RuntimeError('Falha TLS: certificado ou validação do servidor') from None
+                except (requests.exceptions.ConnectionError,requests.exceptions.Timeout):
+                    if attempt==2:raise
+                log(f'Aplicativo: reconexão automática {attempt+1}/2')
+                delay=2**(attempt+1)
+                if "r" in locals() and r.status_code==429:
+                    try: delay=max(delay,int(r.headers.get("Retry-After",delay)))
+                    except ValueError: delay=max(delay,60)
+                wait(delay)
+            log(f'HTTP {r.status_code}')
+            checkpoint()
+            data=r.json()
+            if not isinstance(data,dict):raise RuntimeError('Formato de resposta inesperado')
+            errors=getfield(data,'Erros') or []; alerts=getfield(data,'Alertas') or []
+            if errors or alerts:log(str(errors or alerts))
+            docs=getfield(data,'LoteDFe',[]) or []
+            if not docs and 'E2220' in str(errors)+str(alerts):complete=True;break
+            if not r.ok:log('Consulta interrompida por erro da API.');break
+            if not docs:
+                if errors:log('Consulta interrompida por erro da API.')
+                else:complete=True
+                break
+            next_nsu=nsu
+            for doc in docs:
+                checkpoint()
+                num=str(getfield(doc,'NSU',''))
+                if not num.isdigit():raise ValueError('NSU inválido')
+                next_nsu=max(next_nsu,int(num))
+                if num in seen:continue
+                seen.add(num)
+                try:
+                    raw=getfield(doc,'ArquivoXml') or getfield(doc,'XmlGZipB64') or getfield(doc,'Xml')
+                    xml=raw.encode('utf-8') if raw.lstrip().startswith('<') else decode(raw)
+                    root=ET.fromstring(xml)
+                    if root.tag.split('}')[-1].lower()!='nfse':
+                        ev=event(root,str(getfield(doc,'ChaveAcesso','')))
+                        if ev:events.setdefault(ev[0],set()).add(ev[1])
+                        else:counts['Eventos ignorados']+=1
+                        continue
+                    info=root.find('.//{*}infNFSe')
+                    if info is None:raise ValueError('infNFSe ausente')
+                    dps=info.find('.//{*}infDPS')
+                    provider=provider_cnpj(info,dps)
+                    if not provider:
+                        counts['Falhas']+=1;log(f'Aplicativo: prestador ausente ou divergente; NSU {num} excluído');continue
+                    if provider!=cnpj:
+                        counts['Outros prestadores']+=1;continue
+                    # Data de emissão da DPS, não data de distribuição nem competência.
+                    stamp=dps.findtext('{*}dhEmi') if dps is not None else None
+                    if not stamp:raise ValueError('Data de emissão ausente')
+                    dt=date.fromisoformat(stamp[:10])
+                    key=str(getfield(doc,'ChaveAcesso','') or info.attrib.get('Id','')).removeprefix('NFS')
+                    try:notes[key or num]=note(info,dps,key or num)
+                    except Exception as e:counts['Falhas']+=1;log(f'Falha de classificação NSU {num}: {e}');continue
+                    if (dt.year,dt.month)!=(year,month):counts['Fora do mês']+=1;continue
+                    name=key if re.fullmatch(r'\d{50}',key) else num
+                    if download:
+                        (staging/f'{name}.xml').write_bytes(xml)
+                    log(f'Nota processada: NSU {num}')
+                except Exception as e:counts['Falhas']+=1;log(f'Falha NSU {num}: {e}')
+            if next_nsu<=nsu:log('Sem avanço de NSU; consulta interrompida.');break
+            nsu=next_nsu
+            wait(1)
+    result=build_report(notes,events,cnpj,year,month,complete,counts['Falhas']+counts['Eventos ignorados'],nsu_start)
+    from company import resolve
+    historical=result['company'] or next((n['company'] for n in notes.values() if n['issuer']==cnpj and n['company']), '')
+    company=resolve(cnpj,cfg['env'],historical,log,checkpoint)
+    result['company']=company
+    if download:
+        out=Path(cfg['out'])/cfg['env']/company_folder(company,cnpj)/f'{month:02d}-{year%100:02d}'
+        out.mkdir(parents=True,exist_ok=True)
+        for file in staging.glob('*.xml'):
+            try:
+                (out/file.name).write_bytes(file.read_bytes());counts['XML']+=1
+            except OSError:
+                counts['Falhas']+=1;result['complete']=False;log('Falha ao gravar XML na pasta de destino.')
+        if not company:log('Razão social indisponível; pasta identificada pelo CNPJ.')
+        log(f'XMLs gravados na estrutura empresa / {month:02d}-{year%100:02d}.')
+    result['imported']=counts['XML']; result['download']=download
+    log(('report',result))
+    log(('Fim da distribuição.' if complete else 'Consulta incompleta.')+' Último NSU: '+str(nsu))
+    log(str(counts))
+    return result
+

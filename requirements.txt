@@ -1,0 +1,7 @@
+requests>=2.32,<3
+requests-pkcs12>=1.25,<2
+defusedxml>=0.7,<1
+
+keyring>=25,<26
+
+PySide6>=6.8,<7
