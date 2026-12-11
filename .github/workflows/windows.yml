@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt 'pyinstaller>=6,<7'
-      - run: python -m compileall -q app.py core.py credentials.py report.py batch.py company.py
+      - run: python -m compileall -q app.py core.py credentials.py report.py batch.py company.py updater.py
       - run: python -m unittest discover -s tests -v
       - run: python -m PyInstaller --noconfirm --clean --windowed --hidden-import keyring.backends.Windows --onedir --name CCP-NFSe --icon ccp.ico app.py
       - run: choco install innosetup --yes --no-progress
