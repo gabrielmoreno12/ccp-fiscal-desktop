@@ -4,12 +4,13 @@ import json
 import os
 import re
 import tempfile
+import shutil
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.26"
-APP_TAG = "v0.26-beta.1"
+APP_VERSION = "0.27"
+APP_TAG = "v0.27-beta.1"
 REPO = "gabrielmoreno12/ccp-fiscal-releases"
 LATEST_URL = "https://api.github.com/repos/" + REPO + "/releases/latest"
 INSTALLER = "CCP_Fiscal_Setup.exe"
@@ -89,6 +90,7 @@ def download_installer(info, destination, progress=None):
     release_key(info['tag'])
     root = Path(destination)
     root.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(root).free < MAX_BYTES * 2:raise OSError('Espaço insuficiente para atualização')
     target = root / (str(info["tag"]) + "-" + INSTALLER)
     fd, tmp_name = tempfile.mkstemp(prefix=".ccp-", suffix=".tmp", dir=str(root))
     digest = hashlib.sha256()
