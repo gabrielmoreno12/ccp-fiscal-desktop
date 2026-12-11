@@ -17,7 +17,7 @@ class UpdaterTests(unittest.TestCase):
             updater.version_tuple('v0.22-beta.1')
 
     def test_no_new_release(self):
-        release = {'tag_name': 'v0.24', 'draft': False, 'prerelease': False}
+        release = {'tag_name': 'v0.26', 'draft': False, 'prerelease': False}
         with patch.object(updater, '_fetch', return_value=json.dumps(release).encode()):
             self.assertIsNone(updater.check_latest())
 
