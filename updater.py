@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 APP_VERSION = "0.28"
-APP_TAG = "v0.28-beta.2"
+APP_TAG = "v0.28-beta.3"
 REPO = "gabrielmoreno12/ccp-fiscal-releases"
 LATEST_URL = "https://api.github.com/repos/" + REPO + "/releases/latest"
 INSTALLER = "CCP_Fiscal_Setup.exe"
@@ -90,7 +90,7 @@ def download_installer(info, destination, progress=None):
     release_key(info['tag'])
     root = Path(destination)
     root.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(root).free < MAX_BYTES * 2:raise OSError('Espaço insuficiente para atualização')
+    if shutil.disk_usage(root).free < MAX_BYTES:raise OSError('Espaço insuficiente para atualização')
     target = root / (str(info["tag"]) + "-" + INSTALLER)
     fd, tmp_name = tempfile.mkstemp(prefix=".ccp-", suffix=".tmp", dir=str(root))
     digest = hashlib.sha256()
@@ -98,7 +98,7 @@ def download_installer(info, destination, progress=None):
     try:
         with os.fdopen(fd, "wb") as out:
             req = Request(info["installer"], headers={"User-Agent": "CCP-Fiscal/" + APP_VERSION})
-            with urlopen(req, timeout=30) as response:
+            with urlopen(req, timeout=90) as response:
                 length = int(getattr(response, 'headers', {}).get('Content-Length', 0) or 0)
                 while True:
                     chunk = response.read(1024 * 1024)
@@ -112,6 +112,8 @@ def download_installer(info, destination, progress=None):
                     if progress: progress(total, length)
         if total < 1024 or digest.hexdigest() != expected:
             raise ValueError("Falha na verificação SHA-256 do instalador")
+        if target.exists():
+            target = root / (str(info["tag"]) + "-" + next(tempfile._get_candidate_names()) + "-" + INSTALLER)
         os.replace(tmp_name, target)
         return str(target)
     finally:
