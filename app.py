@@ -1,7 +1,7 @@
 import os, sys, json, re, queue, threading, time, traceback, platform, subprocess
 from pathlib import Path
 from datetime import date, datetime, timedelta
-from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF
+from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile
 from PySide6.QtGui import QFont, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
 import credentials
@@ -9,6 +9,7 @@ from core import run, HOSTS, valid_cnpj
 from report import money
 from batch import Control, Cancelled, parse_companies, execute
 from updater import check_latest, download_installer, APP_VERSION
+from safety import fiscal_status, backup_settings
 
 class MoneyLabel(QLabel):
     def setText(self,value):
@@ -44,7 +45,7 @@ class BlockProgress(QProgressBar):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.26'); self.resize(1240,820); self.setMinimumSize(850,600)
+        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.27'); self.resize(1240,820); self.setMinimumSize(850,600)
         self.base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; self.base.mkdir(parents=True,exist_ok=True)
         self.settings=self.base/'configuracoes.json'; self.appearance=self.base/'aparencia.json'; self.logfile=self.base/'diagnostico.txt'
         try: saved=credentials.load(self.settings)
@@ -58,7 +59,7 @@ class Window(QMainWindow):
         self.stack=QStackedWidget(); self.nav=[]
         for i,name in enumerate(['Consulta fiscal','Configurações','Diagnóstico','Consulta em lote']):
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav.append(b)
-        self.sidebar_update=QPushButton('Atualizar app'); self.sidebar_update.clicked.connect(lambda:self.check_updates()); sl.addWidget(self.sidebar_update); self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.26')); outer.addWidget(side); outer.addWidget(self.stack,1)
+        self.sidebar_update=QPushButton('Atualizar app'); self.sidebar_update.clicked.connect(lambda:self.check_updates()); sl.addWidget(self.sidebar_update); self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.27')); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
         form=QGridLayout(); prev=date.today().replace(day=1)-timedelta(days=1)
@@ -73,7 +74,7 @@ class Window(QMainWindow):
         cards=QHBoxLayout(); self.metrics=[]
         for label in ['Faturamento normal','Notas emitidas','Canceladas','Com retenções']:
             f=QFrame(); f.setObjectName('metric'); l=QVBoxLayout(f); l.addWidget(QLabel(label)); val=MoneyLabel('—'); val.setObjectName('metricValue'); l.addWidget(val); self.metrics.append(val); cards.addWidget(f,1)
-        v.addLayout(cards); self.summary=QLabel('Aguardando consulta'); self.summary.setWordWrap(True); v.addWidget(self.summary)
+        v.addLayout(cards); self.fiscal_indicator=QLabel('Aguardando consulta'); v.addWidget(self.fiscal_indicator); self.summary=QLabel('Aguardando consulta'); self.summary.setWordWrap(True); v.addWidget(self.summary)
         bar=QHBoxLayout(); bar.addWidget(QLabel('Notas fiscais emitidas')); bar.addStretch(); self.filter=QComboBox(); self.filter.addItems(['Todas','Normais','Canceladas','Com retenções','Substituídas','Devoluções','Estornos','A conferir']); self.filter.currentIndexChanged.connect(self.render); bar.addWidget(self.filter); v.addLayout(bar)
         self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(['Número','Emissão','Tomador','Situação','Valor','Retenções','PDF']); self.table.verticalHeader().hide(); self.table.setAlternatingRowColors(True); self.table.setShowGrid(False); self.table.setMouseTracking(True); self.table.cellEntered.connect(lambda row,col:self.table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==4 else Qt.CursorShape.ArrowCursor)); self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
         for i,w in enumerate([80,110,240,135,145,170,64]):self.table.setColumnWidth(i,w)
@@ -120,7 +121,7 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(4,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.26 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.27 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def check_updates(self, silent=False):
         if self.update_busy or self.busy:
             if not silent:QMessageBox.information(self,'Atualizações','Finalize a consulta atual antes de verificar atualizações.')
@@ -165,7 +166,9 @@ class Window(QMainWindow):
             'Instalador baixado e verificado por SHA-256.\n\nDeseja iniciar a instalação agora? O aplicativo será encerrado.',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if answer==QMessageBox.StandardButton.Yes:
-            try:subprocess.Popen([path,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CCPRESTART=1'],cwd=str(Path(path).parent),close_fds=True)
+            try:
+                backup_settings(self.base)
+                subprocess.Popen([path,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CCPRESTART=1'],cwd=str(Path(path).parent),close_fds=True)
             except OSError:
                 self.record('Falha técnica: não foi possível executar o instalador')
                 QMessageBox.warning(self,'Atualização','Não foi possível iniciar o instalador.')
@@ -233,12 +236,12 @@ class Window(QMainWindow):
         cfg={k:(w.currentText() if isinstance(w,QComboBox) else str(w.value()) if isinstance(w,QSpinBox) else w.text()) for k,w in self.fields.items()}; cfg.update(env=self.env.currentText(),format='XML' if self.operation.currentIndex()==1 else 'CONSULTA')
         return cfg
     def start(self):
-        if self.busy:return
+        if self.busy or self.update_busy:return
         cfg=self.get_config()
         if not valid_cnpj(re.sub(r'\D','',cfg['cnpj'])) or not Path(cfg['cert']).is_file() or not cfg['password']:
             QMessageBox.warning(self,'Consulta','Confira o CNPJ e configure o certificado e a senha.');return
         # Do not rewrite the Windows vault on every query. Explicit Save remains available.
-        self.busy=True; self.batch_go.setEnabled(False); self.retry.setEnabled(False); self.go.setEnabled(False); self.result=None; self.render(); self.summary.setText('Consultando API…'); self.breakdown.clear(); self.progress.setRange(0,0); self.record('Início da consulta')
+        self.busy=True; self.batch_go.setEnabled(False); self.retry.setEnabled(False); self.go.setEnabled(False); self.result=None; self.render(); self.set_fiscal_status('Consultando API…'); self.summary.setText('Consultando API…'); self.breakdown.clear(); self.progress.setRange(0,0); self.record('Início da consulta')
         def worker():
             t=time.monotonic()
             try:run(cfg,self.q.put,None)
@@ -248,7 +251,7 @@ class Window(QMainWindow):
             finally:cfg['password']=''; self.q.put(f'Duração: {time.monotonic()-t:.1f} s')
         threading.Thread(target=worker,daemon=True).start()
     def start_batch(self,retry):
-        if self.busy:return
+        if self.busy or self.update_busy:return
         cfg=self.get_config()
         try:
             companies=list(self.failed) if retry else parse_companies(self.batch_input.toPlainText())
@@ -299,7 +302,7 @@ class Window(QMainWindow):
             if isinstance(m,tuple):
                 if m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
-                    self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide(); self.record('Falha técnica: atualização | '+m[2])
+                    self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
                     if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tente novamente.')
                 elif m[0]=='update_progress':
                     done,total=m[1:]; self.update_progress.setRange(0,100 if total else 0); self.update_progress.setValue(min(100,int(done*100/total)) if total else 0)
@@ -309,14 +312,19 @@ class Window(QMainWindow):
                 elif m[0]=='report':self.result=m[1]; self.render()
                 elif m[0]=='done':
                     self.busy=False; self.batch_go.setEnabled(True); self.retry.setEnabled(bool(self.failed)); self.go.setEnabled(True); self.progress.setRange(0,1); self.progress.setValue(int(bool(m[1] and self.result and self.result['complete'])))
-                    if not m[1]:self.summary.setText('Falha na consulta — consulte Diagnóstico.')
+                    if not m[1]:self.set_fiscal_status('Falha na consulta'); self.summary.setText('Falha na consulta — consulte Diagnóstico.')
             else:self.record(m)
+    def set_fiscal_status(self,status):
+        dark=self.theme.currentText()=='Escuro'
+        color=('#fbbf24' if dark else '#92400e') if ('Parcial' in status or 'conferir' in status) else ('#fca5a5' if dark else '#991b1b') if 'Falha' in status else ('#86efac' if dark else '#166534') if status=='Consulta concluída' else ('#93b9ed' if dark else '#315B91')
+        self.fiscal_indicator.setText('● '+status)
+        self.fiscal_indicator.setStyleSheet('font-weight:600;color:'+color+';')
     def render(self,*_):
         self.table.setRowCount(0); r=self.result
         if not r:
             for w in self.metrics:w.setText('—')
             return
-        rows=r['rows']; dark=self.theme.currentText()=='Escuro'; idx=self.filter.currentIndex(); statuses={1:'NORMAL',2:'CANCELADA',4:'SUBSTITUIDA',5:'DEVOLUCAO',6:'ESTORNO',7:'A CONFERIR'}
+        self.set_fiscal_status(fiscal_status(r)); rows=r['rows']; dark=self.theme.currentText()=='Escuro'; idx=self.filter.currentIndex(); statuses={1:'NORMAL',2:'CANCELADA',4:'SUBSTITUIDA',5:'DEVOLUCAO',6:'ESTORNO',7:'A CONFERIR'}
         selected=[n for n in rows if idx==0 or (idx==3 and n.get('retentions')) or n['classification']==statuses.get(idx)]
         self.table.setRowCount(len(selected))
         for i,n in enumerate(selected):
@@ -368,4 +376,9 @@ class Window(QMainWindow):
         if self.busy:QMessageBox.information(self,'Consulta','Aguarde o término da consulta.'); e.ignore()
         else:e.accept()
 if __name__=='__main__':
-    app=QApplication(sys.argv); app.setStyle('Fusion'); w=Window(); w.show(); sys.exit(app.exec())
+    app=QApplication(sys.argv); app.setStyle('Fusion')
+    base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; base.mkdir(parents=True,exist_ok=True)
+    lock=QLockFile(str(base/'app.lock')); lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        QMessageBox.information(None,'CCP Fiscal','O aplicativo já está aberto.'); sys.exit(0)
+    w=Window(); w.show(); sys.exit(app.exec())
