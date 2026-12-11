@@ -221,3 +221,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# CCP: dados locais e fiscais
+*.pfx
+*.p12
+*.pem
+*.key
+*.crt
+*.cer
+.env.*
+*.xml
+*.pdf
+*.db
+*.sqlite*
+configuracoes.json
+aparencia.json
+diagnostico.txt
+instalacao.log
+CCP-NFSe/
+*.zip
+*.exe
