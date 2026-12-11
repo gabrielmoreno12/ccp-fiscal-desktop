@@ -10,7 +10,7 @@ from report import money
 from batch import Control, Cancelled, parse_companies, execute
 from updater import check_latest, download_installer, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
-from sat import probe
+from sat import probe, sync
 
 class MoneyLabel(QLabel):
     def setText(self,value):
@@ -46,7 +46,7 @@ class BlockProgress(QProgressBar):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.28'); self.resize(1240,820); self.setMinimumSize(850,600)
+        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.29'); self.resize(1240,820); self.setMinimumSize(850,600)
         self.base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; self.base.mkdir(parents=True,exist_ok=True)
         self.settings=self.base/'configuracoes.json'; self.appearance=self.base/'aparencia.json'; self.logfile=self.base/'diagnostico.txt'
         try: saved=credentials.load(self.settings)
@@ -190,26 +190,31 @@ class Window(QMainWindow):
             item=table.item(row,col)
             if item:self.copy_money(item.text())
     def build_sat(self):
-        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20)
-        self.stack.addWidget(page)
-        heading=QLabel('NF-e Comércio — SEFAZ/SC'); heading.setObjectName('heading'); layout.addWidget(heading)
-        layout.addWidget(QLabel('Beta: teste de conexão com o certificado A1 cadastrado.'))
-        self.sat_status=QLabel('Aguardando teste de conexão'); self.sat_status.setWordWrap(True); layout.addWidget(self.sat_status)
-        self.sat_go=QPushButton('Testar conexão SAT'); self.sat_go.clicked.connect(self.start_sat); layout.addWidget(self.sat_go)
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
+        heading=QLabel('NF-C SAT SEF — Comércio'); heading.setObjectName('heading'); layout.addWidget(heading)
+        form=QHBoxLayout(); self.sat_cnpj=QLineEdit(); self.sat_cnpj.setPlaceholderText('CNPJ'); form.addWidget(self.sat_cnpj)
+        self.sat_month=QSpinBox(); self.sat_month.setRange(1,12); self.sat_month.setValue(date.today().month); form.addWidget(self.sat_month)
+        self.sat_year=QSpinBox(); self.sat_year.setRange(2006,2100); self.sat_year.setValue(date.today().year); form.addWidget(self.sat_year); layout.addLayout(form)
+        self.sat_status=QLabel('Distribuição com atraso mínimo de 24 horas.'); self.sat_status.setWordWrap(True); layout.addWidget(self.sat_status)
+        buttons=QHBoxLayout(); self.sat_go=QPushButton('Sincronizar SAT'); self.sat_go.clicked.connect(lambda:self.start_sat(True)); buttons.addWidget(self.sat_go)
+        self.sat_local=QPushButton('Consultar cache'); self.sat_local.clicked.connect(lambda:self.start_sat(False)); buttons.addWidget(self.sat_local); layout.addLayout(buttons)
         self.sat_progress=BlockProgress(); self.sat_progress.setFixedHeight(10); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
-        tabs=QTabWidget()
+        tabs=QTabWidget(); self.sat_tables={}; self.sat_totals={}
         for name in ('Entradas','Saídas'):
-            table=QTableWidget(0,6); table.setHorizontalHeaderLabels(['Número','Emissão','Empresa','CFOP','Situação','Valor']); table.setShowGrid(False); table.setAlternatingRowColors(True); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); tabs.addTab(table,name)
+            pane=QWidget(); pl=QVBoxLayout(pane); total=MoneyLabel('R$ 0,00'); pl.addWidget(total); self.sat_totals[name]=total
+            table=QTableWidget(0,7); table.setHorizontalHeaderLabels(['Número','Emissão','Empresa','CFOP','Situação','Valor','Chave']); table.setShowGrid(False); table.setAlternatingRowColors(True); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); pl.addWidget(table); tabs.addTab(pane,name); self.sat_tables[name]=table
         layout.addWidget(tabs,1)
-        layout.addWidget(QLabel('Consulta fiscal ainda não habilitada: aguardando validação do contrato SOAP.'))
-    def start_sat(self):
+        layout.addWidget(QLabel('Totais de NF-e não canceladas recebidas; não equivalem ao faturamento tributável.'))
+    def start_sat(self,online):
         if self.busy or self.update_busy:return
-        cfg=self.get_config()
-        if not cfg.get('cert') or not cfg.get('password'):
-            QMessageBox.warning(self,'SAT','Configure o certificado e a senha primeiro.'); return
-        self.busy=True; self.sat_go.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show(); self.sat_status.setText('Testando conexão…')
+        cfg=self.get_config(); cnpj=re.sub(r'[./\s-]','',self.sat_cnpj.text()).upper()
+        if not re.fullmatch(r'[A-Z0-9]{12}[0-9]{2}',cnpj) or (online and (not cfg.get('cert') or not cfg.get('password'))):
+            QMessageBox.warning(self,'SAT','Informe CNPJ e configure certificado e senha.'); return
+        period=f'{self.sat_year.value():04d}-{self.sat_month.value():02d}'
+        self.busy=True; self.sat_go.setEnabled(False); self.sat_local.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show(); self.sat_status.setText('Processando…')
+        for table in self.sat_tables.values():table.setRowCount(0)
         def worker():
-            try:self.q.put(('sat_done',True,probe(cfg['cert'],cfg['password'])))
+            try:self.q.put(('sat_done',True,sync(self.base,cfg['cert'],cfg['password'],cnpj,period,online)))
             except Exception as exc:self.q.put(('sat_done',False,type(exc).__name__))
         threading.Thread(target=worker,daemon=True).start()
     def navigate(self,i):
@@ -325,9 +330,19 @@ class Window(QMainWindow):
             m=self.q.get()
             if isinstance(m,tuple):
                 if m[0]=='sat_done':
-                    self.busy=False; self.sat_go.setEnabled(True); self.sat_progress.hide()
-                    msg=('WSDL recebido. Operações: '+', '.join(m[2])) if m[1] else ('Falha no teste SAT: '+m[2])
-                    self.sat_status.setText(msg); self.record(msg)
+                    self.busy=False; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_progress.hide()
+                    if m[1]:
+                        status,until,rows=m[2]; msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
+                        for name,table in self.sat_tables.items():
+                            subset=[(r,st) for r,st in rows if r[0]==name]; table.setRowCount(len(subset))
+                            self.sat_totals[name].setText(money(sum(r[6] for r,st in subset if st!='CANCELADA')))
+                            for i,(r,st) in enumerate(subset):
+                                for j,value in enumerate([r[2],r[3],r[4],r[5],st,money(r[6]),r[1]]):
+                                    item=QTableWidgetItem(str(value))
+                                    if st=='CANCELADA':item.setBackground(QColor('#492b35' if self.theme.currentText()=='Escuro' else '#fde8e8'))
+                                    table.setItem(i,j,item)
+                    else:msg='Falha SAT: '+m[2]+' | Consulte o cache; não repita imediatamente.'
+                    self.sat_status.setText(msg); self.record('SAT: '+msg)
                 elif m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
                     self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide(); self.statusBar().clearMessage(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
