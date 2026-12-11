@@ -91,7 +91,7 @@ class Window(QMainWindow):
         b=QPushButton('Salvar configurações'); b.clicked.connect(self.save); fl.addRow(b); b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow(b)
         self.theme=QComboBox(); self.theme.addItems(['Claro','Escuro']); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
         self.size=QComboBox(); self.size.addItems(['9','10','12','14','16']); self.size.setCurrentText(str(ap.get('size',12))); fl.addRow('Fonte (pt)',self.size); self.theme.currentTextChanged.connect(self.apply); self.size.currentTextChanged.connect(self.apply)
-        self.update_channel=QComboBox(); self.update_channel.addItems(['Estável','Beta']); self.update_channel.setCurrentText(ap.get('channel','Beta')); fl.addRow('Canal de atualização',self.update_channel); self.update_channel.currentTextChanged.connect(self.apply); self.update_button=QPushButton('Verificar atualizações'); self.update_button.clicked.connect(lambda:self.check_updates()); fl.addRow('Atualizações',self.update_button)
+        self.update_channel=QComboBox(); self.update_channel.addItems(['Estável','Beta']); self.update_channel.setCurrentText(ap.get('channel','Estável')); fl.addRow('Canal de atualização',self.update_channel); self.update_channel.currentTextChanged.connect(self.apply); self.update_button=QPushButton('Verificar atualizações'); self.update_button.clicked.connect(lambda:self.check_updates()); fl.addRow('Atualizações',self.update_button)
         history=QPushButton('Versões anteriores'); history.clicked.connect(lambda:QDesktopServices.openUrl(QUrl('https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases'))); fl.addRow(history)
         diag=QWidget(); dl=QVBoxLayout(diag); dl.setContentsMargins(24,20,24,20); self.stack.addWidget(diag); h=QLabel('Funcionamento / erros'); h.setObjectName('heading'); dl.addWidget(h); self.log=QPlainTextEdit(); self.log.setReadOnly(True); dl.addWidget(self.log,1); b=QPushButton('Exportar diagnóstico'); b.clicked.connect(self.export); dl.addWidget(b)
         batch=QWidget(); bl=QVBoxLayout(batch); bl.setContentsMargins(24,20,24,20); self.stack.addWidget(batch)
@@ -165,7 +165,7 @@ class Window(QMainWindow):
             'Instalador baixado e verificado por SHA-256.\n\nDeseja iniciar a instalação agora? O aplicativo será encerrado.',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if answer==QMessageBox.StandardButton.Yes:
-            try:subprocess.Popen([path,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CCPRESTART'],cwd=str(Path(path).parent),close_fds=True)
+            try:subprocess.Popen([path,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CCPRESTART=1'],cwd=str(Path(path).parent),close_fds=True)
             except OSError:
                 self.record('Falha técnica: não foi possível executar o instalador')
                 QMessageBox.warning(self,'Atualização','Não foi possível iniciar o instalador.')
