@@ -81,10 +81,10 @@ def run_query(cfg,log,ask,staging,control=None):
             errors=getfield(data,'Erros') or []; alerts=getfield(data,'Alertas') or []
             if errors or alerts:log(str(errors or alerts))
             docs=getfield(data,'LoteDFe',[]) or []
-            if not docs and 'E2220' in str(errors)+str(alerts):complete=True;break
+            if not docs and r.status_code in (200,404) and 'E2220' in str(errors)+str(alerts):complete=True;break
             if not r.ok:log('Consulta interrompida por erro da API.');break
             if not docs:
-                if errors:log('Consulta interrompida por erro da API.')
+                if errors or alerts or getfield(data,'LoteDFe') is None:log('Consulta interrompida por erro da API.')
                 else:complete=True
                 break
             next_nsu=nsu
@@ -136,6 +136,9 @@ def run_query(cfg,log,ask,staging,control=None):
     if download:
         out=Path(cfg['out'])/cfg['env']/company_folder(company,cnpj)/f'{month:02d}-{year%100:02d}'
         out.mkdir(parents=True,exist_ok=True)
+        import shutil
+        required=sum(p.stat().st_size for p in staging.glob('*.xml'))
+        if shutil.disk_usage(out).free < required:raise OSError('Espaço insuficiente para XMLs')
         for file in staging.glob('*.xml'):
             try:
                 (out/file.name).write_bytes(file.read_bytes());counts['XML']+=1
@@ -145,7 +148,7 @@ def run_query(cfg,log,ask,staging,control=None):
         log(f'XMLs gravados na estrutura empresa / {month:02d}-{year%100:02d}.')
     result['imported']=counts['XML']; result['download']=download
     log(('report',result))
-    log(('Fim da distribuição.' if complete else 'Consulta incompleta.')+' Último NSU: '+str(nsu))
+    log(('Fim da distribuição.' if result['complete'] else 'Consulta incompleta.')+' Último NSU: '+str(nsu))
     log(str(counts))
     return result
 

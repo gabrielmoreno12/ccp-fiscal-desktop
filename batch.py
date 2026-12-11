@@ -1,5 +1,6 @@
 import re, threading, time
 from core import valid_cnpj
+from safety import fiscal_status
 class Cancelled(Exception):pass
 class Control:
     def __init__(self):self.stop=threading.Event(); self.ready=threading.Event(); self.ready.set()
@@ -31,7 +32,7 @@ def execute(cfg,companies,control,emit,run):
         try:
             control.checkpoint(); emit(('batch',c,'Consultando',None,i)); emit(f'Aplicativo: lote empresa {i+1}/{len(companies)}')
             result=run(dict(cfg,cnpj=c),lambda m:emit(m) if not isinstance(m,tuple) else None,None,control)
-            status=('Concluída' if result['rows'] else 'Sem notas localizadas') if result['complete'] else 'Parcial — conferir'
+            status=fiscal_status(result)
             if not result['complete']:pending.append(c)
         except Cancelled:status='Cancelada / pendente'; pending.append(c)
         except Exception as e:
