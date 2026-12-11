@@ -8,7 +8,7 @@ import credentials
 from core import run, HOSTS, valid_cnpj
 from report import money
 from batch import Control, Cancelled, parse_companies, execute
-from updater import check_latest, download_installer, APP_VERSION
+from updater import check_latest, download_installer, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
 from sat import probe
 
@@ -60,7 +60,7 @@ class Window(QMainWindow):
         self.stack=QStackedWidget(); self.nav={}
         for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(1,'Configurações'),(2,'Diagnóstico')]:
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav[i]=b
-        self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.28')); outer.addWidget(side); outer.addWidget(self.stack,1)
+        self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • '+APP_TAG)); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
         form=QGridLayout(); prev=date.today().replace(day=1)-timedelta(days=1)
@@ -144,7 +144,7 @@ class Window(QMainWindow):
             return
         notes=(info.get('notes') or 'Correções e melhorias.').strip()[:700]
         reply=QMessageBox.question(self,'Atualização disponível',
-            'Nova versão: '+info['tag']+'\nVersão atual: '+APP_VERSION+'\n\n'+notes+
+            'Nova versão: '+info['tag']+'\nVersão atual: '+APP_TAG+'\n\n'+notes+
             '\n\nDeseja baixar o instalador oficial e verificar sua integridade?',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply!=QMessageBox.StandardButton.Yes:return
@@ -159,7 +159,7 @@ class Window(QMainWindow):
         threading.Thread(target=worker,daemon=True).start()
     def on_update_ready(self,path):
         self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide()
-        self.record('Aplicativo: instalador validado por SHA-256')
+        self.statusBar().clearMessage(); self.record('Aplicativo: instalador validado por SHA-256')
         if self.busy:
             QMessageBox.information(self,'Atualização','Instalador salvo em '+path+'; finalize a consulta antes de executar.')
             return
@@ -330,8 +330,8 @@ class Window(QMainWindow):
                     self.sat_status.setText(msg); self.record(msg)
                 elif m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
-                    self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
-                    if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tente novamente.')
+                    self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide(); self.statusBar().clearMessage(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
+                    if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tipo: '+m[2].split(':',1)[0]+'. Use Versões anteriores para instalação manual.')
                 elif m[0]=='update_progress':
                     done,total=m[1:]; self.update_progress.setRange(0,100 if total else 0); self.update_progress.setValue(min(100,int(done*100/total)) if total else 0)
                 elif m[0]=='update_ready':self.on_update_ready(m[1])
