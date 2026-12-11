@@ -201,10 +201,10 @@ class Window(QMainWindow):
         self.sat_progress=BlockProgress(); self.sat_progress.setFixedHeight(10); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
         tabs=QTabWidget(); self.sat_tables={}; self.sat_totals={}
         for name in ('Entradas','Saídas'):
-            pane=QWidget(); pl=QVBoxLayout(pane); total=MoneyLabel('R$ 0,00'); pl.addWidget(total); self.sat_totals[name]=total
+            pane=QWidget(); pl=QVBoxLayout(pane); total=MoneyLabel('R$ 0,00'); pl.addWidget(QLabel('Vendas identificadas (produtos menos descontos)' if name=='Saídas' else 'Total de entradas não canceladas')); pl.addWidget(total); self.sat_totals[name]=total
             table=QTableWidget(0,7); table.setHorizontalHeaderLabels(['Número','Emissão','Empresa','CFOP','Situação','Valor','Chave']); table.setShowGrid(False); table.setAlternatingRowColors(True); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); pl.addWidget(table); tabs.addTab(pane,name); self.sat_tables[name]=table
         layout.addWidget(tabs,1)
-        layout.addWidget(QLabel('Totais de NF-e não canceladas recebidas; não equivalem ao faturamento tributável.'))
+        layout.addWidget(QLabel('Saídas: itens de venda por CFOP, menos descontos; exclui canceladas e demais operações. Indicador gerencial.'))
     def start_sat(self,online):
         if self.busy or self.update_busy:return
         cfg=self.get_config(); cnpj=re.sub(r'[./\s-]','',self.sat_cnpj.text()).upper()
@@ -335,9 +335,9 @@ class Window(QMainWindow):
                         status,until,rows=m[2]; msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
                         for name,table in self.sat_tables.items():
                             subset=[(r,st) for r,st in rows if r[0]==name]; table.setRowCount(len(subset))
-                            self.sat_totals[name].setText(money(sum(r[6] for r,st in subset if st!='CANCELADA')))
+                            self.sat_totals[name].setText(money(sum(r[8] if name=='Saídas' else r[6] for r,st in subset if st!='CANCELADA')))
                             for i,(r,st) in enumerate(subset):
-                                for j,value in enumerate([r[2],r[3],r[4],r[5],st,money(r[6]),r[1]]):
+                                for j,value in enumerate([r[2],r[3],r[4],r[5],(st if st=='CANCELADA' or name=='Entradas' else ('Venda' if r[8]>0 else 'Fora das vendas')),money(r[6]),r[1]]):
                                     item=QTableWidgetItem(str(value))
                                     if st=='CANCELADA':item.setBackground(QColor('#492b35' if self.theme.currentText()=='Escuro' else '#fde8e8'))
                                     table.setItem(i,j,item)
