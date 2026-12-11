@@ -56,11 +56,11 @@ class Window(QMainWindow):
         self.q=queue.Queue(); self.update_busy=False; self.busy=False; self.control=None; self.batch_results={}; self.failed=[]; self.batch_cfg=None; self.result=None; self.saved_cert=saved.get('cert',''); self.fields={}
         central=QWidget(); self.setCentralWidget(central); outer=QHBoxLayout(central); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
         side=QFrame(); side.setObjectName('sidebar'); side.setFixedWidth(205); sl=QVBoxLayout(side); sl.setContentsMargins(16,24,16,16)
-        brand=QLabel('CCP | Fiscal'); brand.setObjectName('brand'); sl.addWidget(brand); sl.addWidget(QLabel('NFS-e Downloader')); sl.addSpacing(24)
-        self.stack=QStackedWidget(); self.nav=[]
-        for i,name in enumerate(['Consulta fiscal','Configurações','Diagnóstico','Consulta em lote','NF-e Comércio']):
-            b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav.append(b)
-        self.sidebar_update=QPushButton('Atualizar app'); self.sidebar_update.clicked.connect(lambda:self.check_updates()); sl.addWidget(self.sidebar_update); self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.28')); outer.addWidget(side); outer.addWidget(self.stack,1)
+        brand=QLabel('CCP | Fiscal'); brand.setObjectName('brand'); sl.addWidget(brand); sl.addWidget(QLabel('Central Fiscal')); sl.addSpacing(24)
+        self.stack=QStackedWidget(); self.nav={}
+        for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(1,'Configurações'),(2,'Diagnóstico')]:
+            b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav[i]=b
+        self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.28')); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
         form=QGridLayout(); prev=date.today().replace(day=1)-timedelta(days=1)
@@ -127,14 +127,14 @@ class Window(QMainWindow):
         if self.update_busy or self.busy:
             if not silent:QMessageBox.information(self,'Atualizações','Finalize a consulta atual antes de verificar atualizações.')
             return
-        self.update_busy=True; self.update_button.setEnabled(False); self.sidebar_update.setEnabled(False)
+        self.update_busy=True; self.update_button.setEnabled(False)
         include_beta=self.update_channel.currentText()=='Beta'
         def worker():
             try:self.q.put(('update_check',check_latest(include_beta),silent))
             except Exception as exc:self.q.put(('update_error',silent,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
     def on_update_check(self,info,silent):
-        self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide()
+        self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide()
         if not info:
             if not silent:QMessageBox.information(self,'Atualizações','Nenhuma atualização mais recente no canal selecionado.')
             return
@@ -148,7 +148,7 @@ class Window(QMainWindow):
             '\n\nDeseja baixar o instalador oficial e verificar sua integridade?',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply!=QMessageBox.StandardButton.Yes:return
-        self.update_busy=True; self.update_button.setEnabled(False); self.sidebar_update.setEnabled(False)
+        self.update_busy=True; self.update_button.setEnabled(False)
         self.statusBar().showMessage('Baixando atualização oficial…'); self.update_progress.setRange(0,0); self.update_progress.show()
         def worker():
             try:
@@ -158,7 +158,7 @@ class Window(QMainWindow):
             except Exception as exc:self.q.put(('update_error',False,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
     def on_update_ready(self,path):
-        self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide()
+        self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide()
         self.record('Aplicativo: instalador validado por SHA-256')
         if self.busy:
             QMessageBox.information(self,'Atualização','Instalador salvo em '+path+'; finalize a consulta antes de executar.')
@@ -214,7 +214,7 @@ class Window(QMainWindow):
         threading.Thread(target=worker,daemon=True).start()
     def navigate(self,i):
         self.stack.setCurrentIndex(i)
-        for j,b in enumerate(self.nav):b.setChecked(i==j)
+        for j,b in self.nav.items():b.setChecked(i==j)
     def update_status(self,*_):
         self.certstatus.setText('Certificado A1: '+('selecionado' if Path(self.fields['cert'].text()).is_file() else 'não configurado')); self.envlabel.setText('Ambiente: '+self.env.currentText())
     def choose(self,k):
@@ -330,7 +330,7 @@ class Window(QMainWindow):
                     self.sat_status.setText(msg); self.record(msg)
                 elif m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
-                    self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
+                    self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
                     if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tente novamente.')
                 elif m[0]=='update_progress':
                     done,total=m[1:]; self.update_progress.setRange(0,100 if total else 0); self.update_progress.setValue(min(100,int(done*100/total)) if total else 0)
