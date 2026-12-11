@@ -1,7 +1,7 @@
 [Setup]
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.24
+AppVersion=0.25
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest
@@ -18,3 +18,12 @@ Name: "{autoprograms}\CCP Fiscal"; Filename: "{app}\CCP-NFSe.exe"
 Name: "{userdesktop}\CCP NFS-e"; Filename: "{app}\CCP-NFSe.exe"
 [Run]
 Filename: "{app}\CCP-NFSe.exe"; Description: "Abrir CCP Fiscal"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurStep = ssDone) and (CompareText(ExpandConstant('{param:CCPRESTART|0}'), '1') = 0) then
+    Exec(ExpandConstant('{app}\CCP-NFSe.exe'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode);
+end;
