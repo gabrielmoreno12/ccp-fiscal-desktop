@@ -44,7 +44,7 @@ class BlockProgress(QProgressBar):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.24'); self.resize(1240,820); self.setMinimumSize(850,600)
+        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.25'); self.resize(1240,820); self.setMinimumSize(850,600)
         self.base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; self.base.mkdir(parents=True,exist_ok=True)
         self.settings=self.base/'configuracoes.json'; self.appearance=self.base/'aparencia.json'; self.logfile=self.base/'diagnostico.txt'
         try: saved=credentials.load(self.settings)
@@ -58,7 +58,7 @@ class Window(QMainWindow):
         self.stack=QStackedWidget(); self.nav=[]
         for i,name in enumerate(['Consulta fiscal','Configurações','Diagnóstico','Consulta em lote']):
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav.append(b)
-        sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.24')); outer.addWidget(side); outer.addWidget(self.stack,1)
+        self.sidebar_update=QPushButton('Atualizar app'); self.sidebar_update.clicked.connect(lambda:self.check_updates()); sl.addWidget(self.sidebar_update); self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • v0.25')); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
         form=QGridLayout(); prev=date.today().replace(day=1)-timedelta(days=1)
@@ -91,7 +91,7 @@ class Window(QMainWindow):
         b=QPushButton('Salvar configurações'); b.clicked.connect(self.save); fl.addRow(b); b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow(b)
         self.theme=QComboBox(); self.theme.addItems(['Claro','Escuro']); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
         self.size=QComboBox(); self.size.addItems(['9','10','12','14','16']); self.size.setCurrentText(str(ap.get('size',12))); fl.addRow('Fonte (pt)',self.size); self.theme.currentTextChanged.connect(self.apply); self.size.currentTextChanged.connect(self.apply)
-        self.update_button=QPushButton('Verificar atualizações'); self.update_button.clicked.connect(self.check_updates); fl.addRow('Atualizações',self.update_button)
+        self.update_channel=QComboBox(); self.update_channel.addItems(['Estável','Beta']); self.update_channel.setCurrentText(ap.get('channel','Beta')); fl.addRow('Canal de atualização',self.update_channel); self.update_channel.currentTextChanged.connect(self.apply); self.update_button=QPushButton('Verificar atualizações'); self.update_button.clicked.connect(lambda:self.check_updates()); fl.addRow('Atualizações',self.update_button)
         history=QPushButton('Versões anteriores'); history.clicked.connect(lambda:QDesktopServices.openUrl(QUrl('https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases'))); fl.addRow(history)
         diag=QWidget(); dl=QVBoxLayout(diag); dl.setContentsMargins(24,20,24,20); self.stack.addWidget(diag); h=QLabel('Funcionamento / erros'); h.setObjectName('heading'); dl.addWidget(h); self.log=QPlainTextEdit(); self.log.setReadOnly(True); dl.addWidget(self.log,1); b=QPushButton('Exportar diagnóstico'); b.clicked.connect(self.export); dl.addWidget(b)
         batch=QWidget(); bl=QVBoxLayout(batch); bl.setContentsMargins(24,20,24,20); self.stack.addWidget(batch)
@@ -120,20 +120,21 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(4,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.24 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+        self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.25 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def check_updates(self, silent=False):
         if self.update_busy or self.busy:
             if not silent:QMessageBox.information(self,'Atualizações','Finalize a consulta atual antes de verificar atualizações.')
             return
-        self.update_busy=True; self.update_button.setEnabled(False)
+        self.update_busy=True; self.update_button.setEnabled(False); self.sidebar_update.setEnabled(False)
+        include_beta=self.update_channel.currentText()=='Beta'
         def worker():
-            try:self.q.put(('update_check',check_latest(),silent))
+            try:self.q.put(('update_check',check_latest(include_beta),silent))
             except Exception as exc:self.q.put(('update_error',silent,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
     def on_update_check(self,info,silent):
-        self.update_busy=False; self.update_button.setEnabled(True)
+        self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide()
         if not info:
-            if not silent:QMessageBox.information(self,'Atualizações','Você já está na versão estável mais recente disponível.')
+            if not silent:QMessageBox.information(self,'Atualizações','Nenhuma atualização mais recente no canal selecionado.')
             return
         self.record('Aplicativo: atualização '+info['tag']+' disponível')
         if self.busy:
@@ -145,17 +146,17 @@ class Window(QMainWindow):
             '\n\nDeseja baixar o instalador oficial e verificar sua integridade?',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply!=QMessageBox.StandardButton.Yes:return
-        self.update_busy=True; self.update_button.setEnabled(False)
-        self.statusBar().showMessage('Baixando atualização oficial…')
+        self.update_busy=True; self.update_button.setEnabled(False); self.sidebar_update.setEnabled(False)
+        self.statusBar().showMessage('Baixando atualização oficial…'); self.update_progress.setRange(0,0); self.update_progress.show()
         def worker():
             try:
                 folder=self.base/'Atualizacoes'
-                path=download_installer(info,folder)
+                path=download_installer(info,folder,lambda done,total:self.q.put(('update_progress',done,total)))
                 self.q.put(('update_ready',path))
             except Exception as exc:self.q.put(('update_error',False,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
     def on_update_ready(self,path):
-        self.update_busy=False; self.update_button.setEnabled(True)
+        self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide()
         self.record('Aplicativo: instalador validado por SHA-256')
         if self.busy:
             QMessageBox.information(self,'Atualização','Instalador salvo em '+path+'; finalize a consulta antes de executar.')
@@ -164,7 +165,7 @@ class Window(QMainWindow):
             'Instalador baixado e verificado por SHA-256.\n\nDeseja iniciar a instalação agora? O aplicativo será encerrado.',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if answer==QMessageBox.StandardButton.Yes:
-            try:subprocess.Popen([path],cwd=str(Path(path).parent),close_fds=True)
+            try:subprocess.Popen([path,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CCPRESTART'],cwd=str(Path(path).parent),close_fds=True)
             except OSError:
                 self.record('Falha técnica: não foi possível executar o instalador')
                 QMessageBox.warning(self,'Atualização','Não foi possível iniciar o instalador.')
@@ -298,8 +299,10 @@ class Window(QMainWindow):
             if isinstance(m,tuple):
                 if m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
-                    self.update_busy=False; self.update_button.setEnabled(True); self.record('Falha técnica: atualização | '+m[2])
+                    self.update_busy=False; self.update_button.setEnabled(True); self.sidebar_update.setEnabled(True); self.update_progress.hide(); self.record('Falha técnica: atualização | '+m[2])
                     if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tente novamente.')
+                elif m[0]=='update_progress':
+                    done,total=m[1:]; self.update_progress.setRange(0,100 if total else 0); self.update_progress.setValue(min(100,int(done*100/total)) if total else 0)
                 elif m[0]=='update_ready':self.on_update_ready(m[1])
                 elif m[0]=='batch':self.batch_update(*m[1:])
                 elif m[0]=='batch_done':self.batch_done(m[1])
@@ -356,7 +359,7 @@ class Window(QMainWindow):
     def apply(self,*_):
         dark=self.theme.currentText()=='Escuro'; size=int(self.size.currentText()); bg,side,field,fg,border,accent,hover=('#111827','#192231','#1e293b','#e5e7eb','#334155','#60a5fa','#30445d') if dark else ('#F8F9FC','#F1F3F6','#FFFFFF','#182230','#DDE2E9','#315B91','#E0E8F4')
         selection='#30445d' if dark else '#E0E8F4'; value_color='#93b9ed' if dark else '#244674'; palette=QApplication.instance().palette(); palette.setColor(QPalette.ColorRole.Highlight,QColor(selection)); palette.setColor(QPalette.ColorRole.HighlightedText,QColor(fg)); palette.setColor(QPalette.ColorRole.Link,QColor(value_color)); QApplication.instance().setPalette(palette); QApplication.instance().setFont(QFont('Segoe UI',size)); self.setStyleSheet(f'''QWidget {{background:{bg};color:{fg};}} QFrame#sidebar,QFrame#sidebar QLabel {{background:{side};}} QLabel#heading {{font-size:{size+8}pt;font-weight:600;}} QLabel#brand {{font-size:{size+5}pt;font-weight:700;}} QFrame#metric {{background:{field};border:1px solid {border};border-radius:8px;}} QFrame#metric QLabel {{background:{field};}} QLabel#metricValue {{font-size:{size+5}pt;font-weight:600;color:{value_color};}} QPushButton,QLineEdit,QComboBox,QSpinBox {{background:{field};border:1px solid {border};border-radius:5px;padding:7px;}} QPushButton:hover,QPushButton:checked {{background:{hover};}} QPushButton#primary {{background:{accent};color:white;font-weight:600;}} QPushButton:disabled {{color:#888;}} QTableWidget,QPlainTextEdit {{background:{field};alternate-background-color:{side};border:1px solid {border};gridline-color:{border};}} QTableWidget::item {{border:0;border-bottom:1px solid {border};padding:5px;}} QTableWidget::item:selected {{background:{selection};color:{fg};border:0;border-bottom:1px solid {border};}} QTableWidget {{selection-background-color:{selection};selection-color:{fg};outline:0;}} QLineEdit:focus,QComboBox:focus,QSpinBox:focus {{border:1px solid {accent};}} QComboBox::drop-down {{border:0;width:24px;}} QHeaderView::section {{background:{side};color:{fg};padding:8px;border:0;border-bottom:1px solid {border};}} QProgressBar {{background:{border};border:0;}} QProgressBar::chunk {{background:{accent};}} QComboBox QAbstractItemView {{background:{field};selection-background-color:{hover};}}'''); self.table.verticalHeader().setDefaultSectionSize(max(42,size*3+8)); self.batch_table.verticalHeader().setDefaultSectionSize(max(38,size*3+6)); self.progress.update(); self.batch_progress.update(); self.render()
-        try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size)),encoding='utf-8')
+        try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size,channel=self.update_channel.currentText())),encoding='utf-8')
         except OSError:pass
     def closeEvent(self,e):
         if self.busy:QMessageBox.information(self,'Consulta','Aguarde o término da consulta.'); e.ignore()
