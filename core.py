@@ -1,4 +1,5 @@
-import requests, base64, gzip, re, threading, queue, json
+import requests, base64, gzip, re, threading, queue, json, io
+from safety import atomic_document
 from pathlib import Path
 from requests_pkcs12 import Pkcs12Adapter
 from defusedxml import ElementTree as ET
@@ -10,10 +11,13 @@ def getfield(d,name,default=None):
 
 def decode(s):
     b=base64.b64decode(s,validate=True)
-    return gzip.decompress(b) if b[:2]==b'\x1f\x8b' else b
+    if b[:2]==b'\x1f\x8b':
+        with gzip.GzipFile(fileobj=io.BytesIO(b)) as stream: b=stream.read(32*1024*1024+1)
+    if len(b)>32*1024*1024: raise ValueError('XML excede limite local')
+    return b
 
 def valid_cnpj(s):
-    if len(s)!=14 or len(set(s))==1:return False
+    if not re.fullmatch(r'[0-9]{14}',s) or len(set(s))==1:return False
     for n,w in [(12,[5,4,3,2,9,8,7,6,5,4,3,2]),(13,[6,5,4,3,2,9,8,7,6,5,4,3,2])]:
         r=sum(int(a)*b for a,b in zip(s,w))%11
         if int(s[n])!=(0 if r<2 else 11-r):return False
@@ -79,7 +83,7 @@ def run_query(cfg,log,ask,staging,control=None):
             data=r.json()
             if not isinstance(data,dict):raise RuntimeError('Formato de resposta inesperado')
             errors=getfield(data,'Erros') or []; alerts=getfield(data,'Alertas') or []
-            if errors or alerts:log(str(errors or alerts))
+            if errors or alerts:log('API retornou erros ou alertas; conferir situação fiscal.')
             docs=getfield(data,'LoteDFe',[]) or []
             if not docs and r.status_code in (200,404) and 'E2220' in str(errors)+str(alerts):complete=True;break
             if not r.ok:log('Consulta interrompida por erro da API.');break
@@ -98,6 +102,7 @@ def run_query(cfg,log,ask,staging,control=None):
                 try:
                     raw=getfield(doc,'ArquivoXml') or getfield(doc,'XmlGZipB64') or getfield(doc,'Xml')
                     xml=raw.encode('utf-8') if raw.lstrip().startswith('<') else decode(raw)
+                    if len(xml)>32*1024*1024:raise ValueError('XML excede limite local')
                     root=ET.fromstring(xml)
                     if root.tag.split('}')[-1].lower()!='nfse':
                         ev=event(root,str(getfield(doc,'ChaveAcesso','')))
@@ -118,13 +123,13 @@ def run_query(cfg,log,ask,staging,control=None):
                     dt=date.fromisoformat(stamp[:10])
                     key=str(getfield(doc,'ChaveAcesso','') or info.attrib.get('Id','')).removeprefix('NFS')
                     try:notes[key or num]=note(info,dps,key or num)
-                    except Exception as e:counts['Falhas']+=1;log(f'Falha de classificação NSU {num}: {e}');continue
+                    except Exception as e:counts['Falhas']+=1;log(f'Falha de classificação NSU {num}: {type(e).__name__}');continue
                     if (dt.year,dt.month)!=(year,month):counts['Fora do mês']+=1;continue
                     name=key if re.fullmatch(r'\d{50}',key) else num
                     if download:
                         (staging/f'{name}.xml').write_bytes(xml)
                     log(f'Nota processada: NSU {num}')
-                except Exception as e:counts['Falhas']+=1;log(f'Falha NSU {num}: {e}')
+                except Exception as e:counts['Falhas']+=1;log(f'Falha NSU {num}: {type(e).__name__}')
             if next_nsu<=nsu:log('Sem avanço de NSU; consulta interrompida.');break
             nsu=next_nsu
             wait(1)
@@ -141,7 +146,7 @@ def run_query(cfg,log,ask,staging,control=None):
         if shutil.disk_usage(out).free < required:raise OSError('Espaço insuficiente para XMLs')
         for file in staging.glob('*.xml'):
             try:
-                (out/file.name).write_bytes(file.read_bytes());counts['XML']+=1
+                atomic_document(out/file.name,file.read_bytes());counts['XML']+=1
             except OSError:
                 counts['Falhas']+=1;result['complete']=False;log('Falha ao gravar XML na pasta de destino.')
         if not company:log('Razão social indisponível; pasta identificada pelo CNPJ.')
