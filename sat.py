@@ -17,7 +17,7 @@ def probe(cert,password):
         return operations
 
 import time, re, base64, gzip, io
-from sat_storage import sat_database
+from sat_storage import sat_database, period_documents, backup_database
 from decimal import Decimal
 from pathlib import Path
 from lxml import etree
@@ -48,17 +48,7 @@ def parse_reply(raw):
         if [x[0] for x in docs]!=sorted(set(x[0] for x in docs)): raise ValueError('NSU fora de ordem')
     return code,val('xMotivo') or '',int(val('ultNuNSURet') or 0),docs
 
-# Conservative explicit sales allowlist; other CFOPs require fiscal review.
-SALE_CFOPS=frozenset("""5101 5102 5103 5104 5105 5106 5109 5110 5111 5112 5113 5114 5115 5116 5117 5118 5119 5120 5122 5123 5124 5125 5401 5402 5403 5405 5651 5652 5654 5655 5656 6101 6102 6103 6104 6105 6106 6107 6108 6109 6110 6111 6112 6113 6114 6115 6116 6117 6118 6119 6120 6122 6123 6401 6402 6403 6404 6651 6652 6654 6655 6656 7101 7102 7105 7106 7127 7651 7654""".split()) - {'5124','5125','5116','5117','6116','6117'}
-
-def sales_amount(inf):
-    if inf.findtext('./{*}ide/{*}finNFe')!='1' or inf.findtext('./{*}ide/{*}tpNF')!='1':
-        return Decimal(0)
-    total=Decimal(0)
-    for prod in inf.findall('./{*}det/{*}prod'):
-        if prod.findtext('{*}CFOP') not in SALE_CFOPS or prod.findtext('{*}indTot')=='0': continue
-        total+=Decimal(prod.findtext('{*}vProd') or '0')-Decimal(prod.findtext('{*}vDesc') or '0')
-    return total
+from sat_fiscal import sales_amount, SALE_CFOPS
 
 def sync(base,cert,password,cnpj,period,online=True):
     with sat_database(base) as db:
@@ -109,8 +99,9 @@ def sync(base,cert,password,cnpj,period,online=True):
                     else: until=time.time()+(3600 if code==110 else 43200)
                     save(nsu,until,status); db.commit()
                     if code!=118 or len(docs)<50: break
+        backup_database(db,base)
         rows=[]; cancelled=set()
-        for (xml,) in db.execute('SELECT xml FROM docs WHERE cnpj=? ORDER BY nsu',(cnpj,)):
+        for (xml,) in period_documents(db,cnpj,period):
             root=fromstring(xml)
             if root.tag.split('}')[-1]=='procEventoNFe':
                 ev=root.find('./{*}retEvento/{*}infEvento')
