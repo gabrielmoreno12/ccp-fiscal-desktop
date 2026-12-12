@@ -1,0 +1,56 @@
+import re
+import json
+from pathlib import Path
+from core import valid_cnpj
+
+def entry(code, alias, cnpj=''):
+    code=code.strip()
+    alias=alias.strip()
+    cnpj=re.sub(r'[./\s-]','',cnpj)
+    if not re.fullmatch(r'[0-9]{1,12}',code) or not alias or len(alias)>100 or re.search(r'[<>:"/\\|?*\x00-\x1f]',alias) or alias.endswith('.'):
+        raise ValueError('Código ou apelido inválido para pasta Windows')
+    if cnpj and not valid_cnpj(cnpj):
+        raise ValueError('CNPJ inválido')
+    return dict(code=code,alias=alias,cnpj=cnpj)
+
+def validate(rows):
+    codes=set(); ids=set()
+    for row in rows:
+        e=entry(**row)
+        k=int(e['code'])
+        if k in codes or (e['cnpj'] and e['cnpj'] in ids):
+            raise ValueError('Código ou CNPJ duplicado')
+        codes.add(k)
+        if e['cnpj']:ids.add(e['cnpj'])
+    return rows
+
+def parse_bulk(raw):
+    rows=[]
+    for line in raw.splitlines():
+        if not line.strip():continue
+        code,sep,alias=line.partition('-')
+        if not sep:raise ValueError('Use código-apelido em cada linha')
+        rows.append(entry(code,alias))
+    return validate(rows)
+
+def load(path):
+    return validate(json.loads(path.read_text(encoding='utf-8'))) if path.exists() else []
+
+def save(path,rows):
+    validate(rows)
+    tmp=path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(rows,ensure_ascii=False,indent=2),encoding='utf-8')
+    tmp.replace(path)
+
+def folder_map(rows):
+    return {r['cnpj']:r['code']+'-'+r['alias'] for r in validate(rows) if r['cnpj']}
+
+def target(destination,cnpj,folders):
+    if not destination:raise ValueError('Configure a pasta de destino')
+    if cnpj not in folders:raise ValueError('Vincule o CNPJ no Cadastro de Empresas')
+    name=folders[cnpj]
+    code,_,alias=name.partition('-')
+    entry(code,alias,cnpj)
+    path=Path(destination)/name
+    if path.is_symlink():raise ValueError('Pasta de empresa não pode ser link')
+    return path
