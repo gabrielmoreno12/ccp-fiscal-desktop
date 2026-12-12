@@ -141,7 +141,8 @@ def run_query(cfg,log,ask,staging,control=None):
     company=resolve(cnpj,cfg['env'],historical,log,checkpoint)
     result['company']=company
     if download:
-        out=Path(cfg['out'])/cfg['env']/company_folder(company,cnpj)/f'{month:02d}-{year%100:02d}'
+        from registry import target
+        out=target(cfg['out'],cnpj,cfg.get('folders',{}))
         out.mkdir(parents=True,exist_ok=True)
         import shutil
         required=sum(p.stat().st_size for p in staging.glob('*.xml'))
@@ -151,8 +152,7 @@ def run_query(cfg,log,ask,staging,control=None):
                 atomic_document(out/file.name,file.read_bytes());counts['XML']+=1
             except OSError:
                 counts['Falhas']+=1;result['complete']=False;log('Falha ao gravar XML na pasta de destino.')
-        if not company:log('Razão social indisponível; pasta identificada pelo CNPJ.')
-        log(f'XMLs gravados na estrutura empresa / {month:02d}-{year%100:02d}.')
+        log('XMLs gravados na pasta cadastrada código-apelido.')
     result['imported']=counts['XML']; result['download']=download
     log(('report',result))
     log(('Fim da distribuição.' if result['complete'] else 'Consulta incompleta.')+' Último NSU: '+str(nsu))
