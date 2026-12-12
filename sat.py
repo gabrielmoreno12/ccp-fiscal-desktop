@@ -1,3 +1,4 @@
+from certificate import checked_pfx
 from requests_pkcs12 import Pkcs12Adapter
 import requests
 
@@ -5,7 +6,7 @@ WSDL='https://satnfe.sef.sc.gov.br/ws/distribuicao/nfedownloadv2.asmx?WSDL'
 
 def probe(cert,password):
     with requests.Session() as session:
-        session.mount('https://satnfe.sef.sc.gov.br/',Pkcs12Adapter(pkcs12_filename=cert,pkcs12_password=password))
+        session.mount('https://satnfe.sef.sc.gov.br/',Pkcs12Adapter(pkcs12_data=checked_pfx(cert,password),pkcs12_password=password))
         response=session.get(WSDL,timeout=(10,30),allow_redirects=False)
         response.raise_for_status()
         from defusedxml.ElementTree import fromstring
@@ -69,7 +70,7 @@ def sync(base,cert,password,cnpj,period,online=True):
             db.execute('INSERT OR REPLACE INTO state VALUES (?,?,?,?)',(cnpj,n,u,s))
         if online and time.time()>=until:
             with requests.Session() as session:
-                session.mount('https://satnfe.sef.sc.gov.br/',Pkcs12Adapter(pkcs12_filename=cert,pkcs12_password=password))
+                session.mount('https://satnfe.sef.sc.gov.br/',Pkcs12Adapter(pkcs12_data=checked_pfx(cert,password),pkcs12_password=password))
                 client=Client(WSDL,transport=Transport(session=session,timeout=30,operation_timeout=90),settings=Settings(strict=True,forbid_dtd=True,forbid_entities=True,forbid_external=True))
                 service=client.service
                 if not str(service._binding_options['address']).lower().startswith('https://satnfe.sef.sc.gov.br/ws/distribuicao/'): raise ValueError('Endpoint inesperado')
