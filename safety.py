@@ -22,3 +22,22 @@ def backup_settings(base):
         if source.is_file():
             shutil.copy2(source,target/name)
     return target
+
+
+def atomic_document(path, data):
+    """Preserve existing fiscal files; publish complete new files without overwrite."""
+    import os
+    path=Path(path)
+    if path.is_symlink(): raise OSError('Destino simbólico não permitido')
+    if path.exists():
+        if path.read_bytes()!=data: raise OSError('Documento existente divergente')
+        return
+    fd,tmp=tempfile.mkstemp(prefix='.ccp-',suffix='.tmp',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb') as stream:
+            stream.write(data); stream.flush(); os.fsync(stream.fileno())
+        try: os.link(tmp,path)
+        except FileExistsError:
+            if path.is_symlink() or path.read_bytes()!=data: raise OSError('Documento existente divergente')
+    finally:
+        Path(tmp).unlink(missing_ok=True)
