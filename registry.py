@@ -30,7 +30,8 @@ def parse_bulk(raw):
         if not line.strip():continue
         code,sep,alias=line.partition('-')
         if not sep:raise ValueError('Use código-apelido em cada linha')
-        rows.append(entry(code,alias))
+        alias,sep,cnpj=alias.partition(';')
+        rows.append(entry(code,alias,cnpj))
     return validate(rows)
 
 def load(path):
@@ -54,3 +55,19 @@ def target(destination,cnpj,folders):
     path=Path(destination)/name
     if path.is_symlink():raise ValueError('Pasta de empresa não pode ser link')
     return path
+
+
+def merge_bulk(rows,incoming):
+    result={int(r['code']):dict(r) for r in rows}
+    added=updated=0
+    for r in incoming:
+        k=int(r['code'])
+        if k not in result:
+            result[k]=r; added+=1
+        elif r['cnpj']:
+            old=result[k]
+            if old['cnpj'] and old['cnpj']!=r['cnpj']:
+                raise ValueError('CNPJ divergente no código '+r['code'])
+            if not old['cnpj']:
+                old['cnpj']=r['cnpj']; updated+=1
+    return validate(list(result.values())),added,updated
