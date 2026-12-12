@@ -50,6 +50,13 @@ def parse_reply(raw):
 
 from sat_fiscal import sales_amount, SALE_CFOPS
 
+def sat_status(code,msg):
+    if code==118:return '118 — DF-e localizados'
+    if code==9999:
+        ref=re.search(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',msg)
+        return '9999 — Falha SEF/SC; cache possivelmente incompleto'+(' | Referência: '+ref.group(0) if ref else '')
+    return f'{code} — Retorno SAT; conferir código'
+
 def sync(base,cert,password,cnpj,period,online=True):
     with sat_database(base) as db:
         nsu,until,status=db.execute('SELECT nsu,until,status FROM state WHERE cnpj=?',(cnpj,)).fetchone() or (0,0,'Sem sincronização')
@@ -87,7 +94,7 @@ def sync(base,cert,password,cnpj,period,online=True):
                         from xml.etree.ElementTree import tostring
                         raw=tostring(root)
                     code,msg,last,docs=parse_reply(raw)
-                    status=f'{code} — '+('DF-e localizados' if code==118 else 'Falha de processamento SEF/SC; NSU preservado' if code==9999 else 'Retorno SAT; conferir código')
+                    status=sat_status(code,msg)
                     if code==118:
                         if last<=nsu or docs[0][0]<=nsu or docs[-1][0]!=last: raise ValueError('Continuação NSU inconsistente')
                         for n,x in docs:
@@ -99,6 +106,8 @@ def sync(base,cert,password,cnpj,period,online=True):
                     else: until=time.time()+(3600 if code==110 else 43200)
                     save(nsu,until,status); db.commit()
                     if code!=118 or len(docs)<50: break
+        if not online or not status.startswith('118'):
+            status='CACHE — '+status+' | Atualização não confirmada'
         backup_database(db,base)
         rows=[]; cancelled=set()
         for (xml,) in period_documents(db,cnpj,period):
