@@ -16,7 +16,8 @@ def probe(cert,password):
         operations=sorted({x.attrib['name'] for x in root.findall('.//{http://schemas.xmlsoap.org/wsdl/}portType/{http://schemas.xmlsoap.org/wsdl/}operation') if 'name' in x.attrib})
         return operations
 
-import sqlite3, time, re, base64, gzip, io
+import time, re, base64, gzip, io
+from sat_storage import sat_database
 from decimal import Decimal
 from pathlib import Path
 from lxml import etree
@@ -60,11 +61,7 @@ def sales_amount(inf):
     return total
 
 def sync(base,cert,password,cnpj,period,online=True):
-    db=sqlite3.connect(str(Path(base)/'sat.sqlite'),timeout=10)
-    try:
-        db.execute('CREATE TABLE IF NOT EXISTS state (cnpj TEXT PRIMARY KEY, nsu INTEGER, until REAL, status TEXT)')
-        db.execute('CREATE TABLE IF NOT EXISTS docs (cnpj TEXT, nsu INTEGER, xml BLOB, PRIMARY KEY(cnpj,nsu))')
-        db.commit()
+    with sat_database(base) as db:
         nsu,until,status=db.execute('SELECT nsu,until,status FROM state WHERE cnpj=?',(cnpj,)).fetchone() or (0,0,'Sem sincronização')
         def save(n,u,s):
             db.execute('INSERT OR REPLACE INTO state VALUES (?,?,?,?)',(cnpj,n,u,s))
@@ -136,4 +133,4 @@ def sync(base,cert,password,cnpj,period,online=True):
         unique={}
         for row in rows: unique[(row[0],row[1])]=row
         return status,until,[(r,'CANCELADA' if r[1] in cancelled else 'Recebida') for r in unique.values()]
-    finally: db.close()
+
