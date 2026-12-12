@@ -21,6 +21,12 @@ def backup_settings(base):
         source=base/name
         if source.is_file():
             shutil.copy2(source,target/name)
+    # Keep only the newest 10 backups created by this application.
+    import re
+    backups=sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and re.fullmatch(r'\d{8}-\d{6}-[a-z0-9_]+',p.name)),key=lambda p:p.name,reverse=True)
+    for old in backups[10:]:
+        if old!=target and all(p.name in ('configuracoes.json','aparencia.json') and p.is_file() and not p.is_symlink() for p in old.iterdir()):
+            shutil.rmtree(old)
     return target
 
 
