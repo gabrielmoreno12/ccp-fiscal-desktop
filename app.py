@@ -413,7 +413,7 @@ class Window(QMainWindow):
                                     table.setItem(i,j,item)
                                 button=QPushButton(); button.setIcon(self.pdf_icon(self.theme.currentText()=='Escuro')); button.setIconSize(QSize(24,24)); button.setToolTip('Copiar chave e abrir consulta NF-e SEF/SC'); button.setEnabled(bool(re.fullmatch(r'[0-9]{44}',r[1]))); button.clicked.connect(lambda checked=False,k=r[1]:self.open_sat_pdf(k)); table.setCellWidget(i,7,button)
                     else:msg='Falha SAT: '+m[2]+' | Consulte o cache; não repita imediatamente.'
-                    self.sat_status.setText(msg); self.record('SAT: '+msg)
+                    self.sat_status.setText(msg); self.sat_status.setStyleSheet('font-weight:600;color:'+('#fbbf24' if self.theme.currentText()=='Escuro' else '#92400e')+';' if 'CACHE' in msg or 'Falha' in msg else ''); self.record('Aplicativo: SAT '+msg if '9999' in msg else 'SAT: '+msg)
                 elif m[0]=='sat_export':
                     self.busy=False; self.sat_download.setEnabled(bool(self.sat_result)); self.sat_progress.hide()
                     if m[1]:QMessageBox.information(self,'SAT',f'{m[2]} XMLs disponíveis na pasta de destino.')
