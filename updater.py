@@ -7,7 +7,19 @@ import tempfile
 import shutil
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+class ReleaseRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        p=urlparse(newurl)
+        if p.scheme!='https' or p.hostname not in {'github.com','api.github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'} or p.username or p.password or p.port not in (None,443):
+            raise ValueError('Redirecionamento de atualização não autorizado')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def urlopen(req,timeout):
+    p=urlparse(req.full_url)
+    if p.scheme!='https' or p.hostname not in {'github.com','api.github.com'} or p.username or p.password or p.port not in (None,443): raise ValueError('Origem de atualização não autorizada')
+    return build_opener(ReleaseRedirect()).open(req,timeout=timeout)
 
 APP_VERSION = "0.29"
 APP_TAG = "v0.29-beta.3"
