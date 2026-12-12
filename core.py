@@ -64,6 +64,7 @@ def run_query(cfg,log,ask,staging,control=None):
             checkpoint()
             log(f'Consultando NSU {nsu} — {cfg["env"]}')
             for attempt in range(3):
+                r=None
                 checkpoint()
                 try:
                     r=s.get(f'{host}/contribuintes/DFe/{nsu}',params={'cnpjConsulta':cnpj,'lote':'true'},timeout=(10,35),allow_redirects=False)
@@ -74,7 +75,7 @@ def run_query(cfg,log,ask,staging,control=None):
                     if attempt==2:raise
                 log(f'Aplicativo: reconexão automática {attempt+1}/2')
                 delay=2**(attempt+1)
-                if "r" in locals() and r.status_code==429:
+                if r is not None and r.status_code==429:
                     try: delay=max(delay,int(r.headers.get("Retry-After",delay)))
                     except ValueError: delay=max(delay,60)
                 wait(delay)
@@ -127,7 +128,7 @@ def run_query(cfg,log,ask,staging,control=None):
                     if (dt.year,dt.month)!=(year,month):counts['Fora do mês']+=1;continue
                     name=key if re.fullmatch(r'\d{50}',key) else num
                     if download:
-                        (staging/f'{name}.xml').write_bytes(xml)
+                        atomic_document(staging/f'{name}.xml',xml)
                     log(f'Nota processada: NSU {num}')
                 except Exception as e:counts['Falhas']+=1;log(f'Falha NSU {num}: {type(e).__name__}')
             if next_nsu<=nsu:log('Sem avanço de NSU; consulta interrompida.');break
