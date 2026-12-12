@@ -255,8 +255,8 @@ class Window(QMainWindow):
     def open_sat_pdf(self,key):
         if not re.fullmatch(r'[0-9]{44}',key):return
         QApplication.clipboard().setText(key)
-        if QDesktopServices.openUrl(QUrl('https://www.nfe.fazenda.gov.br/portal/consultaRecaptcha.aspx?tipoConsulta=resumo&tipoConteudo=7PhJ+gAVw2g=')):
-            self.statusBar().showMessage('Chave copiada. Cole no portal para consultar o DANFE.',15000)
+        if QDesktopServices.openUrl(QUrl('https://tributario.sef.sc.gov.br/tax.NET/Sat.NFe.Web/Consultas/ConsultaPublicaNFe.aspx?amb=PROD')):
+            self.statusBar().showMessage('Chave copiada. Cole na consulta pública SEF/SC.',15000)
         else:QMessageBox.warning(self,'DANFE','Não foi possível abrir o navegador. A chave foi copiada.')
     def navigate(self,i):
         self.stack.setCurrentIndex(i)
@@ -384,7 +384,7 @@ class Window(QMainWindow):
                                     if st=='CANCELADA':item.setBackground(QColor('#492b35' if self.theme.currentText()=='Escuro' else '#fde8e8'))
                                     if j==5:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
                                     table.setItem(i,j,item)
-                                button=QPushButton(); button.setIcon(self.pdf_icon(self.theme.currentText()=='Escuro')); button.setIconSize(QSize(24,24)); button.setToolTip('Copiar chave e abrir consulta oficial NF-e'); button.setEnabled(bool(re.fullmatch(r'[0-9]{44}',r[1]))); button.clicked.connect(lambda checked=False,k=r[1]:self.open_sat_pdf(k)); table.setCellWidget(i,7,button)
+                                button=QPushButton(); button.setIcon(self.pdf_icon(self.theme.currentText()=='Escuro')); button.setIconSize(QSize(24,24)); button.setToolTip('Copiar chave e abrir consulta NF-e SEF/SC'); button.setEnabled(bool(re.fullmatch(r'[0-9]{44}',r[1]))); button.clicked.connect(lambda checked=False,k=r[1]:self.open_sat_pdf(k)); table.setCellWidget(i,7,button)
                     else:msg='Falha SAT: '+m[2]+' | Consulte o cache; não repita imediatamente.'
                     self.sat_status.setText(msg); self.record('SAT: '+msg)
                 elif m[0]=='sat_export':
