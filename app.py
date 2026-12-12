@@ -46,7 +46,7 @@ class BlockProgress(QProgressBar):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CCP Fiscal | 0.29'); self.resize(1240,820); self.setMinimumSize(850,600)
+        super().__init__(); self.setWindowTitle('CCP Fiscal | '+APP_TAG); self.resize(1240,820); self.setMinimumSize(850,600)
         self.base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; self.base.mkdir(parents=True,exist_ok=True)
         self.settings=self.base/'configuracoes.json'; self.appearance=self.base/'aparencia.json'; self.logfile=self.base/'diagnostico.txt'
         try: saved=credentials.load(self.settings)
@@ -97,6 +97,7 @@ class Window(QMainWindow):
         profile_row=QHBoxLayout(); profile_row.addWidget(self.profile_combo,1); profile_row.addWidget(add_profile); fl.addRow('Procurador',profile_row)
         self.profile_combo.currentTextChanged.connect(self.switch_profile)
         field(fl,'cert','Certificado A1',self.saved_cert); field(fl,'password','Senha','')
+        self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear())
         self.remcert=QCheckBox('Lembrar certificado'); self.remcert.setChecked(bool(self.saved_cert)); self.rempw=QCheckBox('Lembrar senha'); self.rempw.setChecked(bool(self.profiles[self.active_profile].get('remember_password'))); checks=QHBoxLayout(); checks.addWidget(self.remcert); checks.addWidget(self.rempw); checks.addStretch(); fl.addRow('',checks)
         b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow('',b)
         fl=section('Configurações fiscais')
@@ -295,6 +296,7 @@ class Window(QMainWindow):
             QMessageBox.warning(self,'Procurador','Informe um nome novo e válido.');return
         self.profiles[name]={}; self.profile_combo.addItem(name); self.profile_combo.setCurrentText(name)
     def save(self):
+        if self.busy or self.update_busy:return False
         try:
             cert=self.fields['cert'].text(); pw=self.fields['password'].text()
             if self.rempw.isChecked() and (not self.remcert.isChecked() or not pw):raise ValueError()
@@ -302,6 +304,8 @@ class Window(QMainWindow):
             settings=credentials.load(self.settings); settings.update(profiles=self.profiles,cnpj=self.fields['cnpj'].text(),out=self.fields['out'].text(),env=self.env.currentText()); credentials.save_profile(self.settings,settings,self.active_profile,cert if self.remcert.isChecked() else '',pw,self.rempw.isChecked()); self.profiles=credentials.profiles(settings); self.record('Aplicativo: configurações salvas'); return True
         except Exception: self.record('Falha técnica: armazenamento de credenciais'); QMessageBox.warning(self,'Configurações','Confira certificado, senha e credenciais do Windows.'); return False
     def remove(self):
+        if self.busy or self.update_busy:return
+        if QMessageBox.question(self,'Credenciais','Remover somente as credenciais de '+self.active_profile+'?')!=QMessageBox.StandardButton.Yes:return
         try:
             s=credentials.load(self.settings); s['profiles']=self.profiles; credentials.save_profile(self.settings,s,self.active_profile,'','',False); self.profiles=credentials.profiles(s); self.fields['cert'].clear(); self.fields['password'].clear(); self.remcert.setChecked(False); self.rempw.setChecked(False); self.record('Aplicativo: credenciais removidas')
         except Exception:self.record('Falha técnica: remoção de credenciais'); QMessageBox.warning(self,'Credenciais','Não foi possível remover as credenciais.')
