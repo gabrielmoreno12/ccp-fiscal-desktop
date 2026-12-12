@@ -1,3 +1,4 @@
+from certificate import checked_pfx
 import requests, base64, gzip, re, threading, queue, json, io
 from safety import atomic_document
 from pathlib import Path
@@ -53,10 +54,10 @@ def run_query(cfg,log,ask,staging,control=None):
     seen=set(); complete=False; keys=[]; notes={}; events={}; nsu_start=nsu
     with requests.Session() as s:
         try:
-            cert_bytes=Path(cfg['cert']).read_bytes()
+            cert_bytes=checked_pfx(cfg['cert'],cfg['password'])
             s.mount(host+'/',Pkcs12Adapter(pkcs12_data=cert_bytes,pkcs12_password=cfg['password']))
         except ValueError:
-            raise RuntimeError('Certificado A1: senha incorreta, PFX inválido ou incompatível') from None
+            raise RuntimeError('Certificado A1: senha incorreta, PFX inválido, incompatível ou fora da validade') from None
         except OSError:
             raise RuntimeError('Certificado A1: arquivo indisponível; verifique sincronização local') from None
         log('Aplicativo: certificado carregado em nova sessão TLS')
