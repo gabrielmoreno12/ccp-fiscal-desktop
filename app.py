@@ -203,14 +203,16 @@ class Window(QMainWindow):
             item=table.item(row,col)
             if item:self.copy_money(item.text())
     def build_sat(self):
+        self.sat_result=None
+        self.sat_context=None
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
         heading=QLabel('NF-C SAT SEF — Comércio'); heading.setObjectName('heading'); layout.addWidget(heading)
         form=QHBoxLayout(); self.sat_cnpj=QLineEdit(); self.sat_cnpj.setPlaceholderText('CNPJ'); form.addWidget(self.sat_cnpj)
         self.sat_month=QSpinBox(); self.sat_month.setRange(1,12); self.sat_month.setValue(date.today().month); form.addWidget(self.sat_month)
         self.sat_year=QSpinBox(); self.sat_year.setRange(2006,2100); self.sat_year.setValue(date.today().year); form.addWidget(self.sat_year); layout.addLayout(form)
         self.sat_status=QLabel('Distribuição com atraso mínimo de 24 horas.'); self.sat_status.setWordWrap(True); layout.addWidget(self.sat_status)
-        buttons=QHBoxLayout(); self.sat_go=QPushButton('Sincronizar SAT'); self.sat_go.setObjectName('primary'); self.sat_go.clicked.connect(lambda:self.start_sat(True)); buttons.addWidget(self.sat_go)
-        self.sat_local=QPushButton('Consultar cache'); self.sat_local.clicked.connect(lambda:self.start_sat(False)); buttons.addWidget(self.sat_local); layout.addLayout(buttons)
+        buttons=QHBoxLayout(); self.sat_go=QPushButton('Consultar notas'); self.sat_go.setObjectName('primary'); self.sat_go.clicked.connect(lambda:self.start_sat(True)); buttons.addWidget(self.sat_go)
+        self.sat_local=QPushButton('Consultar cache'); self.sat_local.clicked.connect(lambda:self.start_sat(False)); buttons.addWidget(self.sat_local); self.sat_download=QPushButton('Baixar XMLs'); self.sat_download.setEnabled(False); self.sat_download.clicked.connect(self.download_sat); buttons.addWidget(self.sat_download); layout.addLayout(buttons)
         self.sat_progress=BlockProgress(); self.sat_progress.setFixedHeight(10); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
         tabs=QTabWidget(); self.sat_tables={}; self.sat_totals={}; self.sat_metrics={}
         for name in ('Entradas','Saídas'):
@@ -218,7 +220,7 @@ class Window(QMainWindow):
             for label in (('Vendas identificadas','Demais notas de saída','Notas de venda','Canceladas') if name=='Saídas' else ('Total de entradas','Notas recebidas','Notas válidas','Canceladas')):
                 frame=QFrame(); frame.setObjectName('metric'); card=QVBoxLayout(frame); card.addWidget(QLabel(label)); val=MoneyLabel('—'); val.setObjectName('metricValue'); card.addWidget(val); cards.addWidget(frame,1); metrics.append(val)
             pl.addLayout(cards); self.sat_metrics[name]=metrics; self.sat_totals[name]=metrics[0]
-            table=QTableWidget(0,7); table.setHorizontalHeaderLabels(['Número','Emissão','Empresa','CFOP','Situação','Valor','Chave']); table.setShowGrid(False); table.setAlternatingRowColors(True); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); table.verticalHeader().hide(); table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents); table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch); table.horizontalHeader().setSectionResizeMode(6,QHeaderView.ResizeMode.Interactive); table.setColumnWidth(6,160); table.setMouseTracking(True); table.cellClicked.connect(lambda row,col,t=table:self.copy_cell(t,row,col,5)); table.cellEntered.connect(lambda row,col,t=table:t.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==5 else Qt.CursorShape.ArrowCursor)); pl.addWidget(table,1); tabs.addTab(pane,name); self.sat_tables[name]=table
+            table=QTableWidget(0,8); table.setHorizontalHeaderLabels(['Número','Emissão','Empresa','CFOP','Situação','Valor','Chave','PDF']); table.setShowGrid(False); table.setAlternatingRowColors(True); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); table.verticalHeader().hide(); table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents); table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch); table.horizontalHeader().setSectionResizeMode(6,QHeaderView.ResizeMode.Interactive); table.setColumnWidth(6,160); table.setMouseTracking(True); table.cellClicked.connect(lambda row,col,t=table:self.copy_cell(t,row,col,5)); table.cellEntered.connect(lambda row,col,t=table:t.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==5 else Qt.CursorShape.ArrowCursor)); pl.addWidget(table,1); tabs.addTab(pane,name); self.sat_tables[name]=table
         layout.addWidget(tabs,1)
         layout.addWidget(QLabel('Saídas: itens de venda por CFOP, menos descontos; exclui canceladas e demais operações. Indicador gerencial.'))
     def start_sat(self,online):
@@ -227,6 +229,7 @@ class Window(QMainWindow):
         if not re.fullmatch(r'[A-Z0-9]{12}[0-9]{2}',cnpj) or (online and (not cfg.get('cert') or not cfg.get('password'))):
             QMessageBox.warning(self,'SAT','Informe CNPJ e configure certificado e senha.'); return
         period=f'{self.sat_year.value():04d}-{self.sat_month.value():02d}'
+        self.sat_result=None; self.sat_context=(cnpj,period); self.sat_download.setEnabled(False)
         self.busy=True; self.sat_go.setEnabled(False); self.sat_local.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show(); self.sat_status.setText('Processando…')
         for table in self.sat_tables.values():table.setRowCount(0)
         for metrics in self.sat_metrics.values():
@@ -235,6 +238,26 @@ class Window(QMainWindow):
             try:self.q.put(('sat_done',True,sync(self.base,cfg['cert'],cfg['password'],cnpj,period,online)))
             except Exception as exc:self.q.put(('sat_done',False,type(exc).__name__))
         threading.Thread(target=worker,daemon=True).start()
+    def download_sat(self):
+        if self.busy or self.update_busy or not self.sat_result:return
+        from sat_export import export_xml
+        cnpj,period=self.sat_context
+        destination=self.fields['out'].text()
+        if not destination:
+            QMessageBox.warning(self,'SAT','Configure a pasta de destino.');return
+        if QMessageBox.question(self,'Baixar XMLs',f'Exportar entradas e saídas de {cnpj}, competência {period}?')!=QMessageBox.StandardButton.Yes:return
+        rows=self.sat_result
+        self.busy=True; self.sat_download.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show()
+        def worker():
+            try:self.q.put(('sat_export',True,export_xml(rows,destination,cnpj,period)))
+            except Exception as exc:self.q.put(('sat_export',False,type(exc).__name__))
+        threading.Thread(target=worker,daemon=True).start()
+    def open_sat_pdf(self,key):
+        if not re.fullmatch(r'[0-9]{44}',key):return
+        QApplication.clipboard().setText(key)
+        if QDesktopServices.openUrl(QUrl('https://www.nfe.fazenda.gov.br/portal/consultaRecaptcha.aspx?tipoConsulta=resumo&tipoConteudo=7PhJ+gAVw2g=')):
+            self.statusBar().showMessage('Chave copiada. Cole no portal para consultar o DANFE.',15000)
+        else:QMessageBox.warning(self,'DANFE','Não foi possível abrir o navegador. A chave foi copiada.')
     def navigate(self,i):
         self.stack.setCurrentIndex(i)
         for j,b in self.nav.items():b.setChecked(i==j)
@@ -350,7 +373,7 @@ class Window(QMainWindow):
                 if m[0]=='sat_done':
                     self.busy=False; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_progress.hide()
                     if m[1]:
-                        status,until,rows=m[2]; msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
+                        status,until,rows=m[2]; self.sat_result=rows; self.sat_download.setEnabled(bool(rows)); msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
                         for name,table in self.sat_tables.items():
                             subset=[(r,st) for r,st in rows if r[0]==name]; table.setRowCount(len(subset))
                             self.sat_totals[name].setText(money(sum(r[8] if name=='Saídas' else r[6] for r,st in subset if st!='CANCELADA')))
@@ -361,8 +384,13 @@ class Window(QMainWindow):
                                     if st=='CANCELADA':item.setBackground(QColor('#492b35' if self.theme.currentText()=='Escuro' else '#fde8e8'))
                                     if j==5:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
                                     table.setItem(i,j,item)
+                                button=QPushButton(); button.setIcon(self.pdf_icon(self.theme.currentText()=='Escuro')); button.setIconSize(QSize(24,24)); button.setToolTip('Copiar chave e abrir consulta oficial NF-e'); button.setEnabled(bool(re.fullmatch(r'[0-9]{44}',r[1]))); button.clicked.connect(lambda checked=False,k=r[1]:self.open_sat_pdf(k)); table.setCellWidget(i,7,button)
                     else:msg='Falha SAT: '+m[2]+' | Consulte o cache; não repita imediatamente.'
                     self.sat_status.setText(msg); self.record('SAT: '+msg)
+                elif m[0]=='sat_export':
+                    self.busy=False; self.sat_download.setEnabled(bool(self.sat_result)); self.sat_progress.hide()
+                    if m[1]:QMessageBox.information(self,'SAT',f'{m[2]} XMLs disponíveis na pasta de destino.')
+                    else:QMessageBox.warning(self,'SAT','Exportação interrompida: '+m[2]+'. Arquivos existentes preservados; confira a pasta.')
                 elif m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
                     self.update_busy=False; self.update_button.setEnabled(True); self.update_progress.hide(); self.statusBar().clearMessage(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
