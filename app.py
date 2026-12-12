@@ -397,6 +397,10 @@ class Window(QMainWindow):
                     self.busy=False; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_progress.hide()
                     if m[1]:
                         status,until,rows=m[2]; self.sat_result=rows; self.sat_download.setEnabled(bool(rows)); msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
+                        if status.startswith('9999'):
+                            msg='SAT indisponível (9999) — dados do cache; faturamento pode estar incompleto. '+msg
+                        elif not status.startswith('118'):
+                            msg='Dados locais — confira o retorno da SEF/SC. '+msg
                         for name,table in self.sat_tables.items():
                             subset=[(r,st) for r,st in rows if r[0]==name]; table.setRowCount(len(subset))
                             self.sat_totals[name].setText(money(sum(r[8] if name=='Saídas' else r[6] for r,st in subset if st!='CANCELADA')))
