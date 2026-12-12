@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile
 from PySide6.QtGui import QFont, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
 import credentials
+import registry
 from core import run, HOSTS, valid_cnpj
 from report import money
 from batch import Control, Cancelled, parse_companies, execute
@@ -58,7 +59,7 @@ class Window(QMainWindow):
         side=QFrame(); side.setObjectName('sidebar'); side.setFixedWidth(205); sl=QVBoxLayout(side); sl.setContentsMargins(16,24,16,16)
         brand=QLabel('CCP | Fiscal'); brand.setObjectName('brand'); sl.addWidget(brand); sl.addWidget(QLabel('Central Fiscal')); sl.addSpacing(24)
         self.stack=QStackedWidget(); self.nav={}
-        for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(1,'Configurações'),(2,'Diagnóstico')]:
+        for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(5,'Cadastro de Empresas'),(1,'Configurações'),(2,'Diagnóstico')]:
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav[i]=b
         self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); sl.addWidget(QLabel('Desktop • '+APP_TAG)); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
@@ -140,7 +141,69 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(4,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.build_sat(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+        self.build_sat(); self.build_registry(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+    def build_registry(self):
+        self.registry_path=self.base/'empresas.json'
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
+        title=QLabel('Cadastro de Empresas'); title.setObjectName('heading'); layout.addWidget(title)
+        layout.addWidget(QLabel('Pasta de destino: código-apelido. Vincule o CNPJ antes de baixar XMLs.'))
+        self.registry_search=QLineEdit(); self.registry_search.setPlaceholderText('Pesquisar código, apelido ou CNPJ'); layout.addWidget(self.registry_search)
+        self.registry_table=QTableWidget(0,3); self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ']); self.registry_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.registry_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); layout.addWidget(self.registry_table,1)
+        buttons=QHBoxLayout(); layout.addLayout(buttons)
+        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Excluir',self.delete_registry),('Importar em lote',self.bulk_registry)]:
+            b=QPushButton(label); b.clicked.connect(action); buttons.addWidget(b)
+        self.registry_search.textChanged.connect(self.refresh_registry)
+        self.refresh_registry()
+    def refresh_registry(self):
+        try: rows=registry.load(self.registry_path)
+        except Exception as e:
+            QMessageBox.warning(self,'Cadastro',str(e)); return
+        term=self.registry_search.text().casefold()
+        rows=[r for r in rows if term in ' '.join(r.values()).casefold()]
+        self.registry_table.setRowCount(len(rows))
+        for i,r in enumerate(rows):
+            for j,k in enumerate(('code','alias','cnpj')):
+                self.registry_table.setItem(i,j,QTableWidgetItem(r[k]))
+    def selected_registry(self):
+        i=self.registry_table.currentRow()
+        return self.registry_table.item(i,0).text() if i>=0 and self.registry_table.item(i,0) else None
+    def edit_registry(self,editing):
+        if self.busy:return
+        try:
+            rows=registry.load(self.registry_path)
+            code=self.selected_registry() if editing else None
+            if editing and not code:return
+            old=next((r for r in rows if r['code']==code),{})
+            dialog=QDialog(self); dialog.setWindowTitle('Cadastro de empresa'); form=QFormLayout(dialog)
+            fields={}
+            for k,label in [('code','Código'),('alias','Apelido'),('cnpj','CNPJ (opcional)')]:
+                fields[k]=QLineEdit(old.get(k,'')); form.addRow(label,fields[k])
+            buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); form.addRow(buttons)
+            if not dialog.exec():return
+            new=registry.entry(**{k:w.text() for k,w in fields.items()})
+            registry.save(self.registry_path,[r for r in rows if r['code']!=code]+[new]); self.refresh_registry()
+        except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
+    def delete_registry(self):
+        if self.busy:return
+        code=self.selected_registry()
+        if not code:return
+        if QMessageBox.question(self,'Excluir','Excluir cadastro? Os XMLs existentes serão preservados.')!=QMessageBox.StandardButton.Yes:return
+        try:
+            registry.save(self.registry_path,[r for r in registry.load(self.registry_path) if r['code']!=code]); self.refresh_registry()
+        except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
+    def bulk_registry(self):
+        if self.busy:return
+        dialog=QDialog(self); dialog.setWindowTitle('Importar empresas em lote'); dialog.resize(600,450); layout=QVBoxLayout(dialog)
+        layout.addWidget(QLabel('Cole uma empresa por linha, no formato código-apelido.'))
+        field=QPlainTextEdit(); field.setPlaceholderText('001-EMPRESA A'); layout.addWidget(field)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if not dialog.exec():return
+        try:
+            rows=registry.load(self.registry_path); incoming=registry.parse_bulk(field.toPlainText())
+            existing={int(r['code']) for r in rows}; added=[r for r in incoming if int(r['code']) not in existing]
+            registry.save(self.registry_path,rows+added); self.refresh_registry()
+            QMessageBox.information(self,'Cadastro',f'{len(added)} cadastradas; {len(incoming)-len(added)} códigos existentes preservados.')
+        except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def check_updates(self, silent=False):
         if self.update_busy or self.busy:
             if not silent:QMessageBox.information(self,'Atualizações','Finalize a consulta atual antes de verificar atualizações.')
@@ -251,10 +314,14 @@ class Window(QMainWindow):
         if not destination:
             QMessageBox.warning(self,'SAT','Configure a pasta de destino.');return
         if QMessageBox.question(self,'Baixar XMLs',f'Exportar entradas e saídas de {cnpj}, competência {period}?')!=QMessageBox.StandardButton.Yes:return
+        try:
+            folders=registry.folder_map(registry.load(self.registry_path))
+            registry.target(destination,cnpj,folders)
+        except Exception as e:QMessageBox.warning(self,'Cadastro',str(e));return
         rows=self.sat_result
         self.busy=True; self.sat_download.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show()
         def worker():
-            try:self.q.put(('sat_export',True,export_xml(rows,destination,cnpj,period)))
+            try:self.q.put(('sat_export',True,export_xml(rows,destination,cnpj,period,folders=folders)))
             except Exception as exc:self.q.put(('sat_export',False,type(exc).__name__))
         threading.Thread(target=worker,daemon=True).start()
     def open_sat_pdf(self,key):
@@ -327,12 +394,18 @@ class Window(QMainWindow):
         except OSError:pass
     def get_config(self):
         cfg={k:(w.currentText() if isinstance(w,QComboBox) else str(w.value()) if isinstance(w,QSpinBox) else w.text()) for k,w in self.fields.items()}; cfg.update(env=self.env.currentText(),format='XML' if self.operation.currentIndex()==1 else 'CONSULTA')
+        cfg['folders']=registry.folder_map(registry.load(self.registry_path))
         return cfg
     def start(self):
         if self.busy or self.update_busy:return
         cfg=self.get_config()
         if not valid_cnpj(re.sub(r'\D','',cfg['cnpj'])) or not Path(cfg['cert']).is_file() or not cfg['password']:
             QMessageBox.warning(self,'Consulta','Confira o CNPJ e configure o certificado e a senha.');return
+        if cfg['format']=='XML':
+            try:
+                if cfg['env']!='Produção':raise ValueError('Exportação de testes desabilitada para evitar mistura com produção.')
+                registry.target(cfg['out'],re.sub(r'\D','',cfg['cnpj']),cfg['folders'])
+            except ValueError as e:QMessageBox.warning(self,'Cadastro',str(e));return
         # Do not rewrite the Windows vault on every query. Explicit Save remains available.
         self.busy=True; self.batch_go.setEnabled(False); self.retry.setEnabled(False); self.go.setEnabled(False); self.result=None; self.render(); self.set_fiscal_status('Consultando API…'); self.summary.setText('Consultando API…'); self.breakdown.clear(); self.progress.setRange(0,0); self.record('Início da consulta')
         def worker():
@@ -355,6 +428,11 @@ class Window(QMainWindow):
         else:
             cfg.update(month=self.batch_month.currentText(),year=str(self.batch_year.value()),format='XML' if self.batch_operation.currentIndex()==1 else 'CONSULTA')
             self.batch_results.clear(); self.batch_table.setRowCount(0); self.batch_cfg={k:cfg[k] for k in ('month','year','env','format','out')}
+        if cfg['format']=='XML':
+            try:
+                if cfg['env']!='Produção':raise ValueError('Exportação de testes desabilitada.')
+                for c in companies:registry.target(cfg['out'],c,cfg['folders'])
+            except ValueError as e:QMessageBox.warning(self,'Cadastro',str(e));return
         self.batch_month.setCurrentText(cfg['month']); self.batch_year.setValue(int(cfg['year'])); self.batch_operation.setCurrentIndex(int(cfg['format']=='XML'))
         for w in (self.batch_month,self.batch_year,self.batch_operation,self.batch_input):w.setEnabled(False)
         self.batch_run_label=f"{cfg['month']}/{cfg['year']} — {self.batch_operation.currentText()}"
