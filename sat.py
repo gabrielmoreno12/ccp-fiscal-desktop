@@ -28,7 +28,7 @@ from defusedxml.ElementTree import fromstring
 NS='http://www.satnfe.sef.sc.gov.br/ws/distribuicao-v2'
 def request_xml(cnpj,nsu):
     if not re.fullmatch(r'[A-Z0-9]{12}[0-9]{2}',cnpj): raise ValueError('CNPJ inválido')
-    return f'<distNFeSC xmlns="{NS}" versao="2.02"><tpAmb>1</tpAmb><verAplic>CCP Fiscal 0.30</verAplic><cUF>42</cUF><CNPJ>{cnpj}</CNPJ><solRel><indXML>1</indXML><indAtor>3</indAtor><ultNuNSU>{int(nsu)}</ultNuNSU></solRel></distNFeSC>'
+    return f'<distNFeSC xmlns="{NS}" versao="2.02"><tpAmb>1</tpAmb><verAplic>CCP Fiscal 0.31</verAplic><cUF>42</cUF><CNPJ>{cnpj}</CNPJ><solRel><indXML>1</indXML><indAtor>3</indAtor><ultNuNSU>{int(nsu)}</ultNuNSU></solRel></distNFeSC>'
 
 def parse_reply(raw):
     root=fromstring(raw)
