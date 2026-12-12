@@ -16,3 +16,9 @@ class RegistryTests(unittest.TestCase):
         for raw in ('001-A\n1-B','001-../x','abc-A'):
             with self.assertRaises(ValueError):registry.parse_bulk(raw)
         with self.assertRaises(ValueError):registry.target('x','12345678000195',{})
+
+    def test_bulk_cnpj(self):
+        incoming=registry.parse_bulk('001-EMPRESA - A;12.345.678/0001-95')
+        rows,added,updated=registry.merge_bulk(registry.parse_bulk('001-EMPRESA - A'),incoming)
+        self.assertEqual((added,updated),(0,1))
+        self.assertEqual(rows[0]['cnpj'],'12345678000195')
