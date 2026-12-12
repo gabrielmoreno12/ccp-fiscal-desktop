@@ -33,9 +33,10 @@ def parse_reply(raw):
     def val(n): return root.findtext('{*}'+n)
     code=int(val('cStat')); docs=[]
     if code==118:
-        with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(val('loteDistComp')))) as gz:
+        with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(''.join(val('loteDistComp').split()),validate=True))) as gz:
             data=gz.read(100_000_001)
         if len(data)>100_000_000: raise ValueError('Lote excede limite local')
+        fromstring(data)  # Reject DTD/entity attacks before preserving XML namespaces.
         lot=etree.fromstring(data,parser=etree.XMLParser(resolve_entities=False,no_network=True))
         for item in lot:
             children=list(item)
@@ -98,10 +99,13 @@ def sync(base,cert,password,cnpj,period,online=True):
                         from xml.etree.ElementTree import tostring
                         raw=tostring(root)
                     code,msg,last,docs=parse_reply(raw)
-                    status=f'{code} — {msg}'
+                    status=f'{code} — '+('DF-e localizados' if code==118 else 'Retorno SAT; conferir código')
                     if code==118:
                         if last<=nsu or docs[0][0]<=nsu or docs[-1][0]!=last: raise ValueError('Continuação NSU inconsistente')
-                        db.executemany('INSERT OR IGNORE INTO docs VALUES (?,?,?)',[(cnpj,n,x) for n,x in docs])
+                        for n,x in docs:
+                            existing=db.execute('SELECT xml FROM docs WHERE cnpj=? AND nsu=?',(cnpj,n)).fetchone()
+                            if existing and existing[0]!=x: raise ValueError('Documento divergente no NSU')
+                            db.execute('INSERT OR IGNORE INTO docs VALUES (?,?,?)',(cnpj,n,x))
                         nsu=last
                         until=time.time()+43200 if len(docs)<50 else 0
                     else: until=time.time()+(3600 if code==110 else 43200)
