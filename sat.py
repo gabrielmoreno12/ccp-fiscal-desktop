@@ -87,7 +87,7 @@ def sync(base,cert,password,cnpj,period,online=True):
                         from xml.etree.ElementTree import tostring
                         raw=tostring(root)
                     code,msg,last,docs=parse_reply(raw)
-                    status=f'{code} — '+('DF-e localizados' if code==118 else 'Retorno SAT; conferir código')
+                    status=f'{code} — '+('DF-e localizados' if code==118 else 'Falha de processamento SEF/SC; NSU preservado' if code==9999 else 'Retorno SAT; conferir código')
                     if code==118:
                         if last<=nsu or docs[0][0]<=nsu or docs[-1][0]!=last: raise ValueError('Continuação NSU inconsistente')
                         for n,x in docs:
