@@ -53,7 +53,7 @@ class Window(QMainWindow):
         except Exception: saved={}
         try: ap=json.loads(self.appearance.read_text(encoding='utf-8'))
         except Exception: ap={}
-        self.q=queue.Queue(); self.update_busy=False; self.busy=False; self.control=None; self.batch_results={}; self.failed=[]; self.batch_cfg=None; self.result=None; self.saved_cert=saved.get('cert',''); self.fields={}
+        self.q=queue.Queue(); self.update_busy=False; self.busy=False; self.control=None; self.batch_results={}; self.failed=[]; self.batch_cfg=None; self.result=None; self.profiles=credentials.profiles(saved); self.active_profile=saved.get('active_profile','CCP'); self.active_profile=self.active_profile if self.active_profile in self.profiles else 'CCP'; self.saved_cert=self.profiles[self.active_profile].get('cert',''); self.fields={}
         central=QWidget(); self.setCentralWidget(central); outer=QHBoxLayout(central); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
         side=QFrame(); side.setObjectName('sidebar'); side.setFixedWidth(205); sl=QVBoxLayout(side); sl.setContentsMargins(16,24,16,16)
         brand=QLabel('CCP | Fiscal'); brand.setObjectName('brand'); sl.addWidget(brand); sl.addWidget(QLabel('Central Fiscal')); sl.addSpacing(24)
@@ -92,8 +92,12 @@ class Window(QMainWindow):
                 row=QHBoxLayout(); row.addWidget(w,1); b=QPushButton('Procurar…'); b.setMinimumWidth(110); b.clicked.connect(lambda _,k=key:self.choose(k)); row.addWidget(b); form.addRow(label,row)
             else:form.addRow(label,w)
         fl=section('Certificado digital')
+        self.profile_combo=QComboBox(); self.profile_combo.addItems(list(self.profiles)); self.profile_combo.setCurrentText(self.active_profile)
+        add_profile=QPushButton('Adicionar procurador'); add_profile.clicked.connect(self.add_profile)
+        profile_row=QHBoxLayout(); profile_row.addWidget(self.profile_combo,1); profile_row.addWidget(add_profile); fl.addRow('Procurador',profile_row)
+        self.profile_combo.currentTextChanged.connect(self.switch_profile)
         field(fl,'cert','Certificado A1',self.saved_cert); field(fl,'password','Senha','')
-        self.remcert=QCheckBox('Lembrar certificado'); self.remcert.setChecked(bool(self.saved_cert)); self.rempw=QCheckBox('Lembrar senha'); self.rempw.setChecked(bool(saved.get('remember_password'))); checks=QHBoxLayout(); checks.addWidget(self.remcert); checks.addWidget(self.rempw); checks.addStretch(); fl.addRow('',checks)
+        self.remcert=QCheckBox('Lembrar certificado'); self.remcert.setChecked(bool(self.saved_cert)); self.rempw=QCheckBox('Lembrar senha'); self.rempw.setChecked(bool(self.profiles[self.active_profile].get('remember_password'))); checks=QHBoxLayout(); checks.addWidget(self.remcert); checks.addWidget(self.rempw); checks.addStretch(); fl.addRow('',checks)
         b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow('',b)
         fl=section('Configurações fiscais')
         field(fl,'out','Pasta de destino',saved.get('out',str(Path.home()/'Documents'/'CCP-NFSe'))); field(fl,'nsu','NSU inicial — NFS-e','0')
@@ -130,7 +134,7 @@ class Window(QMainWindow):
         bl.addWidget(QLabel('Duplo clique em uma empresa para abrir suas notas. Resultados mantidos nesta sessão.'))
         if self.logfile.exists():self.log.setPlainText(self.logfile.read_text(encoding='utf-8',errors='replace')[-100000:])
         if self.rempw.isChecked() and Path(self.saved_cert).is_file():
-            try:self.fields['password'].setText(credentials.password())
+            try:self.fields['password'].setText(credentials.profile_password(self.active_profile,self.profiles[self.active_profile]))
             except Exception:self.record('Falha técnica: leitura de credenciais')
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(4,self.size.currentIndex()+d))))
@@ -262,22 +266,44 @@ class Window(QMainWindow):
         self.stack.setCurrentIndex(i)
         for j,b in self.nav.items():b.setChecked(i==j)
     def update_status(self,*_):
-        self.certstatus.setText('Certificado A1: '+('selecionado' if Path(self.fields['cert'].text()).is_file() else 'não configurado')); self.envlabel.setText('Ambiente: '+self.env.currentText())
+        self.certstatus.setText('Procurador: '+self.active_profile+'\nCertificado A1: '+('selecionado' if Path(self.fields['cert'].text()).is_file() else 'não configurado')); self.envlabel.setText('Ambiente: '+self.env.currentText())
     def choose(self,k):
         p=QFileDialog.getOpenFileName(self,'Certificado','','Certificado (*.pfx *.p12)')[0] if k=='cert' else QFileDialog.getExistingDirectory(self,'Pasta de destino')
         if p:
             if k=='cert' and os.path.normcase(os.path.abspath(p))!=os.path.normcase(os.path.abspath(self.fields[k].text())):self.fields['password'].clear()
             self.fields[k].setText(p)
+    def switch_profile(self,name):
+        if not name or name==self.active_profile:return
+        if self.busy or self.update_busy:
+            self.profile_combo.blockSignals(True); self.profile_combo.setCurrentText(self.active_profile); self.profile_combo.blockSignals(False); return
+        profile=self.profiles[name]
+        try:
+            pw=credentials.profile_password(name,profile) if profile.get('remember_password') else ''
+            settings=credentials.load(self.settings); settings.update(profiles=self.profiles,active_profile=name,cert=profile.get('cert',''),remember_password=bool(profile.get('remember_password')))
+            credentials.write_settings(self.settings,settings)
+        except Exception:
+            self.profile_combo.blockSignals(True); self.profile_combo.setCurrentText(self.active_profile); self.profile_combo.blockSignals(False)
+            QMessageBox.warning(self,'Procurador','Não foi possível carregar o perfil.');return
+        self.active_profile=name; self.fields['password'].clear(); self.fields['cert'].setText(profile.get('cert','')); self.fields['password'].setText(pw)
+        self.remcert.setChecked(bool(profile.get('cert'))); self.rempw.setChecked(bool(profile.get('remember_password'))); self.update_status()
+    def add_profile(self):
+        if self.busy or self.update_busy:return
+        name,ok=QInputDialog.getText(self,'Adicionar procurador','Nome do procurador:')
+        name=name.strip().upper()
+        if not ok:return
+        if not name or len(name)>80 or name in self.profiles:
+            QMessageBox.warning(self,'Procurador','Informe um nome novo e válido.');return
+        self.profiles[name]={}; self.profile_combo.addItem(name); self.profile_combo.setCurrentText(name)
     def save(self):
         try:
             cert=self.fields['cert'].text(); pw=self.fields['password'].text()
             if self.rempw.isChecked() and (not self.remcert.isChecked() or not pw):raise ValueError()
             if self.remcert.isChecked() and not Path(cert).is_file():raise ValueError()
-            credentials.save(self.settings,dict(cert=cert if self.remcert.isChecked() else '',cnpj=self.fields['cnpj'].text(),out=self.fields['out'].text(),env=self.env.currentText(),remember_password=self.rempw.isChecked()),pw if self.rempw.isChecked() else None); self.record('Aplicativo: configurações salvas'); return True
+            settings=credentials.load(self.settings); settings.update(profiles=self.profiles,cnpj=self.fields['cnpj'].text(),out=self.fields['out'].text(),env=self.env.currentText()); credentials.save_profile(self.settings,settings,self.active_profile,cert if self.remcert.isChecked() else '',pw,self.rempw.isChecked()); self.profiles=credentials.profiles(settings); self.record('Aplicativo: configurações salvas'); return True
         except Exception: self.record('Falha técnica: armazenamento de credenciais'); QMessageBox.warning(self,'Configurações','Confira certificado, senha e credenciais do Windows.'); return False
     def remove(self):
         try:
-            s=credentials.load(self.settings); s.update(cert='',remember_password=False); credentials.save(self.settings,s,None); self.fields['cert'].clear(); self.fields['password'].clear(); self.remcert.setChecked(False); self.rempw.setChecked(False); self.record('Aplicativo: credenciais removidas')
+            s=credentials.load(self.settings); s['profiles']=self.profiles; credentials.save_profile(self.settings,s,self.active_profile,'','',False); self.profiles=credentials.profiles(s); self.fields['cert'].clear(); self.fields['password'].clear(); self.remcert.setChecked(False); self.rempw.setChecked(False); self.record('Aplicativo: credenciais removidas')
         except Exception:self.record('Falha técnica: remoção de credenciais'); QMessageBox.warning(self,'Credenciais','Não foi possível remover as credenciais.')
     def folder(self):
         try:p=Path(self.fields['out'].text()); p.mkdir(parents=True,exist_ok=True); os.startfile(str(p))
@@ -296,13 +322,6 @@ class Window(QMainWindow):
             with self.logfile.open('a',encoding='utf-8') as f:f.write(line+'\n')
         except OSError:pass
     def get_config(self):
-        # Recover only credentials belonging to the currently selected certificate.
-        if self.rempw.isChecked() and not self.fields['password'].text():
-            try:
-                saved=credentials.load(self.settings)
-                if saved.get('remember_password') and saved.get('cert') and os.path.normcase(os.path.abspath(saved['cert']))==os.path.normcase(os.path.abspath(self.fields['cert'].text())):
-                    self.fields['password'].setText(credentials.password())
-            except Exception:self.record('Falha técnica: recuperação de credenciais do Windows')
         cfg={k:(w.currentText() if isinstance(w,QComboBox) else str(w.value()) if isinstance(w,QSpinBox) else w.text()) for k,w in self.fields.items()}; cfg.update(env=self.env.currentText(),format='XML' if self.operation.currentIndex()==1 else 'CONSULTA')
         return cfg
     def start(self):
