@@ -194,15 +194,15 @@ class Window(QMainWindow):
     def bulk_registry(self):
         if self.busy:return
         dialog=QDialog(self); dialog.setWindowTitle('Importar empresas em lote'); dialog.resize(600,450); layout=QVBoxLayout(dialog)
-        layout.addWidget(QLabel('Cole uma empresa por linha, no formato código-apelido.'))
-        field=QPlainTextEdit(); field.setPlaceholderText('001-EMPRESA A'); layout.addWidget(field)
+        layout.addWidget(QLabel('Cole uma empresa por linha, no formato código-apelido;CNPJ (CNPJ opcional).'))
+        field=QPlainTextEdit(); field.setPlaceholderText('001-EMPRESA A;12345678000195'); layout.addWidget(field)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
         if not dialog.exec():return
         try:
             rows=registry.load(self.registry_path); incoming=registry.parse_bulk(field.toPlainText())
-            existing={int(r['code']) for r in rows}; added=[r for r in incoming if int(r['code']) not in existing]
-            registry.save(self.registry_path,rows+added); self.refresh_registry()
-            QMessageBox.information(self,'Cadastro',f'{len(added)} cadastradas; {len(incoming)-len(added)} códigos existentes preservados.')
+            merged,added,updated=registry.merge_bulk(rows,incoming)
+            registry.save(self.registry_path,merged); self.refresh_registry()
+            QMessageBox.information(self,'Cadastro',f'{added} cadastradas; {updated} CNPJs vinculados; {len(incoming)-added-updated} existentes preservadas.')
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def check_updates(self, silent=False):
         if self.update_busy or self.busy:
