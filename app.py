@@ -13,6 +13,61 @@ from updater import check_latest, download_installer, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
 from sat import probe, sync
 
+def retro_nav_icon(index):
+    """Original blue-and-white beveled icons, rendered at 3x resolution."""
+    pix=QPixmap(144,144); pix.fill(Qt.GlobalColor.transparent)
+    p=QPainter(pix); p.setRenderHint(QPainter.RenderHint.Antialiasing); p.scale(3,3)
+    navy='#102c54'; blue='#315b91'; pale='#c5d5e9'; white='#ffffff'
+    def poly(points,fill,stroke=navy,width=1.3):
+        p.setPen(QPen(QColor(stroke),width)); p.setBrush(QColor(fill))
+        p.drawPolygon(QPolygonF([QPointF(x,y) for x,y in points]))
+    def rect(x,y,w,h,fill,stroke=navy,width=1.2):
+        p.setPen(QPen(QColor(stroke),width)); p.setBrush(QColor(fill)); p.drawRect(QRectF(x,y,w,h))
+    def line(x,y,x2,y2,color=navy,width=1.6):
+        p.setPen(QPen(QColor(color),width)); p.drawLine(QPointF(x,y),QPointF(x2,y2))
+    def paper(x,y,w,h):
+        poly([(x+4,y+4),(x+w-7,y+4),(x+w+4,y+15),(x+w+4,y+h+4),(x+4,y+h+4)],navy)
+        poly([(x,y),(x+w-11,y),(x+w,y+11),(x+w,y+h),(x,y+h)],white)
+        poly([(x+w-11,y),(x+w-11,y+11),(x+w,y+11)],pale)
+        line(x+2,y+h-2,x+w-2,y+h-2,blue,2)
+        for dy in (16,22,28):
+            if dy<h-3:line(x+5,y+dy,x+w-5,y+dy,blue,2)
+    if index==0:
+        paper(8,4,29,37)
+    elif index==4:
+        paper(14,2,22,27)
+        poly([(4,17),(37,17),(43,23),(43,37),(8,37),(4,32)],navy)
+        rect(4,19,35,15,pale); rect(7,21,29,8,blue)
+        rect(12,27,23,15,white); line(15,32,31,32,blue); line(15,37,31,37,blue)
+        rect(8,22,3,3,white)
+    elif index==3:
+        paper(15,3,25,31); paper(10,7,25,31); paper(5,12,26,30)
+    elif index==5:
+        for x,y,w,h in [(4,21,12,20),(16,5,17,36),(33,17,11,24)]:
+            poly([(x,y),(x+4,y-3),(x+w+3,y-3),(x+w,y)],pale)
+            poly([(x+w,y),(x+w+3,y-3),(x+w+3,y+h-3),(x+w,y+h)],blue)
+            rect(x,y,w,h,white)
+            for yy in range(y+4,y+h-3,7):
+                for xx in range(x+3,x+w-3,6):rect(xx,yy,3,4,blue,blue,.5)
+        rect(3,41,42,3,navy)
+    elif index==1:
+        import math
+        points=[]
+        for i in range(40):
+            a=2*math.pi*i/40; radius=20 if i%5 in (1,2,3) else 15
+            points.append((23+radius*math.cos(a),23+radius*math.sin(a)))
+        poly([(x+2,y+3) for x,y in points],navy)
+        poly(points,white)
+        p.setPen(QPen(QColor(blue),3)); p.setBrush(QColor(navy)); p.drawEllipse(QRectF(15,15,16,16))
+        p.setPen(QPen(QColor(pale),1.5)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(QRectF(12,12,22,22))
+    else:
+        poly([(5,7),(39,7),(44,12),(44,35),(9,35),(5,30)],navy)
+        rect(3,5,38,29,white); rect(7,9,30,20,navy)
+        for a,b,c,d in [(9,20,15,20),(15,20,19,13),(19,13,24,25),(24,25,28,17),(28,17,35,17)]:line(a,b,c,d,white,1.8)
+        rect(18,34,9,7,pale); rect(11,41,24,3,blue)
+    p.end()
+    return QIcon(pix)
+
 class MoneyLabel(QLabel):
     def setText(self,value):
         super().setText(value)
@@ -158,8 +213,8 @@ class Window(QMainWindow):
         self.sidebar_toggle.setAccessibleName(self.sidebar_toggle.toolTip()+' lateral')
         for index,button in self.nav.items():
             button.setText('' if collapsed else self.nav_names[index])
-            button.setIcon(self.style().standardIcon(self.nav_icons[index]) if collapsed else QIcon())
-            button.setIconSize(QSize(20,20))
+            button.setIcon(retro_nav_icon(index) if collapsed else QIcon())
+            button.setIconSize(QSize(32,32) if collapsed else QSize(20,20))
             button.setToolTip(self.nav_names[index])
     def eventFilter(self,obj,event):
         if event.type()==QEvent.Type.Wheel and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
