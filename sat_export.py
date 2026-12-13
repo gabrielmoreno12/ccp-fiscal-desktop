@@ -11,6 +11,7 @@ def export_xml(rows, destination, cnpj, period, company='', *, folders=None):
     root=target(destination,cnpj,folders or {})
     count=0
     for row,status in rows:
+        if status!='Recebida':continue
         direction,key=row[:2]
         if direction not in ('Entradas','Saídas') or not re.fullmatch(r'[0-9]{44}',key):
             raise ValueError('Documento sem chave válida')
