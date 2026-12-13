@@ -304,7 +304,7 @@ class Window(QMainWindow):
         if not re.fullmatch(r'[A-Z0-9]{12}[0-9]{2}',cnpj) or (online and (not cfg.get('cert') or not cfg.get('password'))):
             QMessageBox.warning(self,'SAT','Informe CNPJ e configure certificado e senha.'); return
         period=f'{self.sat_year.value():04d}-{self.sat_month.value():02d}'
-        self.sat_result=None; self.sat_context=(cnpj,period); self.sat_download.setEnabled(False)
+        self.sat_result=None; self.sat_export_confirmed=False; self.sat_context=(cnpj,period); self.sat_download.setEnabled(False)
         self.busy=True; self.sat_go.setEnabled(False); self.sat_local.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show(); self.sat_status.setText('Processando…')
         for table in self.sat_tables.values():table.setRowCount(0)
         for metrics in self.sat_metrics.values():
@@ -315,6 +315,8 @@ class Window(QMainWindow):
         threading.Thread(target=worker,daemon=True).start()
     def download_sat(self):
         if self.busy or self.update_busy or not self.sat_result:return
+        if not getattr(self,'sat_export_confirmed',False):
+            QMessageBox.warning(self,'SAT','Atualização não confirmada. Sincronize antes de exportar XMLs.');return
         from sat_export import export_xml
         cnpj,period=self.sat_context
         destination=self.fields['out'].text()
@@ -481,7 +483,7 @@ class Window(QMainWindow):
                 if m[0]=='sat_done':
                     self.busy=False; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_progress.hide()
                     if m[1]:
-                        status,until,rows=m[2]; self.sat_result=rows; self.sat_download.setEnabled(bool(rows)); msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
+                        status,until,rows=m[2]; self.sat_result=rows; self.sat_export_confirmed=status.startswith('118'); self.sat_download.setEnabled(self.sat_export_confirmed and any(st=='Recebida' for _,st in rows)); msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
                         if status.startswith('9999'):
                             msg='SAT indisponível (9999) — dados do cache; faturamento pode estar incompleto. '+msg
                         elif not status.startswith('118'):
@@ -500,7 +502,7 @@ class Window(QMainWindow):
                     else:msg='Falha SAT: '+m[2]+' | Consulte o cache; não repita imediatamente.'
                     self.sat_status.setText(msg); self.sat_status.setStyleSheet('font-weight:600;color:'+('#fbbf24' if self.theme.currentText()=='Escuro' else '#92400e')+';' if 'CACHE' in msg or 'Falha' in msg else ''); self.record('Aplicativo: SAT '+msg if '9999' in msg else 'SAT: '+msg)
                 elif m[0]=='sat_export':
-                    self.busy=False; self.sat_download.setEnabled(bool(self.sat_result)); self.sat_progress.hide()
+                    self.busy=False; self.sat_download.setEnabled(getattr(self,'sat_export_confirmed',False) and any(st=='Recebida' for _,st in (self.sat_result or []))); self.sat_progress.hide()
                     if m[1]:QMessageBox.information(self,'SAT',f'{m[2]} XMLs disponíveis na pasta de destino.')
                     else:QMessageBox.warning(self,'SAT','Exportação interrompida: '+m[2]+'. Arquivos existentes preservados; confira a pasta.')
                 elif m[0]=='update_check':self.on_update_check(m[1],m[2])
