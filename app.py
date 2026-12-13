@@ -1,7 +1,7 @@
 import os, sys, json, re, queue, threading, time, traceback, platform, subprocess
 from pathlib import Path
 from datetime import date, datetime, timedelta
-from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile
+from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QFont, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
 import credentials
@@ -87,7 +87,7 @@ class Window(QMainWindow):
             f=QFrame(); f.setObjectName('metric'); l=QVBoxLayout(f); l.addWidget(QLabel(label)); val=MoneyLabel('—'); val.setObjectName('metricValue'); l.addWidget(val); self.metrics.append(val); cards.addWidget(f,1)
         v.addLayout(cards); self.fiscal_indicator=QLabel('Aguardando consulta'); v.addWidget(self.fiscal_indicator); self.summary=QLabel('Aguardando consulta'); self.summary.setWordWrap(True); v.addWidget(self.summary)
         bar=QHBoxLayout(); bar.addWidget(QLabel('Notas fiscais emitidas')); bar.addStretch(); self.note_search=QLineEdit(); self.note_search.setPlaceholderText('Pesquisar notas…'); self.note_search.textChanged.connect(self.render); bar.addWidget(self.note_search); self.filter=QComboBox(); self.filter.addItems(['Todas','Normais','Canceladas','Com retenções','Substituídas','Devoluções','Estornos','A conferir']); self.filter.currentIndexChanged.connect(self.render); bar.addWidget(self.filter); v.addLayout(bar)
-        self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(['Número','Emissão','Tomador','Situação','Valor','Retenções','PDF']); self.table.verticalHeader().hide(); self.table.setAlternatingRowColors(True); self.table.setShowGrid(False); self.table.setMouseTracking(True); self.table.cellEntered.connect(lambda row,col:self.table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==4 else Qt.CursorShape.ArrowCursor)); self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
+        self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(['Número','Emissão','Tomador','Situação','Valor','Retenções','Ações']); self.table.verticalHeader().hide(); self.table.setAlternatingRowColors(True); self.table.setShowGrid(False); self.table.setMouseTracking(True); self.table.cellEntered.connect(lambda row,col:self.table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==4 else Qt.CursorShape.ArrowCursor)); self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
         for i,w in enumerate([80,110,240,135,145,170,90]):self.table.setColumnWidth(i,w)
         v.addWidget(self.table,1); self.breakdown=QLabel(''); self.breakdown.setWordWrap(True); self.breakdown.setTextFormat(Qt.TextFormat.RichText); self.breakdown.linkActivated.connect(self.copy_money); v.addWidget(self.breakdown); v.addWidget(QLabel('Total gerencial; não equivale necessariamente à base tributável.'))
         settings=QWidget(); sv=QVBoxLayout(settings); sv.setContentsMargins(24,20,24,20); self.stack.addWidget(settings); h=QLabel('Configurações'); h.setObjectName('heading'); sv.addWidget(h)
@@ -112,7 +112,7 @@ class Window(QMainWindow):
         b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow('',b)
         fl=section('Configurações fiscais')
         field(fl,'out','Pasta de destino',saved.get('out',str(Path.home()/'Documents'/'CCP-NFSe'))); field(fl,'nsu','NSU inicial — NFS-e','0')
-        self.env=QComboBox(); self.env.addItems(list(HOSTS)); self.env.setCurrentText(saved.get('env','Produção')); self.env.currentTextChanged.connect(self.update_status); fl.addRow('Ambiente',self.env)
+        self.env=QComboBox(); self.env.addItems(list(HOSTS)); self.env.setCurrentText(saved.get('env','Produção')); self.env.currentTextChanged.connect(self.update_status); self.env.currentTextChanged.connect(lambda _:self.reset_api_lamp()); fl.addRow('Ambiente',self.env)
         fl=section('Aparência')
         self.theme=QComboBox(); self.theme.addItems(['Claro','Escuro']); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
         self.size=QComboBox(); self.size.addItems(['9','10','12','14','16']); self.size.setCurrentText(str(ap.get('size',12))); fl.addRow('Fonte (pt)',self.size); self.theme.currentTextChanged.connect(self.apply); self.size.currentTextChanged.connect(self.apply)
@@ -158,6 +158,9 @@ class Window(QMainWindow):
         self.nav_toggle.setText('»' if collapsed else 'Recolher menu')
         self.certstatus.setVisible(not collapsed)
         for i,b in self.nav.items():b.setText('' if collapsed else self.nav_names[i])
+    def reset_api_lamp(self):
+        self.api_lamp.color=QColor('#94a3b8'); self.api_lamp.setToolTip('Verificando ambiente selecionado'); self.api_lamp.update()
+        if hasattr(self,'api_pending'):self.check_api()
     def check_api(self):
         if self.api_pending:return
         self.api_pending=True
@@ -179,8 +182,8 @@ class Window(QMainWindow):
         if not hasattr(self,'toast_label'):
             self.toast_label=QLabel(self); self.toast_label.setWordWrap(True); self.toast_label.setMaximumWidth(350)
             self.toast_label.setStyleSheet('background:#073642;color:#fdf6e3;padding:12px;border-radius:8px;')
-            self.toast_timer=QTimer(self); self.toast_timer.setSingleShot(True); self.toast_timer.timeout.connect(self.toast_label.hide)
-        self.toast_label.setText(message); self.toast_label.adjustSize(); self.toast_label.move(max(0,self.width()-self.toast_label.width()-20),max(0,self.height()-self.toast_label.height()-45)); self.toast_label.raise_(); self.toast_label.show(); self.toast_timer.start(4500)
+            self.toast_effect=QGraphicsOpacityEffect(self.toast_label); self.toast_label.setGraphicsEffect(self.toast_effect); self.toast_animation=QPropertyAnimation(self.toast_effect,b'opacity',self); self.toast_animation.setDuration(180); self.toast_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.toast_timer=QTimer(self); self.toast_timer.setSingleShot(True); self.toast_timer.timeout.connect(self.toast_label.hide)
+        self.toast_label.setText(message); self.toast_label.adjustSize(); self.toast_label.move(max(0,self.width()-self.toast_label.width()-20),max(0,self.height()-self.toast_label.height()-45)); self.toast_label.raise_(); self.toast_label.show(); self.toast_animation.stop(); self.toast_animation.setStartValue(0.0); self.toast_animation.setEndValue(1.0); self.toast_animation.start(); self.toast_timer.start(4500)
     def build_registry(self):
         self.registry_path=self.base/'empresas.json'
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
@@ -248,7 +251,7 @@ class Window(QMainWindow):
             rows=registry.load(self.registry_path); incoming=registry.parse_bulk(field.toPlainText())
             merged,added,updated=registry.merge_bulk(rows,incoming)
             registry.save(self.registry_path,merged); self.refresh_registry()
-            QMessageBox.information(self,'Cadastro',f'{added} cadastradas; {updated} CNPJs vinculados; {len(incoming)-added-updated} existentes preservadas.')
+            self.toast(f'{added} cadastradas; {updated} CNPJs vinculados; {len(incoming)-added-updated} existentes preservadas.')
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def check_updates(self, silent=False):
         if self.update_busy or self.busy:
@@ -508,7 +511,7 @@ class Window(QMainWindow):
             item=self.batch_table.item(row,i); item.setToolTip(item.text())
     def batch_done(self,pending):
         for w in (self.batch_month,self.batch_year,self.batch_operation,self.batch_input):w.setEnabled(True)
-        self.failed=pending; self.busy=False; self.control=None; self.go.setEnabled(True); self.batch_go.setEnabled(True); self.retry.setEnabled(bool(pending)); self.pause.setEnabled(False); self.stop.setEnabled(False); self.batch_status.setText(f'Lote encerrado — {self.batch_run_label} — {len(pending)} pendência(s)')
+        self.failed=pending; self.busy=False; self.control=None; self.go.setEnabled(True); self.batch_go.setEnabled(True); self.retry.setEnabled(bool(pending)); self.pause.setEnabled(False); self.stop.setEnabled(False); self.batch_status.setText(f'Lote encerrado — {self.batch_run_label} — {len(pending)} pendência(s)'); self.toast(f'Lote encerrado: {len(pending)} pendência(s).')
     def toggle_pause(self):
         if self.control:
             paused=self.control.toggle(); self.pause.setText('Continuar' if paused else 'Pausar'); self.batch_status.setText('Pausa solicitada' if paused else 'Processando…')
@@ -526,6 +529,7 @@ class Window(QMainWindow):
                     self.api_pending=False
                     if m[1]==HOSTS[self.env.currentText()]:
                         self.api_lamp.color=QColor(m[2]); self.api_lamp.setToolTip(m[3]+' | '+datetime.now().strftime('%H:%M:%S')); self.api_lamp.update()
+                    else:self.check_api()
                 elif m[0]=='sat_done':
                     self.busy=False; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_progress.hide()
                     if m[1]:
@@ -564,6 +568,7 @@ class Window(QMainWindow):
                 elif m[0]=='done':
                     self.busy=False; self.batch_go.setEnabled(True); self.retry.setEnabled(bool(self.failed)); self.go.setEnabled(True); self.progress.setRange(0,1); self.progress.setValue(int(bool(m[1] and self.result and self.result['complete'])))
                     if not m[1]:self.set_fiscal_status('Falha na consulta'); self.summary.setText('Falha na consulta — consulte Diagnóstico.')
+                    elif self.result:self.toast(f"Consulta {'concluída' if self.result['complete'] else 'parcial'} — {self.result['imported']} XMLs gravados.")
             else:self.record(m)
     def set_fiscal_status(self,status):
         dark=self.theme.currentText()=='Escuro'
@@ -621,7 +626,7 @@ class Window(QMainWindow):
             QMessageBox.warning(self,'Ver PDF','Não foi possível abrir o navegador. A chave foi copiada.')
     def apply(self,*_):
         dark=self.theme.currentText()=='Escuro'; size=int(self.size.currentText()); bg,side,field,fg,border,accent,hover=('#002b36','#073642','#0b3c47','#eee8d5','#34535b','#e5be45','#16434d') if dark else ('#F8F9FC','#F1F3F6','#FFFFFF','#182230','#DDE2E9','#315B91','#E0E8F4')
-        selection='#16434d' if dark else '#E0E8F4'; value_color='#e5be45' if dark else '#244674'; palette=QApplication.instance().palette(); palette.setColor(QPalette.ColorRole.Highlight,QColor(selection)); palette.setColor(QPalette.ColorRole.HighlightedText,QColor(fg)); palette.setColor(QPalette.ColorRole.Link,QColor(value_color)); QApplication.instance().setPalette(palette); QApplication.instance().setFont(QFont('Segoe UI',size)); self.setStyleSheet(f'''QWidget {{background:{bg};color:{fg};}} QFrame#sidebar,QFrame#sidebar QLabel {{background:{side};}} QLabel#heading {{font-size:{size+8}pt;font-weight:600;}} QLabel#brand {{font-size:{size+5}pt;font-weight:700;}} QFrame#metric {{background:{field};border:1px solid {border};border-radius:8px;}} QFrame#metric QLabel {{background:{field};}} QLabel#metricValue {{font-size:{size+5}pt;font-weight:600;color:{value_color};}} QPushButton,QLineEdit,QComboBox,QSpinBox {{background:{field};border:1px solid {border};border-radius:5px;padding:7px;}} QFrame#sidebar QPushButton {{text-align:left;padding:10px;}} QFrame#sidebar QPushButton:checked {{border-left:3px solid {accent};}} QPushButton:hover,QPushButton:checked {{background:{hover};}} QPushButton#primary {{background:{accent};color:{'#002b36' if dark else 'white'};font-weight:600;}} QPushButton:disabled {{color:#888;}} QTableWidget,QPlainTextEdit {{background:{field};alternate-background-color:{side};border:1px solid {border};gridline-color:{border};}} QTableWidget::item:selected {{color:{fg};}} QTableWidget {{selection-background-color:{selection};selection-color:{fg};outline:0;}} QLineEdit:focus,QComboBox:focus,QSpinBox:focus {{border:1px solid {accent};}} QComboBox::drop-down {{border:0;width:24px;}} QHeaderView::section {{background:{side};color:{fg};padding:8px;border:0;border-bottom:1px solid {border};}} QProgressBar {{background:{border};border:0;}} QProgressBar::chunk {{background:{accent};}} QComboBox QAbstractItemView {{background:{field};selection-background-color:{hover};}}'''); self.table.verticalHeader().setDefaultSectionSize(max(42,size*3+8)); self.batch_table.verticalHeader().setDefaultSectionSize(max(38,size*3+6)); self.progress.update(); self.batch_progress.update(); self.render()
+        selection='#16434d' if dark else '#E0E8F4'; value_color='#e5be45' if dark else '#244674'; palette=QApplication.instance().palette(); palette.setColor(QPalette.ColorRole.Highlight,QColor(selection)); palette.setColor(QPalette.ColorRole.HighlightedText,QColor(fg)); palette.setColor(QPalette.ColorRole.Link,QColor(value_color)); QApplication.instance().setPalette(palette); QApplication.instance().setFont(QFont('Segoe UI',size)); self.setStyleSheet(f'''QWidget {{background:{bg};color:{fg};}} QFrame#sidebar,QFrame#sidebar QLabel {{background:{side};}} QLabel#heading {{font-size:{size+8}pt;font-weight:600;}} QLabel#brand {{font-size:{size+5}pt;font-weight:700;}} QFrame#metric {{background:{field};border:1px solid {border};border-radius:8px;}} QFrame#metric QLabel {{background:{field};}} QLabel#metricValue {{font-size:{size+5}pt;font-weight:600;color:{value_color};}} QPushButton,QLineEdit,QComboBox,QSpinBox {{background:{field};border:1px solid {border};border-radius:5px;padding:7px;}} QFrame#sidebar QPushButton {{text-align:left;padding:10px;}} QFrame#sidebar QPushButton:checked {{border-left:3px solid {accent};}} QPushButton:hover,QPushButton:checked {{background:{hover};}} QPushButton#primary {{background:{accent};color:{'#002b36' if dark else 'white'};font-weight:600;}} QPushButton:disabled {{color:#888;}} QTableWidget,QPlainTextEdit {{background:{field};alternate-background-color:{side};border:1px solid {border};gridline-color:{border};}} QTableWidget::item:selected {{color:{fg};}} QTableWidget {{selection-background-color:{selection};selection-color:{fg};outline:0;}} QLineEdit:focus,QComboBox:focus,QSpinBox:focus {{border:1px solid {accent};}} QComboBox::drop-down {{border:0;width:24px;}} QHeaderView::section {{background:{side};color:{fg};padding:8px;border:0;border-bottom:1px solid {border};}} QProgressBar {{background:{border};border:0;}} QProgressBar::chunk {{background:{accent};}} QComboBox QAbstractItemView {{background:{field};selection-background-color:{hover};}}'''); self.registry_table.verticalHeader().setDefaultSectionSize(max(38,size*3+6)); self.table.verticalHeader().setDefaultSectionSize(max(42,size*3+8)); self.batch_table.verticalHeader().setDefaultSectionSize(max(38,size*3+6)); self.progress.update(); self.batch_progress.update(); self.render()
         for table in getattr(self,'sat_tables',{}).values():table.verticalHeader().setDefaultSectionSize(max(42,size*3+8))
         try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size,channel=self.update_channel.currentText())),encoding='utf-8')
         except OSError:pass
