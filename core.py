@@ -51,7 +51,7 @@ def run_query(cfg,log,ask,staging,control=None):
     if not valid_cnpj(cnpj) or nsu<0:raise ValueError('CNPJ ou NSU inválido')
     download=cfg['format']=='XML'
     counts={'XML':0,'PDF oficial':0,'Falhas':0,'Fora do mês':0,'Eventos ignorados':0,'Outros prestadores':0}
-    seen=set(); complete=False; keys=[]; notes={}; events={}; nsu_start=nsu
+    seen=set(); complete=False; keys=[]; notes={}; events={}; nsu_start=nsu; staged={}
     with requests.Session() as s:
         try:
             cert_bytes=checked_pfx(cfg['cert'],cfg['password'])
@@ -130,6 +130,7 @@ def run_query(cfg,log,ask,staging,control=None):
                     name=key if re.fullmatch(r'\d{50}',key) else num
                     if download:
                         atomic_document(staging/f'{name}.xml',xml)
+                        staged[key or num]=staging/f'{name}.xml'
                     log(f'Nota processada: NSU {num}')
                 except Exception as e:counts['Falhas']+=1;log(f'Falha NSU {num}: {type(e).__name__}')
             if next_nsu<=nsu:log('Sem avanço de NSU; consulta interrompida.');break
@@ -143,11 +144,14 @@ def run_query(cfg,log,ask,staging,control=None):
     if download:
         from registry import target
         out=target(cfg['out'],cnpj,cfg.get('folders',{}))
+        eligible=[staged[n['key']] for n in result['rows'] if n['classification']=='NORMAL' and n['key'] in staged] if result['complete'] else []
+        if not result['complete']:log('Exportação bloqueada: consulta incompleta; não é possível confirmar eventos.')
+        counts['Ignoradas na exportação']=len(staged)-len(eligible)
         out.mkdir(parents=True,exist_ok=True)
         import shutil
-        required=sum(p.stat().st_size for p in staging.glob('*.xml'))
+        required=sum(p.stat().st_size for p in eligible)
         if shutil.disk_usage(out).free < required:raise OSError('Espaço insuficiente para XMLs')
-        for file in staging.glob('*.xml'):
+        for file in eligible:
             try:
                 atomic_document(out/file.name,file.read_bytes());counts['XML']+=1
             except OSError:
