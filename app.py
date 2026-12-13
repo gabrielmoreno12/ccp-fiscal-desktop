@@ -148,10 +148,12 @@ class Window(QMainWindow):
         title=QLabel('Cadastro de Empresas'); title.setObjectName('heading'); layout.addWidget(title)
         layout.addWidget(QLabel('Pasta de destino: código-apelido. Vincule o CNPJ antes de baixar XMLs.'))
         self.registry_search=QLineEdit(); self.registry_search.setPlaceholderText('Pesquisar código, apelido ou CNPJ'); layout.addWidget(self.registry_search)
-        self.registry_table=QTableWidget(0,3); self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ']); self.registry_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.registry_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); layout.addWidget(self.registry_table,1)
+        self.registry_table=QTableWidget(0,3); self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ']); self.registry_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.registry_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.registry_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); layout.addWidget(self.registry_table,1)
         buttons=QHBoxLayout(); layout.addLayout(buttons)
-        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Excluir',self.delete_registry),('Importar em lote',self.bulk_registry)]:
+        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Selecionar todas',self.registry_table.selectAll),('Limpar seleção',self.registry_table.clearSelection),('Excluir selecionadas',self.delete_registry),('Importar em lote',self.bulk_registry)]:
             b=QPushButton(label); b.clicked.connect(action); buttons.addWidget(b)
+        self.registry_count=QLabel('0 selecionadas'); layout.addWidget(self.registry_count)
+        self.registry_table.itemSelectionChanged.connect(lambda:self.registry_count.setText(f'{len(self.selected_registry_codes())} selecionadas'))
         self.registry_search.textChanged.connect(self.refresh_registry)
         self.refresh_registry()
     def refresh_registry(self):
@@ -160,13 +162,18 @@ class Window(QMainWindow):
             QMessageBox.warning(self,'Cadastro',str(e)); return
         term=self.registry_search.text().casefold()
         rows=[r for r in rows if term in ' '.join(r.values()).casefold()]
+        self.registry_table.clearSelection()
         self.registry_table.setRowCount(len(rows))
         for i,r in enumerate(rows):
             for j,k in enumerate(('code','alias','cnpj')):
                 self.registry_table.setItem(i,j,QTableWidgetItem(r[k]))
+    def selected_registry_codes(self):
+        return {self.registry_table.item(i.row(),0).text() for i in self.registry_table.selectionModel().selectedRows() if self.registry_table.item(i.row(),0)}
     def selected_registry(self):
-        i=self.registry_table.currentRow()
-        return self.registry_table.item(i,0).text() if i>=0 and self.registry_table.item(i,0) else None
+        codes=self.selected_registry_codes()
+        if len(codes)!=1:
+            QMessageBox.information(self,'Cadastro','Selecione uma única empresa para editar.'); return None
+        return next(iter(codes))
     def edit_registry(self,editing):
         if self.busy:return
         try:
@@ -185,17 +192,17 @@ class Window(QMainWindow):
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def delete_registry(self):
         if self.busy:return
-        code=self.selected_registry()
-        if not code:return
-        if QMessageBox.question(self,'Excluir','Excluir cadastro? Os XMLs existentes serão preservados.')!=QMessageBox.StandardButton.Yes:return
+        codes=self.selected_registry_codes()
+        if not codes:return
+        if QMessageBox.question(self,'Excluir',f'Excluir {len(codes)} cadastro(s) selecionado(s)? Os XMLs existentes serão preservados.')!=QMessageBox.StandardButton.Yes:return
         try:
-            registry.save(self.registry_path,[r for r in registry.load(self.registry_path) if r['code']!=code]); self.refresh_registry()
+            registry.save(self.registry_path,[r for r in registry.load(self.registry_path) if r['code'] not in codes]); self.refresh_registry()
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def bulk_registry(self):
         if self.busy:return
         dialog=QDialog(self); dialog.setWindowTitle('Importar empresas em lote'); dialog.resize(600,450); layout=QVBoxLayout(dialog)
         layout.addWidget(QLabel('Cole uma empresa por linha, no formato código-apelido;CNPJ (CNPJ opcional).'))
-        field=QPlainTextEdit(); field.setPlaceholderText('001-EMPRESA A;12345678000195'); layout.addWidget(field)
+        field=QPlainTextEdit(); field.setPlaceholderText('1-EMPRESA A;12345678000195'); layout.addWidget(field)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
         if not dialog.exec():return
         try:
