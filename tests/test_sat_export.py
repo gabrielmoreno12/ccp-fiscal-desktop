@@ -9,10 +9,10 @@ class ExportTests(unittest.TestCase):
             key='1'*44
             row=('Entradas',key,'1','2026-12-01','Empresa','1102',0,b'<xml/>',0)
             rows=[(row,'Recebida')]
-            self.assertEqual(export_xml(rows,tmp,'12345678000195','2026-12',folders={'12345678000195':'001-EMPRESA'}),1)
-            path=Path(tmp)/'001-EMPRESA'/(key+'.xml')
+            self.assertEqual(export_xml(rows,tmp,'12345678000195','2026-12',folders={'12345678000195':'1-EMPRESA'}),1)
+            path=Path(tmp)/'1-EMPRESA'/(key+'.xml')
             self.assertEqual(path.read_bytes(),b'<xml/>')
-            self.assertEqual(export_xml(rows,tmp,'12345678000195','2026-12',folders={'12345678000195':'001-EMPRESA'}),1)
+            self.assertEqual(export_xml(rows,tmp,'12345678000195','2026-12',folders={'12345678000195':'1-EMPRESA'}),1)
             with self.assertRaises(OSError):
-                export_xml([(row[:7]+(b'<other/>',0),'Recebida')],tmp,'12345678000195','2026-12',folders={'12345678000195':'001-EMPRESA'})
+                export_xml([(row[:7]+(b'<other/>',0),'Recebida')],tmp,'12345678000195','2026-12',folders={'12345678000195':'1-EMPRESA'})
             self.assertEqual(path.read_bytes(),b'<xml/>')
