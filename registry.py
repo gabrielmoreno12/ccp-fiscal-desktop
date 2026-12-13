@@ -11,18 +11,20 @@ def entry(code, alias, cnpj=''):
         raise ValueError('Código ou apelido inválido para pasta Windows')
     if cnpj and not valid_cnpj(cnpj):
         raise ValueError('CNPJ inválido')
-    return dict(code=code,alias=alias,cnpj=cnpj)
+    if int(code)==0:raise ValueError('Código deve ser positivo')
+    return dict(code=str(int(code)),alias=alias,cnpj=cnpj)
 
 def validate(rows):
-    codes=set(); ids=set()
+    codes=set(); ids=set(); normalized=[]
     for row in rows:
         e=entry(**row)
         k=int(e['code'])
         if k in codes or (e['cnpj'] and e['cnpj'] in ids):
             raise ValueError('Código ou CNPJ duplicado')
+        normalized.append(e)
         codes.add(k)
         if e['cnpj']:ids.add(e['cnpj'])
-    return rows
+    return normalized
 
 def parse_bulk(raw):
     rows=[]
@@ -38,7 +40,7 @@ def load(path):
     return validate(json.loads(path.read_text(encoding='utf-8'))) if path.exists() else []
 
 def save(path,rows):
-    validate(rows)
+    rows=validate(rows)
     tmp=path.with_suffix('.tmp')
     tmp.write_text(json.dumps(rows,ensure_ascii=False,indent=2),encoding='utf-8')
     tmp.replace(path)
@@ -51,8 +53,8 @@ def target(destination,cnpj,folders):
     if cnpj not in folders:raise ValueError('Vincule o CNPJ no Cadastro de Empresas')
     name=folders[cnpj]
     code,_,alias=name.partition('-')
-    entry(code,alias,cnpj)
-    path=Path(destination)/name
+    e=entry(code,alias,cnpj)
+    path=Path(destination)/(e['code']+'-'+e['alias'])
     if path.is_symlink():raise ValueError('Pasta de empresa não pode ser link')
     return path
 
