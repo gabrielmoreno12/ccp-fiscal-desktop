@@ -109,7 +109,7 @@ def sync(base,cert,password,cnpj,period,online=True):
         if not online or not status.startswith('118'):
             status='CACHE — '+status+' | Atualização não confirmada'
         backup_database(db,base)
-        rows=[]; cancelled=set()
+        rows=[]; cancelled=set(); authorized=set()
         for (xml,) in period_documents(db,cnpj,period):
             root=fromstring(xml)
             if root.tag.split('}')[-1]=='procEventoNFe':
@@ -124,6 +124,8 @@ def sync(base,cert,password,cnpj,period,online=True):
             if not dt.startswith(period): continue
             emit=v('./{*}emit/{*}CNPJ'); dest=v('./{*}dest/{*}CNPJ')
             key=inf.get('Id','')[3:]
+            prot=root.find('./{*}protNFe/{*}infProt')
+            if prot is not None and prot.findtext('{*}cStat') in ('100','150') and prot.findtext('{*}chNFe')==key:authorized.add(key)
             cfop=', '.join(sorted({e.text for e in inf.findall('./{*}det/{*}prod/{*}CFOP') if e.text}))
             for actor,other,role in [(emit,'dest','Saídas'),(dest,'emit','Entradas')]:
                 if actor==cnpj:
@@ -132,5 +134,5 @@ def sync(base,cert,password,cnpj,period,online=True):
                     rows.append((direction,key,v('./{*}ide/{*}nNF'),dt[:10],v('./{*}'+other+'/{*}xNome'),cfop,Decimal(v('./{*}total/{*}ICMSTot/{*}vNF') or '0'),xml,sales_amount(inf) if emit==cnpj and direction=='Saídas' else Decimal(0)))
         unique={}
         for row in rows: unique[(row[0],row[1])]=row
-        return status,until,[(r,'CANCELADA' if r[1] in cancelled else 'Recebida') for r in unique.values()]
+        return status,until,[(r,'CANCELADA' if r[1] in cancelled else 'Recebida' if r[1] in authorized else 'A CONFERIR') for r in unique.values()]
 
