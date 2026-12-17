@@ -249,6 +249,8 @@ class Window(QMainWindow):
             item=self.das_queue.get_nowait()
             if item[0]=='report':
                 self.das_output.appendPlainText(item[1]+'\n'); self.das_progress.setValue(item[2]); self.record('Conferência DAS: relatório processado')
+            elif item[0]=='diagnostic':
+                self.record(item[1])
             else:
                 self.das_button.setEnabled(True); self.das_cancel.setEnabled(False)
                 self.record('Conferência DAS: processamento encerrado')
@@ -264,7 +266,12 @@ class Window(QMainWindow):
             seen.add(key)
             result=cached
             if cfg:
-                result=run(dict(cfg,cnpj=data['cnpj'],year=str(data['year']),month=str(data['month']),nsu='0',env='Produção',format='CONSULTA'),lambda _:None,None,self.das_control)
+                try:
+                    result=run(dict(cfg,cnpj=data['cnpj'],year=str(data['year']),month=str(data['month']),nsu='0',env='Produção',format='CONSULTA'),lambda _:None,None,self.das_control)
+                except Exception as exc:
+                    result=None
+                    lines.append('Consulta NFS-e pendente: '+type(exc).__name__+'. Verifique conexão, certificado e disponibilidade da API; tente novamente.')
+                    self.das_queue.put(('diagnostic', 'Conferência DAS: consulta NFS-e interrompida | '+type(exc).__name__))
             if result and result.get('complete') and result.get('cnpj')==data['cnpj'] and result.get('month')==data['month'] and result.get('year')==data['year']:
                 actual=Decimal(str(result['totals']['NORMAL']))
                 lines.extend(['Receita NFS-e: '+str(actual),'Diferença receita: '+str(actual-data['revenue'])])
