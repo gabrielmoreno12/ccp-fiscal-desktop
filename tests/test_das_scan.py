@@ -11,14 +11,14 @@ class ScanTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
             company=root/'0014 - Nome diferente'
-            for period in ('2026/11-26','2026/12-26','2025/11-25'):
+            for period in ('2026/11-2026','2026/12-2026','2025/11-2025'):
                 folder=company/period
                 folder.mkdir(parents=True)
                 (folder/'RELATORIO SN.pdf').touch()
                 (folder/'OUTRO.pdf').touch()
             selected,issues=discover(root,{'123':'14-APELIDO'},(2026,11),Control())
             self.assertEqual(issues,[])
-            self.assertEqual(selected,[(company/'2026/11-26/RELATORIO SN.pdf','123')])
+            self.assertEqual(selected,[(company/'2026/11-2026/RELATORIO SN.pdf','123')])
     def test_duplicate_company_code(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
