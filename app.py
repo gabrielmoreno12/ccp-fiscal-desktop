@@ -315,6 +315,7 @@ class Window(QMainWindow):
             if (data['year'],data['month'])!=period:return 'Ignorado: competência diferente da selecionada.'
             if expected and data['cnpj']!=expected:return 'CNPJ do relatório divergente do cadastro.'
             lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
+            if calc.get('factor_r'):lines.append('Fator R: Anexo III informado pelo Domínio; validar folha e receita dos 12 meses (mínimo 28%).')
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
             key=(data['cnpj'],data['year'],data['month'])
             if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
