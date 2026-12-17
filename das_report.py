@@ -1,0 +1,38 @@
+import re
+from decimal import Decimal
+from das_tax import calculate
+
+NUM = r"\d[\d.]*,\d+"
+def number(s):
+    return Decimal(s.replace(".","").replace(",","."))
+
+def parse(text):
+    def match(pattern):
+        m = re.search(pattern,text,re.I)
+        if not m:
+            raise ValueError("Campo obrigatório ausente: "+pattern)
+        return m
+    if len(re.findall(r"\bAnexo:",text)) != 1 or len(re.findall(r"\bTabela:",text)) != 1:
+        raise ValueError("Relatório com múltiplas segregações ou formato desconhecido")
+    if not re.search(r"Anexo:\s*Anexo III\s*-",text) or not re.search(r'Não sujeitos ao fator "r"\s*-\s*Sem retenção ou substituição tributária, com ISS devido ao próprio Município',text):
+        raise ValueError("Segregação fora do escopo")
+    period = match(r"Período:\s*(\d{2})/(\d{4})")
+    cnpj = re.sub(r"\D","",match(r"CNPJ:\s*([\d./-]+)")[1])
+    revenue = number(match(r"Regime de Competência\s+("+NUM+r")")[1])
+    rbt = number(match(r"ao período de apuração \(RBT12\)\s+("+NUM+r")")[1])
+    due = number(match(r"Simples Nacional a recolher:\s*("+NUM+r")")[1])
+    start = match(r"Início das atividades:\s*(\d{2})/(\d{2})/(\d{4})")
+    if (int(period[2])-int(start[3]))*12+int(period[1])-int(start[2]) < 12:
+        raise ValueError("Início de atividade exige cálculo proporcional")
+    for label in ("Outros Acréscimos","Outras Deduções","Valor Diferido","Valor Fixo ICMS","Valor Fixo ISS"):
+        if number(match(label+r":\s*("+NUM+r")")[1]) != 0:
+            raise ValueError("Ajustes fora do escopo")
+    result = calculate(revenue,rbt,int(period[2]))
+    return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
+
+def read_pdf(path):
+    from pypdf import PdfReader
+    reader=PdfReader(path)
+    if len(reader.pages)!=1:
+        raise ValueError("Beta: somente relatório de uma página")
+    return parse(reader.pages[0].extract_text() or "")
