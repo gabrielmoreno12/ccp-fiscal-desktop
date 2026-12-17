@@ -13,6 +13,15 @@ from updater import check_latest, download_installer, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
 from sat import probe, sync
 
+class DasDivider(QStyledItemDelegate):
+    def paint(self,painter,option,index):
+        super().paint(painter,option,index)
+        if index.column()==4:
+            painter.save()
+            painter.setPen(QPen(QColor('#8099b5'),2))
+            painter.drawLine(option.rect.topRight(),option.rect.bottomRight())
+            painter.restore()
+
 def retro_nav_icon(index):
     """Original blue-and-white beveled icons, rendered at 3x resolution."""
     pix=QPixmap(144,144); pix.fill(Qt.GlobalColor.transparent)
@@ -225,10 +234,14 @@ class Window(QMainWindow):
         self.das_search=QLineEdit(); self.das_search.setPlaceholderText('Buscar empresa ou CNPJ'); filters.addWidget(self.das_search,1)
         self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Valores conciliados','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
         self.das_table=QTableWidget(0,8); self.das_table.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
-        self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setAlternatingRowColors(True)
+        self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setAlternatingRowColors(True); self.das_table.setItemDelegate(DasDivider(self.das_table)); self.das_table.horizontalHeader().setSectionsMovable(False)
         self.das_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.das_table.horizontalHeader().setStretchLastSection(True); self.das_table.setColumnWidth(0,190)
         split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1); split.addWidget(self.das_table)
         detail=QWidget(); dv=QVBoxLayout(detail); dv.setContentsMargins(8,0,0,0); dv.addWidget(QLabel('Detalhes da empresa'))
+        highlights=QHBoxLayout(); dv.addLayout(highlights)
+        self.das_band=QLabel('Faixa: —'); self.das_rate=QLabel('Alíquota efetiva: —')
+        for label in (self.das_band,self.das_rate):
+            label.setStyleSheet('background:#173b65;color:#ffffff;font-weight:bold;padding:9px;border-radius:5px;'); highlights.addWidget(label,1)
         self.das_detail=QPlainTextEdit(); self.das_detail.setReadOnly(True); self.das_detail.setPlaceholderText('Selecione uma empresa.'); dv.addWidget(self.das_detail,1)
         dv.addWidget(QLabel('Partilha tributária'))
         self.das_shares=QTableWidget(0,4); self.das_shares.setHorizontalHeaderLabels(['Tributo','Domínio','Proposto','Diferença']); self.das_shares.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); self.das_shares.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); dv.addWidget(self.das_shares,1)
@@ -267,6 +280,9 @@ class Window(QMainWindow):
     def show_das_detail(self,row,*args):
         report=self.das_rows[row][0] if 0<=row<len(self.das_rows) else ''
         self.das_shares.setRowCount(0)
+        fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
+        self.das_band.setText('Faixa: '+fields.get('Faixa','—'))
+        self.das_rate.setText('Alíquota efetiva: '+fields.get('Alíquota efetiva','—'))
         details=[]
         for line in report.splitlines():
             m=re.fullmatch(r'(IRPJ|CSLL|COFINS|PIS|CPP|ISS): CCP (\S+) \| Domínio (\S+) \| Diferença (\S+)',line)
@@ -297,7 +313,7 @@ class Window(QMainWindow):
         if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
             QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
-        self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear(); self.das_rows.clear(); self.das_table.setRowCount(0); self.das_detail.clear(); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
+        self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear(); self.das_rows.clear(); self.das_table.setRowCount(0); self.das_detail.clear(); self.das_band.setText('Faixa: —'); self.das_rate.setText('Alíquota efetiva: —'); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
         cached=list(self.batch_results.values())+[self.result]
         def worker():
             seen=set()
@@ -339,7 +355,7 @@ class Window(QMainWindow):
             data=read_pdf(path); calc=data['calculation']
             if (data['year'],data['month'])!=period:return 'Ignorado: competência diferente da selecionada.'
             if expected and data['cnpj']!=expected:return 'CNPJ do relatório divergente do cadastro.'
-            lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
+            lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+(str(calc['band']) if calc['band'] is not None else 'Não aplicável'), 'Alíquota efetiva: '+(format(calc['effective']*100,'.4f').replace('.',',')+'%' if calc['effective'] is not None else 'Não aplicável'), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
             if calc.get('factor_r'):lines.append('Fator R: Anexo III informado pelo Domínio; validar folha e receita dos 12 meses (mínimo 28%).')
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
             key=(data['cnpj'],data['year'],data['month'])
