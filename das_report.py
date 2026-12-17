@@ -41,7 +41,7 @@ def parse(text):
     if number(match(r"Receita Tributada Total:\s*("+NUM+r")")[1])!=revenue:
         raise ValueError("Receita segregada divergente")
     result = calculate(revenue,rbt,int(period[2]))
-    values=match(r"(?m)^Valor:\s+"+r"\s+".join(["("+NUM+")"]*6))
+    values=match(r"(?m)^[ \t]*Valor:\s+"+r"\s+".join(["("+NUM+")"]*6))
     reported=dict(zip(result["amounts"],map(number,values.groups())))
     result["reported"]=reported
     result["differences"]={k:v-reported[k] for k,v in result["amounts"].items()}
@@ -50,9 +50,9 @@ def parse(text):
     return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
 
 def read_pdf(path):
-    from pypdf import PdfReader
-    reader=PdfReader(path)
-    return parse(main_report_pages([page.extract_text(extraction_mode='layout') or '' for page in reader.pages]))
+    import pdfplumber
+    with pdfplumber.open(path) as reader:
+        return parse(main_report_pages([page.extract_text() or '' for page in reader.pages]))
 
 def main_report_pages(pages):
     selected=[]
