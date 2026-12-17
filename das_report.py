@@ -34,18 +34,43 @@ def parse(text):
         zero=dict.fromkeys(TAXES,Decimal("0.00"))
         result=dict(band=None,effective=None,amounts=zero.copy(),total=Decimal("0.00"),reported=zero.copy(),differences=zero.copy())
         return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
-    if len(re.findall(r"\bAnexo:",text)) != 1 or len(re.findall(r"\bTabela:",text)) != 1:
-        raise ValueError("Relatório com múltiplas segregações ou formato desconhecido")
-    if not re.search(r"Anexo:\s*Anexo III\s*-",text) or not re.search(r'Tabela:\s*Tabela\s+(?:1\s*-\s*Sujeitos|2\s*-\s*Não sujeitos) ao fator "r"\s*-\s*Sem retenção ou substituição tributária, com ISS devido ao próprio Município',text):
-        raise ValueError("Segregação fora do escopo")
-    if number(match(r"Receita Tributada Total:\s*("+NUM+r")")[1])!=revenue:
+    from das_tax import TAXES
+    sections=re.split(r'(?i)\bAnexo:\s*',text)[1:]
+    if not sections:
+        raise ValueError("Segregação não localizada")
+    amounts=dict.fromkeys(TAXES,Decimal("0.00"))
+    reported=amounts.copy()
+    retained=Decimal("0.00")
+    segregated=Decimal("0.00")
+    factor_r=False
+    for section in sections:
+        if not re.match(r'Anexo III\s*-',section,re.I):
+            raise ValueError("Anexo fora do escopo")
+        tables=re.split(r'(?i)\bTabela:\s*',section)[1:]
+        if not tables:
+            raise ValueError("Tabela não localizada")
+        for block in tables:
+            heading=block.split('Receita Tributada Total:',1)[0]
+            if not re.match(r'Tabela\s+\d+\s*-\s*(?:Não sujeitos|Sujeitos) ao fator "r"\s*-\s*',heading,re.I):
+                raise ValueError("Segregação fora do escopo")
+            factor_r |= bool(re.search(r'-\s*Sujeitos ao fator',heading,re.I))
+            no_ret=bool(re.search(r'Sem retenção ou substituição tributária,\s*com ISS devido ao próprio Município',heading,re.I))
+            ret=bool(re.search(r'\bCom retenção ou substituição tributária (?:de|do) ISS\b|\bCom retenção (?:de|do) ISS\b',heading,re.I))
+            if no_ret==ret:
+                raise ValueError("Modalidade de ISS fora do escopo")
+            base=re.search(r'Receita Tributada Total:\s*('+NUM+r')',block,re.I)
+            vals=re.search(r'(?m)^[ \t]*Valor:[ \t]+'+r'\s+'.join(['('+NUM+')']*6),block)
+            if not base or not vals or len(re.findall(r'Receita Tributada Total:',block,re.I))!=1:
+                raise ValueError("Partilha da segregação ausente ou ambígua")
+            amount=number(base[1]); segregated+=amount
+            if ret:retained+=amount
+            result=calculate(amount,rbt,int(period[2]),iss_retained=ret)
+            for name,value in zip(TAXES,vals.groups()):
+                reported[name]+=number(value)
+                amounts[name]+=result['amounts'][name]
+    if segregated!=revenue:
         raise ValueError("Receita segregada divergente")
-    result = calculate(revenue,rbt,int(period[2]))
-    result['factor_r']=bool(re.search(r'Tabela:\s*Tabela\s+1\s*-',text,re.I))
-    values=match(r"(?m)^[ \t]*Valor:[ \t]+"+r"\s+".join(["("+NUM+")"]*6))
-    reported=dict(zip(result["amounts"],map(number,values.groups())))
-    result["reported"]=reported
-    result["differences"]={k:v-reported[k] for k,v in result["amounts"].items()}
+    result.update(amounts=amounts,total=sum(amounts.values()),reported=reported,differences={k:amounts[k]-reported[k] for k in TAXES},factor_r=factor_r,retained_revenue=retained)
     if sum(reported.values())!=due:
         raise ValueError("Partilha não corresponde ao DAS informado")
     return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
