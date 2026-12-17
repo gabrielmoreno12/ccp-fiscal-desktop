@@ -12,17 +12,13 @@ def parse(text):
         if not m:
             raise ValueError("Campo obrigatório ausente: "+pattern)
         return m
-    if len(re.findall(r"\bAnexo:",text)) != 1 or len(re.findall(r"\bTabela:",text)) != 1:
-        raise ValueError("Relatório com múltiplas segregações ou formato desconhecido")
-    if not re.search(r"Anexo:\s*Anexo III\s*-",text) or not re.search(r'Não sujeitos ao fator "r"\s*-\s*Sem retenção ou substituição tributária, com ISS devido ao próprio Município',text):
-        raise ValueError("Segregação fora do escopo")
     period = match(r"Período:\s*(\d{2})/(\d{4})")
     cnpj = re.sub(r"\D","",match(r"CNPJ:\s*([\d./-]+)")[1])
     revenue = number(match(r"Regime de Competência\s+("+NUM+r")")[1])
     rbt = number(match(r"ao período de apuração \(RBT12\)\s+("+NUM+r")")[1])
     due = number(match(r"Simples Nacional a recolher:\s*("+NUM+r")")[1])
     start = match(r"Início das atividades:\s*(\d{2})/(\d{2})/(\d{4})")
-    if (int(period[2])-int(start[3]))*12+int(period[1])-int(start[2]) < 12:
+    if revenue != 0 and (int(period[2])-int(start[3]))*12+int(period[1])-int(start[2]) < 12:
         raise ValueError("Início de atividade exige cálculo proporcional")
     for label in ("Outros Acréscimos","Outras Deduções","Valor Diferido","Valor Fixo ICMS","Valor Fixo ISS"):
         if number(match(label+r":\s*("+NUM+r")")[1]) != 0:
@@ -33,6 +29,15 @@ def parse(text):
         values=match(label+r"\s+("+NUM+r")\s+("+NUM+r")\s+("+NUM+r")")
         if number(values[2])!=0 or number(values[3])!=expected:
             raise ValueError("Mercado externo ou total divergente")
+    if revenue == 0 and due == 0 and not re.search(r"\bAnexo:",text,re.I):
+        from das_tax import TAXES
+        zero=dict.fromkeys(TAXES,Decimal("0.00"))
+        result=dict(band=None,effective=None,amounts=zero.copy(),total=Decimal("0.00"),reported=zero.copy(),differences=zero.copy())
+        return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
+    if len(re.findall(r"\bAnexo:",text)) != 1 or len(re.findall(r"\bTabela:",text)) != 1:
+        raise ValueError("Relatório com múltiplas segregações ou formato desconhecido")
+    if not re.search(r"Anexo:\s*Anexo III\s*-",text) or not re.search(r'Não sujeitos ao fator "r"\s*-\s*Sem retenção ou substituição tributária, com ISS devido ao próprio Município',text):
+        raise ValueError("Segregação fora do escopo")
     if number(match(r"Receita Tributada Total:\s*("+NUM+r")")[1])!=revenue:
         raise ValueError("Receita segregada divergente")
     result = calculate(revenue,rbt,int(period[2]))
@@ -47,6 +52,4 @@ def parse(text):
 def read_pdf(path):
     from pypdf import PdfReader
     reader=PdfReader(path)
-    if len(reader.pages)!=1:
-        raise ValueError("Beta: somente relatório de uma página")
-    return parse(reader.pages[0].extract_text(extraction_mode="layout") or "")
+    return parse('\n'.join(page.extract_text(extraction_mode='layout') or '' for page in reader.pages))
