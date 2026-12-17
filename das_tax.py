@@ -14,7 +14,7 @@ RULES = (
 )
 TAXES = ("IRPJ","CSLL","COFINS","PIS","CPP","ISS")
 
-def calculate(revenue, rbt12, year, *, iss_outside=False):
+def calculate(revenue, rbt12, year, *, iss_outside=False, iss_retained=False):
     if year != 2026:
         raise ValueError("Competência sem tabela validada")
     revenue, rbt12 = D(str(revenue)), D(str(rbt12))
@@ -38,5 +38,7 @@ def calculate(revenue, rbt12, year, *, iss_outside=False):
             for i in range(5):
                 rates[i] += excess*D(shares[i])/D("66.5")
             rates[-1] = D("0.05")
+        if iss_retained:
+            rates[-1] = D(0)
         amounts = {name:(revenue*rate).quantize(CENT,rounding=ROUND_HALF_UP) for name,rate in zip(TAXES,rates)}
         return {"band":index,"effective":effective,"amounts":amounts,"total":sum(amounts.values(),D(0))}
