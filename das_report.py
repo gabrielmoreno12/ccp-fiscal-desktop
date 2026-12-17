@@ -27,7 +27,21 @@ def parse(text):
     for label in ("Outros Acréscimos","Outras Deduções","Valor Diferido","Valor Fixo ICMS","Valor Fixo ISS"):
         if number(match(label+r":\s*("+NUM+r")")[1]) != 0:
             raise ValueError("Ajustes fora do escopo")
+    if not 1 <= int(period[1]) <= 12 or len(cnpj)!=14:
+        raise ValueError("Identificação inválida")
+    for label,expected in ((r"Regime de Competência",revenue),(r"ao período de apuração \(RBT12\)",rbt)):
+        values=match(label+r"\s+("+NUM+r")\s+("+NUM+r")\s+("+NUM+r")")
+        if number(values[2])!=0 or number(values[3])!=expected:
+            raise ValueError("Mercado externo ou total divergente")
+    if number(match(r"Receita Tributada Total:\s*("+NUM+r")")[1])!=revenue:
+        raise ValueError("Receita segregada divergente")
     result = calculate(revenue,rbt,int(period[2]))
+    values=match(r"(?m)^Valor:\s+"+r"\s+".join(["("+NUM+")"]*6))
+    reported=dict(zip(result["amounts"],map(number,values.groups())))
+    result["reported"]=reported
+    result["differences"]={k:v-reported[k] for k,v in result["amounts"].items()}
+    if sum(reported.values())!=due:
+        raise ValueError("Partilha não corresponde ao DAS informado")
     return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
 
 def read_pdf(path):
@@ -35,4 +49,4 @@ def read_pdf(path):
     reader=PdfReader(path)
     if len(reader.pages)!=1:
         raise ValueError("Beta: somente relatório de uma página")
-    return parse(reader.pages[0].extract_text() or "")
+    return parse(reader.pages[0].extract_text(extraction_mode="layout") or "")
