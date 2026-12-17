@@ -42,3 +42,27 @@ def calculate(revenue, rbt12, year, *, iss_outside=False, iss_retained=False):
             rates[-1] = D(0)
         amounts = {name:(revenue*rate).quantize(CENT,rounding=ROUND_HALF_UP) for name,rate in zip(TAXES,rates)}
         return {"band":index,"effective":effective,"amounts":amounts,"total":sum(amounts.values(),D(0))}
+
+COMMERCE_RULES = (
+ (180000,"0.04",0,("5.5","3.5","12.74","2.76","41.5","34")),
+ (360000,"0.073",5940,("5.5","3.5","12.74","2.76","41.5","34")),
+ (720000,"0.095",13860,("5.5","3.5","12.74","2.76","42","33.5")),
+ (1800000,"0.107",22500,("5.5","3.5","12.74","2.76","42","33.5")),
+ (3600000,"0.143",87300,("5.5","3.5","12.74","2.76","42","33.5")),
+)
+COMMERCE_TAXES=("IRPJ","CSLL","COFINS","PIS","CPP","ICMS")
+
+def calculate_commerce(revenue,rbt12,year,*,icms_st=False,monophase=False):
+    revenue,rbt12=D(str(revenue)),D(str(rbt12))
+    if year!=2026 or not revenue.is_finite() or not rbt12.is_finite() or min(revenue,rbt12)<0 or rbt12>3600000:
+        raise ValueError("Comércio: competência, receita ou sublimite fora do escopo")
+    with localcontext() as ctx:
+        ctx.prec=40
+        for band,(limit,nominal,deduction,shares) in enumerate(COMMERCE_RULES,1):
+            if rbt12<=limit:break
+        effective=(rbt12*D(nominal)-D(deduction))/rbt12 if rbt12 else D("0.04")
+        excluded=set()
+        if icms_st:excluded.add("ICMS")
+        if monophase:excluded.update(("PIS","COFINS"))
+        amounts={k:D("0.00") if k in excluded else (revenue*effective*D(v)/100).quantize(CENT,rounding=ROUND_HALF_UP) for k,v in zip(COMMERCE_TAXES,shares)}
+        return dict(band=band,effective=effective,amounts=amounts,total=sum(amounts.values()))
