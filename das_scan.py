@@ -31,7 +31,7 @@ def discover(root,folders,period,control):
         if len(companies)!=1:
             issues.append(name+(': pasta não encontrada pelo código' if not companies else ': código com múltiplas pastas — revisão manual'));continue
         annual=companies[0]/str(year)
-        monthly=annual/f'{month:02d}-{year%100:02d}'
+        monthly=annual/f'{month:02d}-{year:04d}'
         if not annual.is_dir() or annual.is_symlink() or not monthly.is_dir() or monthly.is_symlink():
             issues.append(name+': pasta da competência não encontrada ('+str(year)+'/'+monthly.name+')');continue
         matches=[]
