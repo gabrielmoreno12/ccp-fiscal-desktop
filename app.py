@@ -218,7 +218,7 @@ class Window(QMainWindow):
         top.addWidget(QLabel('Competência'))
         self.das_month=QComboBox(); self.das_month.addItems([f'{i:02d}' for i in range(1,13)]); self.das_month.setCurrentIndex(self.fields['month'].currentIndex()); top.addWidget(self.das_month)
         self.das_year=QSpinBox(); self.das_year.setRange(2026,2026); self.das_year.setValue(2026); top.addWidget(self.das_year)
-        layout.addWidget(QLabel('Simples Nacional / Anexo III — Serviços com e sem ISS retido'))
+        layout.addWidget(QLabel('Simples Nacional / Anexos I e III — Comércio e Serviços'))
         metrics=QHBoxLayout(); layout.addLayout(metrics); self.das_metrics={}
         for label in ['Total','Valores conciliados','Divergência','Pendente','Bloqueado']:
             tile=QPushButton(label+'\n0'); tile.setObjectName('dasMetric'); tile.setMinimumHeight(58); metrics.addWidget(tile,1); self.das_metrics[label]=tile
@@ -285,7 +285,7 @@ class Window(QMainWindow):
         self.das_rate.setText('Alíquota efetiva: '+fields.get('Alíquota efetiva','—'))
         details=[]
         for line in report.splitlines():
-            m=re.fullmatch(r'(IRPJ|CSLL|COFINS|PIS|CPP|ISS): CCP (\S+) \| Domínio (\S+) \| Diferença (\S+)',line)
+            m=re.fullmatch(r'(IRPJ|CSLL|COFINS|PIS|CPP|ISS|ICMS): CCP (\S+) \| Domínio (\S+) \| Diferença (\S+)',line)
             if m:
                 i=self.das_shares.rowCount(); self.das_shares.insertRow(i)
                 for j,v in enumerate((m[1],m[3],m[2],m[4])):self.das_shares.setItem(i,j,QTableWidgetItem(v))
@@ -356,9 +356,13 @@ class Window(QMainWindow):
             if (data['year'],data['month'])!=period:return 'Ignorado: competência diferente da selecionada.'
             if expected and data['cnpj']!=expected:return 'CNPJ do relatório divergente do cadastro.'
             lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+(str(calc['band']) if calc['band'] is not None else 'Não aplicável'), 'Alíquota efetiva: '+(format(calc['effective']*100,'.4f').replace('.',',')+'%' if calc['effective'] is not None else 'Não aplicável'), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
-            lines.append('Receita com ISS retido (SN): '+str(calc.get('retained_revenue',Decimal('0.00'))))
+            lines.append('Anexo: '+calc.get('annex','Não aplicável'))
+            if calc.get('annex')!='I':lines.append('Receita com ISS retido (SN): '+str(calc.get('retained_revenue',Decimal('0.00'))))
             if calc.get('factor_r'):lines.append('Fator R: Anexo III informado pelo Domínio; validar folha e receita dos 12 meses (mínimo 28%).')
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
+            if calc.get('annex')=='I':
+                lines.append('REVISÃO MANUAL OBRIGATÓRIA — comércio: faturamento NF-e/SAT e segregações não conferidos independentemente.')
+                return '\n'.join(lines)
             key=(data['cnpj'],data['year'],data['month'])
             if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
             seen.add(key)
