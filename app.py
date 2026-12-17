@@ -217,7 +217,7 @@ class Window(QMainWindow):
         try:
             data=read_pdf(path); calc=data['calculation']
             lines=['Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
-            lines.extend(name+': '+str(value) for name,value in calc['amounts'].items())
+            lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
             result=self.result
             if result and result.get('complete') and result.get('cnpj')==data['cnpj'] and result.get('month')==data['month'] and result.get('year')==data['year']:
                 actual=Decimal(str(result['totals']['NORMAL']))
