@@ -213,7 +213,7 @@ class Window(QMainWindow):
         filters=QHBoxLayout(); layout.addLayout(filters)
         self.das_search=QLineEdit(); self.das_search.setPlaceholderText('Buscar empresa ou CNPJ'); filters.addWidget(self.das_search,1)
         self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Valores conciliados','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
-        self.das_table=QTableWidget(0,8); self.das_table.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS CCP','Dif. DAS','Situação'])
+        self.das_table=QTableWidget(0,8); self.das_table.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
         self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setAlternatingRowColors(True)
         self.das_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.das_table.horizontalHeader().setStretchLastSection(True); self.das_table.setColumnWidth(0,230)
         layout.addWidget(self.das_table,3)
@@ -238,6 +238,9 @@ class Window(QMainWindow):
         for col,value in enumerate(cells):
             item=QTableWidgetItem(value); item.setToolTip(value)
             if col in range(1,7):item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
+            if col in (4,5) and values[3] is not None and values[4] is not None and Decimal(values[3])==Decimal(values[4]):
+                item.setBackground(QColor('#166534')); item.setForeground(QColor('#ffffff'))
+                item.setToolTip(value+' — DAS conciliado; não dispensa revisão fiscal')
             self.das_table.setItem(row,col,item)
         self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Valores conciliados','Divergência','Pendente','Bloqueado']]))
         self.filter_das()
@@ -337,11 +340,11 @@ class Window(QMainWindow):
                     from das_tax import calculate
                     independent=calculate(actual,data['rbt12'],data['year'])
                     lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
-                    lines.extend(['DAS calculado: '+str(independent['total']),'Diferença DAS: '+str(independent['total']-data['due']),'Base do DAS CCP: receita NFS-e; RBT12 informado pelo Domínio.'])
+                    lines.extend(['DAS calculado: '+str(independent['total']),'Diferença DAS: '+str(independent['total']-data['due']),'Base do DAS Proposto: receita NFS-e; RBT12 informado pelo Domínio.'])
                     lines.extend('NFS-e '+name+': '+str(value) for name,value in independent['amounts'].items())
                 elif actual==0 and not normal:
                     lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
-                    lines.extend(['DAS calculado: 0.00','Diferença DAS: '+str(-data['due']),'Base do DAS CCP: nenhuma NFS-e normal localizada; revisão obrigatória.'])
+                    lines.extend(['DAS calculado: 0.00','Diferença DAS: '+str(-data['due']),'Base do DAS Proposto: nenhuma NFS-e normal localizada; revisão obrigatória.'])
             else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
             lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
             return '\n'.join(lines)
