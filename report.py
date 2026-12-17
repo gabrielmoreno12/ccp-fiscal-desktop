@@ -34,7 +34,7 @@ def provider_cnpj(info,dps):
 
 def note(info,dps,key):
     desc=txt(dps,'serv/cServ/xDescServ'); issuer=info.find('{*}emit'); taker=dps.find('{*}toma') if dps is not None else None
-    return dict(retentions=retentions(info,dps),key=key,issuer=provider_cnpj(info,dps),company=txt(issuer,'xNome') or txt(dps,'prest/xNome'),number=txt(info,'nNFSe'),date=txt(dps,'dhEmi')[:10],competence=txt(dps,'dCompet'),taker=txt(taker,'xNome'),taxid=txt(taker,'CNPJ') or txt(taker,'CPF') or txt(taker,'NIF'),desc=desc,amount=Decimal(txt(dps,'valores/vServPrest/vServ')),status=txt(info,'cStat'),replaces=txt(dps,'subst/chSubstda'))
+    return dict(iss_retention={'1':'NAO','2':'SIM','3':'SIM'}.get(txt(dps,'valores/trib/tribMun/tpRetISSQN'),'DESCONHECIDO'),retentions=retentions(info,dps),key=key,issuer=provider_cnpj(info,dps),company=txt(issuer,'xNome') or txt(dps,'prest/xNome'),number=txt(info,'nNFSe'),date=txt(dps,'dhEmi')[:10],competence=txt(dps,'dCompet'),taker=txt(taker,'xNome'),taxid=txt(taker,'CNPJ') or txt(taker,'CPF') or txt(taker,'NIF'),desc=desc,amount=Decimal(txt(dps,'valores/vServPrest/vServ')),status=txt(info,'cStat'),replaces=txt(dps,'subst/chSubstda'))
 def event(root,doc_key):
     # Only registered event payloads, not requests or rejected events.
     inf=root.find('.//{*}infEvento')
