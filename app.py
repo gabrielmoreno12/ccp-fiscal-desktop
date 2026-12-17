@@ -218,7 +218,7 @@ class Window(QMainWindow):
         top.addWidget(QLabel('Competência'))
         self.das_month=QComboBox(); self.das_month.addItems([f'{i:02d}' for i in range(1,13)]); self.das_month.setCurrentIndex(self.fields['month'].currentIndex()); top.addWidget(self.das_month)
         self.das_year=QSpinBox(); self.das_year.setRange(2026,2026); self.das_year.setValue(2026); top.addWidget(self.das_year)
-        layout.addWidget(QLabel('Simples Nacional / Anexo III — Beta Serviços'))
+        layout.addWidget(QLabel('Simples Nacional / Anexo III — Serviços com e sem ISS retido'))
         metrics=QHBoxLayout(); layout.addLayout(metrics); self.das_metrics={}
         for label in ['Total','Valores conciliados','Divergência','Pendente','Bloqueado']:
             tile=QPushButton(label+'\n0'); tile.setObjectName('dasMetric'); tile.setMinimumHeight(58); metrics.addWidget(tile,1); self.das_metrics[label]=tile
@@ -356,6 +356,7 @@ class Window(QMainWindow):
             if (data['year'],data['month'])!=period:return 'Ignorado: competência diferente da selecionada.'
             if expected and data['cnpj']!=expected:return 'CNPJ do relatório divergente do cadastro.'
             lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+(str(calc['band']) if calc['band'] is not None else 'Não aplicável'), 'Alíquota efetiva: '+(format(calc['effective']*100,'.4f').replace('.',',')+'%' if calc['effective'] is not None else 'Não aplicável'), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
+            lines.append('Receita com ISS retido (SN): '+str(calc.get('retained_revenue',Decimal('0.00'))))
             if calc.get('factor_r'):lines.append('Fator R: Anexo III informado pelo Domínio; validar folha e receita dos 12 meses (mínimo 28%).')
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
             key=(data['cnpj'],data['year'],data['month'])
@@ -378,9 +379,14 @@ class Window(QMainWindow):
                 target='%04d-%02d'%(data['year'],data['month'])
                 if any(not str(n.get('competence','')).startswith(target) for n in normal):
                     lines.append('Atenção: competência das notas diferente ou ausente; receita por emissão não equivale à competência fiscal.')
-                elif actual and flags and all(x=='NAO' for x in flags) and data['revenue']>0:
+                elif actual and flags and all(x in ('NAO','SIM') for x in flags) and data['revenue']>0:
                     from das_tax import calculate
-                    independent=calculate(actual,data['rbt12'],data['year'])
+                    retained=sum((Decimal(str(n['amount'])) for n in normal if n.get('iss_retention')=='SIM'),Decimal('0'))
+                    lines.append('Receita com ISS retido (NFS-e): '+str(retained))
+                    lines.append('Diferença receita retida: '+str(retained-calc.get('retained_revenue',Decimal('0'))))
+                    parts=[calculate(base,data['rbt12'],data['year'],iss_retained=flag) for base,flag in ((actual-retained,False),(retained,True)) if base>0]
+                    independent={'amounts':{k:sum(p['amounts'][k] for p in parts) for k in calc['amounts']}}
+                    independent['total']=sum(independent['amounts'].values())
                     lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
                     lines.extend(['DAS calculado: '+str(independent['total']),'Diferença DAS: '+str(independent['total']-data['due']),'Base do DAS Proposto: receita NFS-e; RBT12 informado pelo Domínio.'])
                     lines.extend('NFS-e '+name+': '+str(value) for name,value in independent['amounts'].items())
