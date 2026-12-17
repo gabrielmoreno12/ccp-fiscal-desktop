@@ -52,4 +52,14 @@ def parse(text):
 def read_pdf(path):
     from pypdf import PdfReader
     reader=PdfReader(path)
-    return parse('\n'.join(page.extract_text(extraction_mode='layout') or '' for page in reader.pages))
+    return parse(main_report_pages([page.extract_text(extraction_mode='layout') or '' for page in reader.pages]))
+
+def main_report_pages(pages):
+    selected=[]
+    for page in pages:
+        headings=[line.strip().upper() for line in page.splitlines()]
+        if any(h.startswith(('MEMÓRIA DE CÁLCULO SIMPLES NACIONAL','SIMPLES NACIONAL - ANEXO','SIMPLES NACIONAL - ALÍQUOTA EFETIVA DO PERÍODO SEGUINTE')) for h in headings):
+            continue
+        selected.append(page)
+    return '\n'.join(selected)
+
