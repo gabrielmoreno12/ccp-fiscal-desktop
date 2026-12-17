@@ -207,7 +207,19 @@ class Window(QMainWindow):
         heading=QLabel('Conferência de DAS — Beta Serviços'); heading.setObjectName('heading'); layout.addWidget(heading)
         layout.addWidget(QLabel('Anexo III, competência 2026. Usa mês e ano selecionados na consulta NFS-e.'))
         button=QPushButton('Importar Relatório SN (PDF)'); layout.addWidget(button)
-        self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); layout.addWidget(self.das_output,1)
+        self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); self.das_output.hide()
+        self.das_rows=[]
+        self.das_summary=QLabel('Nenhuma conferência realizada'); layout.addWidget(self.das_summary)
+        filters=QHBoxLayout(); layout.addLayout(filters)
+        self.das_search=QLineEdit(); self.das_search.setPlaceholderText('Buscar empresa ou CNPJ'); filters.addWidget(self.das_search,1)
+        self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Valores conciliados','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
+        self.das_table=QTableWidget(0,8); self.das_table.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS CCP','Dif. DAS','Situação'])
+        self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setAlternatingRowColors(True)
+        self.das_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.das_table.horizontalHeader().setStretchLastSection(True); self.das_table.setColumnWidth(0,230)
+        layout.addWidget(self.das_table,3)
+        self.das_detail=QPlainTextEdit(); self.das_detail.setReadOnly(True); self.das_detail.setPlaceholderText('Selecione uma empresa para visualizar a partilha e os avisos.'); layout.addWidget(self.das_detail,2)
+        self.das_table.currentCellChanged.connect(self.show_das_detail)
+        self.das_search.textChanged.connect(self.filter_das); self.das_filter.currentTextChanged.connect(self.filter_das)
         button.clicked.connect(self.audit_das)
         folder=QPushButton('Localizar PDFs na superpasta'); layout.addWidget(folder); folder.clicked.connect(self.audit_das_folder)
         self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); layout.addWidget(self.das_online)
@@ -215,6 +227,26 @@ class Window(QMainWindow):
         self.das_progress=QProgressBar(); layout.addWidget(self.das_progress)
         self.das_button=button; self.das_queue=queue.Queue(); self.das_timer=QTimer(self); self.das_timer.timeout.connect(self.poll_das); self.das_timer.start(150)
         export=QPushButton('Exportar conferência (TXT)'); layout.addWidget(export); export.clicked.connect(self.export_das)
+    def add_das_row(self,report,name):
+        from decimal import Decimal
+        fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
+        keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
+        values=[fields.get(k) for k in keys]
+        status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente' if values[1] is None else 'Valores conciliados'
+        row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
+        cells=[name]+[money(Decimal(v)) if v is not None else '—' for v in values]+[status]
+        for col,value in enumerate(cells):
+            item=QTableWidgetItem(value); item.setToolTip(value)
+            if col in range(1,7):item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
+            self.das_table.setItem(row,col,item)
+        self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Valores conciliados','Divergência','Pendente','Bloqueado']]))
+        self.filter_das()
+    def filter_das(self,*args):
+        query=self.das_search.text().casefold(); status=self.das_filter.currentText()
+        for row,(report,st) in enumerate(self.das_rows):
+            self.das_table.setRowHidden(row,(status!='Todos' and status!=st) or query not in (self.das_table.item(row,0).text()+' '+report).casefold())
+    def show_das_detail(self,row,*args):
+        self.das_detail.setPlainText(self.das_rows[row][0] if 0<=row<len(self.das_rows) else '')
     def export_das(self):
         if not self.das_output.toPlainText():return
         path,_=QFileDialog.getSaveFileName(self,'Exportar conferência','conferencia-das.txt','Texto (*.txt)')
@@ -237,7 +269,7 @@ class Window(QMainWindow):
         if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
             QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
-        self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear()
+        self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear(); self.das_rows.clear(); self.das_table.setRowCount(0); self.das_detail.clear(); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
         cached=list(self.batch_results.values())+[self.result]
         def worker():
             seen=set()
@@ -251,7 +283,7 @@ class Window(QMainWindow):
                 for i,(path,expected) in enumerate(selected,1):
                     if self.das_control.stop.is_set():break
                     report=self.audit_das_file(path,cfg,cached,seen,period,expected)
-                    self.das_queue.put(('report',report,i))
+                    self.das_queue.put(('report',report,i,Path(path).stem))
             finally:
                 if cfg:cfg['password']=''
                 self.das_queue.put(('done',))
@@ -260,7 +292,7 @@ class Window(QMainWindow):
         while not self.das_queue.empty():
             item=self.das_queue.get_nowait()
             if item[0]=='report':
-                self.das_output.appendPlainText(item[1]+'\n'); self.das_progress.setValue(item[2]); self.record('Conferência DAS: relatório processado')
+                self.das_output.appendPlainText(item[1]+'\n'); self.add_das_row(item[1],item[3] if len(item)>3 else item[1].split(':')[0]); self.das_progress.setValue(item[2]); self.record('Conferência DAS: relatório processado')
             elif item[0]=='range':
                 self.das_progress.setRange(0,max(1,item[1]))
             elif item[0]=='diagnostic':
