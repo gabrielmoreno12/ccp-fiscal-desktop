@@ -207,8 +207,9 @@ class Window(QMainWindow):
         layout=self.table.parentWidget().layout()
         layout.insertWidget(layout.indexOf(self.table),self.terminal_search)
         self.terminal_search.textChanged.connect(self.search_notes)
-        self.table.model().modelReset.connect(lambda:QTimer.singleShot(0,self.search_notes))
-        self.table.model().rowsInserted.connect(lambda *_:QTimer.singleShot(0,self.search_notes))
+        self.terminal_search_timer=QTimer(self); self.terminal_search_timer.setSingleShot(True); self.terminal_search_timer.setInterval(0); self.terminal_search_timer.timeout.connect(self.search_notes)
+        self.table.model().modelReset.connect(lambda:self.terminal_search_timer.start())
+        self.table.model().rowsInserted.connect(lambda *_:self.terminal_search_timer.start())
         QShortcut(QKeySequence('Ctrl+K'),self,activated=self.command_palette)
         for index,button in self.nav.items():
             button.setObjectName('terminalNav'); button.setAccessibleName(self.nav_names[index])
@@ -708,7 +709,7 @@ class Window(QMainWindow):
         if not self.sidebar_collapsed:self.sidebar.setFixedWidth(self.sidebar_expanded_width)
         row_height=max(30,size*2+8) if self.density.currentText()=='Compacta' else max(42,size*3+8)
         for table in [self.table,self.batch_table,self.registry_table,*self.sat_tables.values()]:table.verticalHeader().setDefaultSectionSize(row_height)
-         self.progress.update(); self.batch_progress.update(); self.render()
+        self.progress.update(); self.batch_progress.update(); self.render()
         self.search_notes()
         try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size,channel=self.update_channel.currentText(),density=self.density.currentText())),encoding='utf-8')
         except OSError:pass
