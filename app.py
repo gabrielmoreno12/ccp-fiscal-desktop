@@ -209,6 +209,10 @@ class Window(QMainWindow):
         button=QPushButton('Importar Relatório SN (PDF)'); layout.addWidget(button)
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); layout.addWidget(self.das_output,1)
         button.clicked.connect(self.audit_das)
+        self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); layout.addWidget(self.das_online)
+        self.das_cancel=QPushButton('Cancelar conferência'); self.das_cancel.setEnabled(False); layout.addWidget(self.das_cancel); self.das_cancel.clicked.connect(lambda:self.das_control.cancel())
+        self.das_progress=QProgressBar(); layout.addWidget(self.das_progress)
+        self.das_button=button; self.das_queue=queue.Queue(); self.das_timer=QTimer(self); self.das_timer.timeout.connect(self.poll_das); self.das_timer.start(150)
         export=QPushButton('Exportar conferência (TXT)'); layout.addWidget(export); export.clicked.connect(self.export_das)
     def export_das(self):
         if not self.das_output.toPlainText():return
@@ -221,26 +225,54 @@ class Window(QMainWindow):
         from decimal import Decimal
         paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
         if not paths:return
-        reports=[]
-        for path in paths:
-            reports.append(self.audit_das_file(path))
-        self.das_output.setPlainText('\n\n'.join(reports))
-    def audit_das_file(self,path):
+        if self.busy or self.update_busy or not self.das_button.isEnabled():return
+        from batch import Control
+        cfg=self.get_config() if self.das_online.isChecked() else None
+        if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
+            QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
+        self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
+        self.das_progress.setRange(0,len(paths)); self.das_progress.setValue(0); self.das_output.clear()
+        cached=self.result
+        def worker():
+            seen=set()
+            try:
+                for i,path in enumerate(paths,1):
+                    if self.das_control.stop.is_set():break
+                    report=self.audit_das_file(path,cfg,cached,seen)
+                    self.das_queue.put(('report',report,i))
+            finally:
+                if cfg:cfg['password']=''
+                self.das_queue.put(('done',))
+        threading.Thread(target=worker,daemon=True).start()
+    def poll_das(self):
+        while not self.das_queue.empty():
+            item=self.das_queue.get_nowait()
+            if item[0]=='report':
+                self.das_output.appendPlainText(item[1]+'\n'); self.das_progress.setValue(item[2]); self.record('Conferência DAS: relatório processado')
+            else:
+                self.das_button.setEnabled(True); self.das_cancel.setEnabled(False)
+                self.record('Conferência DAS: processamento encerrado')
+    def audit_das_file(self,path,cfg,cached,seen):
         from das_report import read_pdf
         from decimal import Decimal
         try:
             data=read_pdf(path); calc=data['calculation']
             lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
-            result=self.result
+            key=(data['cnpj'],data['year'],data['month'])
+            if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
+            seen.add(key)
+            result=cached
+            if cfg:
+                result=run(dict(cfg,cnpj=data['cnpj'],year=str(data['year']),month=str(data['month']),nsu='0',env='Produção',format='CONSULTA'),lambda _:None,None,self.das_control)
             if result and result.get('complete') and result.get('cnpj')==data['cnpj'] and result.get('month')==data['month'] and result.get('year')==data['year']:
                 actual=Decimal(str(result['totals']['NORMAL']))
                 lines.extend(['Receita NFS-e: '+str(actual),'Diferença receita: '+str(actual-data['revenue'])])
             else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
             lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
-            self.record('Conferência DAS: cálculo preliminar concluído'); return '\n'.join(lines)
+            return '\n'.join(lines)
         except Exception as exc:
-            self.record('Conferência DAS: relatório rejeitado'); return 'Conferência bloqueada ('+Path(path).name+'): '+str(exc)
+            return 'Conferência bloqueada ('+Path(path).name+'): '+type(exc).__name__
     def setup_terminal(self):
         self.terminal_search=QLineEdit(); self.terminal_search.setPlaceholderText('Buscar notas…'); self.terminal_search.setClearButtonEnabled(True)
         layout=self.table.parentWidget().layout()
