@@ -289,10 +289,13 @@ class Window(QMainWindow):
         if self.busy or self.update_busy or not self.das_button.isEnabled():return
         from batch import Control
         cfg=self.get_config() if self.das_online.isChecked() else None
+        if cfg:cfg.update(year=str(period[0]),month=str(period[1]))
         if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
             QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
         self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear(); self.das_rows.clear(); self.das_table.setRowCount(0); self.das_detail.clear(); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
+        self.das_shares.setRowCount(0)
+        for label,tile in self.das_metrics.items():tile.setText(label+'\n0')
         cached=list(self.batch_results.values())+[self.result]
         def worker():
             seen=set()
