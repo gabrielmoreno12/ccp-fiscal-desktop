@@ -36,11 +36,12 @@ def parse(text):
         return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
     if len(re.findall(r"\bAnexo:",text)) != 1 or len(re.findall(r"\bTabela:",text)) != 1:
         raise ValueError("Relatório com múltiplas segregações ou formato desconhecido")
-    if not re.search(r"Anexo:\s*Anexo III\s*-",text) or not re.search(r'Não sujeitos ao fator "r"\s*-\s*Sem retenção ou substituição tributária, com ISS devido ao próprio Município',text):
+    if not re.search(r"Anexo:\s*Anexo III\s*-",text) or not re.search(r'Tabela:\s*Tabela\s+(?:1\s*-\s*Sujeitos|2\s*-\s*Não sujeitos) ao fator "r"\s*-\s*Sem retenção ou substituição tributária, com ISS devido ao próprio Município',text):
         raise ValueError("Segregação fora do escopo")
     if number(match(r"Receita Tributada Total:\s*("+NUM+r")")[1])!=revenue:
         raise ValueError("Receita segregada divergente")
     result = calculate(revenue,rbt,int(period[2]))
+    result['factor_r']=bool(re.search(r'Tabela:\s*Tabela\s+1\s*-',text,re.I))
     values=match(r"(?m)^[ \t]*Valor:[ \t]+"+r"\s+".join(["("+NUM+")"]*6))
     reported=dict(zip(result["amounts"],map(number,values.groups())))
     result["reported"]=reported
