@@ -205,7 +205,7 @@ class Window(QMainWindow):
     def build_das(self):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
         heading=QLabel('Conferência de DAS — Beta Serviços'); heading.setObjectName('heading'); layout.addWidget(heading)
-        layout.addWidget(QLabel('Anexo III, competência 2026, sem retenção de ISS declarada no relatório.'))
+        layout.addWidget(QLabel('Anexo III, competência 2026. Usa mês e ano selecionados na consulta NFS-e.'))
         button=QPushButton('Importar Relatório SN (PDF)'); layout.addWidget(button)
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); layout.addWidget(self.das_output,1)
         button.clicked.connect(self.audit_das)
@@ -223,26 +223,34 @@ class Window(QMainWindow):
         except OSError:QMessageBox.warning(self,'Exportação','Não foi possível gravar o relatório.')
     def audit_das_folder(self):
         folder=QFileDialog.getExistingDirectory(self,'Superpasta das empresas',self.get_config().get('out',''))
-        if folder:self.audit_das(list(Path(folder).rglob('*.pdf')))
-    def audit_das(self,paths=None):
+        if folder:self.audit_das(folder=folder)
+    def audit_das(self,paths=None,folder=None):
         from das_report import read_pdf
         from decimal import Decimal
-        if not isinstance(paths,list):paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
-        if not paths:return
+        if folder is None and not isinstance(paths,list):paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
+        if folder is None and not paths:return
+        settings=self.get_config(); period=(int(settings['year']),int(settings['month']))
+        folders=settings['folders']
         if self.busy or self.update_busy or not self.das_button.isEnabled():return
         from batch import Control
         cfg=self.get_config() if self.das_online.isChecked() else None
         if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
             QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
-        self.das_progress.setRange(0,len(paths)); self.das_progress.setValue(0); self.das_output.clear()
+        self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear()
         cached=list(self.batch_results.values())+[self.result]
         def worker():
             seen=set()
             try:
-                for i,path in enumerate(paths,1):
+                if folder:
+                    from das_scan import discover
+                    selected,issues=discover(folder,folders,period,self.das_control)
+                    for issue in issues:self.das_queue.put(('report',issue,0))
+                    self.das_queue.put(('range',len(selected)))
+                else:selected=[(path,None) for path in paths]
+                for i,(path,expected) in enumerate(selected,1):
                     if self.das_control.stop.is_set():break
-                    report=self.audit_das_file(path,cfg,cached,seen)
+                    report=self.audit_das_file(path,cfg,cached,seen,period,expected)
                     self.das_queue.put(('report',report,i))
             finally:
                 if cfg:cfg['password']=''
@@ -253,16 +261,20 @@ class Window(QMainWindow):
             item=self.das_queue.get_nowait()
             if item[0]=='report':
                 self.das_output.appendPlainText(item[1]+'\n'); self.das_progress.setValue(item[2]); self.record('Conferência DAS: relatório processado')
+            elif item[0]=='range':
+                self.das_progress.setRange(0,max(1,item[1]))
             elif item[0]=='diagnostic':
                 self.record(item[1])
             else:
                 self.das_button.setEnabled(True); self.das_cancel.setEnabled(False)
                 self.record('Conferência DAS: processamento encerrado')
-    def audit_das_file(self,path,cfg,cached,seen):
+    def audit_das_file(self,path,cfg,cached,seen,period,expected):
         from das_report import read_pdf
         from decimal import Decimal
         try:
             data=read_pdf(path); calc=data['calculation']
+            if (data['year'],data['month'])!=period:return 'Ignorado: competência diferente da selecionada.'
+            if expected and data['cnpj']!=expected:return 'CNPJ do relatório divergente do cadastro.'
             lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
             key=(data['cnpj'],data['year'],data['month'])
@@ -286,7 +298,7 @@ class Window(QMainWindow):
             lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
             return '\n'.join(lines)
         except Exception as exc:
-            return 'Conferência bloqueada ('+Path(path).name+'): '+type(exc).__name__
+            return 'Conferência bloqueada ('+Path(path).name+'): '+(str(exc) if isinstance(exc,ValueError) else type(exc).__name__)
     def setup_terminal(self):
         self.terminal_search=QLineEdit(); self.terminal_search.setPlaceholderText('Buscar notas…'); self.terminal_search.setClearButtonEnabled(True)
         layout=self.table.parentWidget().layout()
