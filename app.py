@@ -232,7 +232,7 @@ class Window(QMainWindow):
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
         keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
         values=[fields.get(k) for k in keys]
-        status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente' if values[1] is None else 'Valores conciliados'
+        status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente' if values[1] is None or 'REVISÃO MANUAL OBRIGATÓRIA' in report else 'Valores conciliados'
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[name]+[money(Decimal(v)) if v is not None else '—' for v in values]+[status]
         for col,value in enumerate(cells):
@@ -284,6 +284,10 @@ class Window(QMainWindow):
                     if self.das_control.stop.is_set():break
                     report=self.audit_das_file(path,cfg,cached,seen,period,expected)
                     self.das_queue.put(('report',report,i,Path(path).stem))
+            except Cancelled:
+                self.das_queue.put(('diagnostic','Conferência DAS cancelada'))
+            except Exception as exc:
+                self.das_queue.put(('report','Falha na busca: '+type(exc).__name__,0))
             finally:
                 if cfg:cfg['password']=''
                 self.das_queue.put(('done',))
@@ -326,6 +330,18 @@ class Window(QMainWindow):
                 flags=[n.get('iss_retention','DESCONHECIDO') for n in normal]
                 lines.append('ISS nos XMLs: '+('Retenção identificada' if 'SIM' in flags else 'Sem retenção explícita' if flags and all(x=='NAO' for x in flags) else 'Não confirmado'))
                 lines.extend(['Receita NFS-e: '+str(actual),'Diferença receita: '+str(actual-data['revenue'])])
+                target='%04d-%02d'%(data['year'],data['month'])
+                if any(not str(n.get('competence','')).startswith(target) for n in normal):
+                    lines.append('Atenção: competência das notas diferente ou ausente; receita por emissão não equivale à competência fiscal.')
+                elif actual and flags and all(x=='NAO' for x in flags) and data['revenue']>0:
+                    from das_tax import calculate
+                    independent=calculate(actual,data['rbt12'],data['year'])
+                    lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
+                    lines.extend(['DAS calculado: '+str(independent['total']),'Diferença DAS: '+str(independent['total']-data['due']),'Base do DAS CCP: receita NFS-e; RBT12 informado pelo Domínio.'])
+                    lines.extend('NFS-e '+name+': '+str(value) for name,value in independent['amounts'].items())
+                elif actual==0 and not normal:
+                    lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
+                    lines.extend(['DAS calculado: 0.00','Diferença DAS: '+str(-data['due']),'Base do DAS CCP: nenhuma NFS-e normal localizada; revisão obrigatória.'])
             else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
             lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
             return '\n'.join(lines)
