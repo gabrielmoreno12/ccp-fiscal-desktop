@@ -118,7 +118,7 @@ class Window(QMainWindow):
         header.addWidget(self.sidebar_toggle,0,Qt.AlignmentFlag.AlignRight); sl.addLayout(header)
         self.sidebar_subtitle=QLabel('Central Fiscal'); sl.addWidget(self.sidebar_subtitle); sl.addSpacing(24)
         self.stack=QStackedWidget(); self.nav={}; self.nav_names={}; self.nav_icons={0:QStyle.StandardPixmap.SP_FileIcon,4:QStyle.StandardPixmap.SP_DirIcon,3:QStyle.StandardPixmap.SP_FileDialogDetailedView,5:QStyle.StandardPixmap.SP_DirHomeIcon,1:QStyle.StandardPixmap.SP_FileDialogContentsView,2:QStyle.StandardPixmap.SP_MessageBoxInformation}
-        for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(5,'Cadastro de Empresas'),(1,'Configurações'),(2,'Diagnóstico')]:
+        for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(5,'Cadastro de Empresas'),(6,'Conferência de DAS'),(1,'Configurações'),(2,'Diagnóstico')]:
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav[i]=b; self.nav_names[i]=name; b.setToolTip(name)
         self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); self.sidebar_version=QLabel('Desktop • '+APP_TAG); sl.addWidget(self.sidebar_version); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
@@ -201,7 +201,32 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(self.size.count()-1,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.build_sat(); self.build_registry(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+        self.build_sat(); self.build_registry(); self.build_das(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+    def build_das(self):
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
+        heading=QLabel('Conferência de DAS — Beta Serviços'); heading.setObjectName('heading'); layout.addWidget(heading)
+        layout.addWidget(QLabel('Anexo III, competência 2026, sem retenção de ISS declarada no relatório.'))
+        button=QPushButton('Importar Relatório SN (PDF)'); layout.addWidget(button)
+        self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); layout.addWidget(self.das_output,1)
+        button.clicked.connect(self.audit_das)
+    def audit_das(self):
+        from das_report import read_pdf
+        from decimal import Decimal
+        path,_=QFileDialog.getOpenFileName(self,'Relatório SN','','PDF (*.pdf)')
+        if not path:return
+        try:
+            data=read_pdf(path); calc=data['calculation']
+            lines=['Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
+            lines.extend(name+': '+str(value) for name,value in calc['amounts'].items())
+            result=self.result
+            if result and result.get('complete') and result.get('cnpj')==data['cnpj'] and result.get('month')==data['month'] and result.get('year')==data['year']:
+                actual=Decimal(str(result['totals']['NORMAL']))
+                lines.extend(['Receita NFS-e: '+str(actual),'Diferença receita: '+str(actual-data['revenue'])])
+            else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
+            lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
+            self.das_output.setPlainText('\n'.join(lines)); self.record('Conferência DAS: cálculo preliminar concluído')
+        except Exception as exc:
+            self.das_output.setPlainText('Conferência bloqueada: '+str(exc)); self.record('Conferência DAS: relatório rejeitado')
     def setup_terminal(self):
         self.terminal_search=QLineEdit(); self.terminal_search.setPlaceholderText('Buscar notas…'); self.terminal_search.setClearButtonEnabled(True)
         layout=self.table.parentWidget().layout()
@@ -255,7 +280,7 @@ class Window(QMainWindow):
         self.sidebar_toggle.setAccessibleName(self.sidebar_toggle.toolTip()+' lateral')
         for index,button in self.nav.items():
             button.setText('' if collapsed else self.nav_names[index])
-            button.setIcon(retro_nav_icon(index) if collapsed else QIcon())
+            button.setIcon(retro_nav_icon(index if index<6 else 0) if collapsed else QIcon())
             button.setIconSize(QSize(32,32) if collapsed else QSize(20,20))
             button.setToolTip(self.nav_names[index])
     def eventFilter(self,obj,event):
