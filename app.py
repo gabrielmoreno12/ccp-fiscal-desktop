@@ -209,6 +209,7 @@ class Window(QMainWindow):
         button=QPushButton('Importar Relatório SN (PDF)'); layout.addWidget(button)
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); layout.addWidget(self.das_output,1)
         button.clicked.connect(self.audit_das)
+        folder=QPushButton('Localizar PDFs na superpasta'); layout.addWidget(folder); folder.clicked.connect(self.audit_das_folder)
         self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); layout.addWidget(self.das_online)
         self.das_cancel=QPushButton('Cancelar conferência'); self.das_cancel.setEnabled(False); layout.addWidget(self.das_cancel); self.das_cancel.clicked.connect(lambda:self.das_control.cancel())
         self.das_progress=QProgressBar(); layout.addWidget(self.das_progress)
@@ -220,10 +221,13 @@ class Window(QMainWindow):
         if not path:return
         try:Path(path).write_text(self.das_output.toPlainText(),encoding='utf-8')
         except OSError:QMessageBox.warning(self,'Exportação','Não foi possível gravar o relatório.')
-    def audit_das(self):
+    def audit_das_folder(self):
+        folder=QFileDialog.getExistingDirectory(self,'Superpasta das empresas',self.get_config().get('out',''))
+        if folder:self.audit_das(list(Path(folder).rglob('*.pdf')))
+    def audit_das(self,paths=None):
         from das_report import read_pdf
         from decimal import Decimal
-        paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
+        if not isinstance(paths,list):paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
         if not paths:return
         if self.busy or self.update_busy or not self.das_button.isEnabled():return
         from batch import Control
@@ -232,7 +236,7 @@ class Window(QMainWindow):
             QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
         self.das_progress.setRange(0,len(paths)); self.das_progress.setValue(0); self.das_output.clear()
-        cached=self.result
+        cached=list(self.batch_results.values())+[self.result]
         def worker():
             seen=set()
             try:
@@ -264,8 +268,8 @@ class Window(QMainWindow):
             key=(data['cnpj'],data['year'],data['month'])
             if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
             seen.add(key)
-            result=cached
-            if cfg:
+            result=next((x for x in cached if isinstance(x,dict) and x.get('complete') and (x.get('cnpj'),x.get('year'),x.get('month'))==key),None)
+            if cfg and result is None:
                 try:
                     result=run(dict(cfg,cnpj=data['cnpj'],year=str(data['year']),month=str(data['month']),nsu='0',env='Produção',format='CONSULTA'),lambda _:None,None,self.das_control)
                 except Exception as exc:
@@ -274,6 +278,9 @@ class Window(QMainWindow):
                     self.das_queue.put(('diagnostic', 'Conferência DAS: consulta NFS-e interrompida | '+type(exc).__name__))
             if result and result.get('complete') and result.get('cnpj')==data['cnpj'] and result.get('month')==data['month'] and result.get('year')==data['year']:
                 actual=Decimal(str(result['totals']['NORMAL']))
+                normal=[n for n in result.get('rows',[]) if n.get('classification')=='NORMAL']
+                flags=[n.get('iss_retention','DESCONHECIDO') for n in normal]
+                lines.append('ISS nos XMLs: '+('Retenção identificada' if 'SIM' in flags else 'Sem retenção explícita' if flags and all(x=='NAO' for x in flags) else 'Não confirmado'))
                 lines.extend(['Receita NFS-e: '+str(actual),'Diferença receita: '+str(actual-data['revenue'])])
             else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
             lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
