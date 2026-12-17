@@ -209,14 +209,28 @@ class Window(QMainWindow):
         button=QPushButton('Importar Relatório SN (PDF)'); layout.addWidget(button)
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); layout.addWidget(self.das_output,1)
         button.clicked.connect(self.audit_das)
+        export=QPushButton('Exportar conferência (TXT)'); layout.addWidget(export); export.clicked.connect(self.export_das)
+    def export_das(self):
+        if not self.das_output.toPlainText():return
+        path,_=QFileDialog.getSaveFileName(self,'Exportar conferência','conferencia-das.txt','Texto (*.txt)')
+        if not path:return
+        try:Path(path).write_text(self.das_output.toPlainText(),encoding='utf-8')
+        except OSError:QMessageBox.warning(self,'Exportação','Não foi possível gravar o relatório.')
     def audit_das(self):
         from das_report import read_pdf
         from decimal import Decimal
-        path,_=QFileDialog.getOpenFileName(self,'Relatório SN','','PDF (*.pdf)')
-        if not path:return
+        paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
+        if not paths:return
+        reports=[]
+        for path in paths:
+            reports.append(self.audit_das_file(path))
+        self.das_output.setPlainText('\n\n'.join(reports))
+    def audit_das_file(self,path):
+        from das_report import read_pdf
+        from decimal import Decimal
         try:
             data=read_pdf(path); calc=data['calculation']
-            lines=['Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
+            lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+str(calc['band']), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
             result=self.result
             if result and result.get('complete') and result.get('cnpj')==data['cnpj'] and result.get('month')==data['month'] and result.get('year')==data['year']:
@@ -224,9 +238,9 @@ class Window(QMainWindow):
                 lines.extend(['Receita NFS-e: '+str(actual),'Diferença receita: '+str(actual-data['revenue'])])
             else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
             lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
-            self.das_output.setPlainText('\n'.join(lines)); self.record('Conferência DAS: cálculo preliminar concluído')
+            self.record('Conferência DAS: cálculo preliminar concluído'); return '\n'.join(lines)
         except Exception as exc:
-            self.das_output.setPlainText('Conferência bloqueada: '+str(exc)); self.record('Conferência DAS: relatório rejeitado')
+            self.record('Conferência DAS: relatório rejeitado'); return 'Conferência bloqueada ('+Path(path).name+'): '+str(exc)
     def setup_terminal(self):
         self.terminal_search=QLineEdit(); self.terminal_search.setPlaceholderText('Buscar notas…'); self.terminal_search.setClearButtonEnabled(True)
         layout=self.table.parentWidget().layout()
