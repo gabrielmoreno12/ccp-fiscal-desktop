@@ -4,8 +4,8 @@ from pathlib import Path
 def candidate(path,year,month):
     name=unicodedata.normalize('NFKD',path.stem)
     name=''.join(c for c in name if not unicodedata.combining(c)).upper()
-    if path.suffix.lower()!='.pdf' or not re.match(r'^RELATORIO\s+SN\b',name):return False
-    return bool(re.search(r'(?<!\d)'+f'{month:02d}'+r'[-_. ](?:'+str(year)+'|'+str(year%100).zfill(2)+r')(?!\d)',name))
+    if path.suffix.lower()!='.pdf' or not re.match(r'^RELATORIO[\s_-]+SN(?:\b|_)',name):return False
+    return bool(re.search(r'(?<!\d)'+(f'0?{month}' if month<10 else str(month))+r'[-_. ](?:'+str(year)+'|'+str(year%100).zfill(2)+r')(?!\d)',name))
 
 def discover(root,folders,period,control):
     selected=[]; issues=[]
