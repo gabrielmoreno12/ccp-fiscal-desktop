@@ -11,8 +11,9 @@ CODES={'1001':'IRPJ','1002':'CSLL','1004':'COFINS','1005':'PIS','1006':'CPP','10
 def read_text(path):
     import pdfplumber
     with pdfplumber.open(path) as pdf:
-        if len(pdf.pages)!=1:raise ValueError('Layout de múltiplas páginas ainda não suportado')
-        return pdf.pages[0].extract_text(layout=True) or ''
+        pages=[page.extract_text(layout=True) or '' for page in pdf.pages]
+        if not pages or any(not page.strip() for page in pages):raise ValueError('PDF contém página sem texto legível')
+        return '\n'.join(pages)
 
 def identity(text,c):
     ids={re.sub(r'\D','',x) for x in re.findall(CNPJ,text)}
@@ -23,9 +24,9 @@ def guide(text,c):
     if 'Composição do Documento de Arrecadação' not in text or 'Simples Nacional' not in text:
         raise ValueError('Guia DAS não reconhecida')
     periods=re.findall(r'\b('+'|'.join(MONTHS)+r')/(\d{4})\b',text,re.I)
-    if len(periods)!=1 or f'{MONTHS.index(periods[0][0].lower())+1:02d}/{periods[0][1]}'!=c['period']:
+    if {f'{MONTHS.index(month.lower())+1:02d}/{year}' for month,year in periods}!={c['period']}:
         raise ValueError('Competência da guia divergente')
-    block=text.split('Composição do Documento de Arrecadação',1)[1].split('SENDA',1)[0]
+    block=text.split('Composição do Documento de Arrecadação',1)[1]
     expected=tax_shares(c)
     if not expected:raise ValueError('Partilha CCP indisponível')
     values={}; total=Decimal(0)
