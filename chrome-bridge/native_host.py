@@ -1,8 +1,11 @@
 """Native messaging receiver: queues local PDF paths; never emits or transmits tax declarations."""
 import json, struct, sys, os, uuid
 from pathlib import Path
+import bridge_control
 
 def handle(msg):
+    if isinstance(msg,dict) and msg.get("action")=="poll":return bridge_control.poll()
+    if isinstance(msg,dict) and msg.get("action")=="ack":return {"ok":bridge_control.acknowledge(msg.get("id"))}
     if not isinstance(msg,dict) or msg.get("action")!="download":
         raise ValueError("Ação não suportada")
     p=Path(msg["path"])
