@@ -127,7 +127,7 @@ class Window(QMainWindow):
         header.addWidget(self.sidebar_toggle,0,Qt.AlignmentFlag.AlignRight); sl.addLayout(header)
         self.sidebar_subtitle=QLabel('Central Fiscal'); sl.addWidget(self.sidebar_subtitle); sl.addSpacing(24)
         self.stack=QStackedWidget(); self.nav={}; self.nav_names={}; self.nav_icons={0:QStyle.StandardPixmap.SP_FileIcon,4:QStyle.StandardPixmap.SP_DirIcon,3:QStyle.StandardPixmap.SP_FileDialogDetailedView,5:QStyle.StandardPixmap.SP_DirHomeIcon,1:QStyle.StandardPixmap.SP_FileDialogContentsView,2:QStyle.StandardPixmap.SP_MessageBoxInformation}
-        for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(5,'Cadastro de Empresas'),(6,'Conferência de DAS'),(1,'Configurações'),(2,'Diagnóstico')]:
+        for i,name in [(0,'NF-S Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em Lote'),(5,'Cadastro de Empresas'),(6,'Conferência de DAS'),(7,'PGDAS-D Beta'),(1,'Configurações'),(2,'Diagnóstico')]:
             b=QPushButton(name); b.setCheckable(True); b.clicked.connect(lambda _,j=i:self.navigate(j)); sl.addWidget(b); self.nav[i]=b; self.nav_names[i]=name; b.setToolTip(name)
         self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); sl.addStretch(); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); self.sidebar_version=QLabel('Desktop • '+APP_TAG); sl.addWidget(self.sidebar_version); outer.addWidget(side); outer.addWidget(self.stack,1)
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
@@ -210,7 +210,54 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(self.size.count()-1,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
-        self.build_sat(); self.build_registry(); self.build_das(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+        self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+    def build_pgdas(self):
+        from pgdas_browser import open_browser, portal_status
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); self.stack.addWidget(page)
+        heading=QLabel('PGDAS-D | Automação Beta'); heading.setObjectName('heading'); layout.addWidget(heading)
+        layout.addWidget(QLabel('Fase 1 — sessão assistida. Nenhum lançamento ou transmissão automática.'))
+        bar=QHBoxLayout(); layout.addLayout(bar)
+        self.pg_browser=QComboBox(); self.pg_browser.addItems(['Chrome','Edge']); bar.addWidget(self.pg_browser)
+        self.pg_start=QPushButton('Abrir e-CAC'); self.pg_start.setObjectName('primary'); bar.addWidget(self.pg_start)
+        self.pg_check=QPushButton('Verificar página'); self.pg_check.setEnabled(False); bar.addWidget(self.pg_check)
+        self.pg_stop=QPushButton('Encerrar navegador'); self.pg_stop.setEnabled(False); bar.addWidget(self.pg_stop); bar.addStretch()
+        layout.addWidget(QLabel('Entre com seu certificado ou Gov.br no navegador, altere o perfil e acesse o PGDAS-D. Depois clique em Verificar página.'))
+        self.pg_log=QPlainTextEdit(); self.pg_log.setReadOnly(True); self.pg_log.setFont(QFont('Consolas',11)); layout.addWidget(self.pg_log,1)
+        self.pg_commands=queue.Queue(); self.pg_events=queue.Queue(); self.pg_active=False
+        def start():
+            if self.pg_active:return
+            self.pg_active=True; self.pg_start.setEnabled(False); self.pg_stop.setEnabled(True)
+            browser=self.pg_browser.currentText()
+            self.pg_log.appendPlainText('Iniciando navegador '+browser+'...')
+            def worker():
+                driver=None
+                try:
+                    driver=open_browser(browser)
+                    self.pg_events.put(('ready','Navegador aberto. Autenticação manual necessária.'))
+                    while True:
+                        command=self.pg_commands.get()
+                        if command=='stop':break
+                        if command=='check':
+                            self.pg_events.put(('log',portal_status(driver.current_url)))
+                except Exception as exc:
+                    self.pg_events.put(('log','Falha Selenium: '+type(exc).__name__+' — verifique navegador, driver e conexão.'))
+                finally:
+                    if driver:
+                        try:driver.quit()
+                        except Exception:pass
+                    self.pg_events.put(('done','Sessão encerrada.'))
+            threading.Thread(target=worker,daemon=True).start()
+        def poll():
+            while not self.pg_events.empty():
+                kind,msg=self.pg_events.get_nowait(); self.pg_log.appendPlainText(msg)
+                if kind=='ready':self.pg_check.setEnabled(True)
+                if kind=='done':
+                    self.pg_active=False; self.pg_start.setEnabled(True); self.pg_check.setEnabled(False); self.pg_stop.setEnabled(False)
+                    while not self.pg_commands.empty():self.pg_commands.get_nowait()
+        self.pg_start.clicked.connect(start)
+        self.pg_check.clicked.connect(lambda:self.pg_commands.put('check'))
+        self.pg_stop.clicked.connect(lambda:self.pg_commands.put('stop'))
+        self.pg_timer=QTimer(self); self.pg_timer.timeout.connect(poll); self.pg_timer.start(150)
     def build_das(self):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); layout.setSpacing(10); self.stack.addWidget(page)
         top=QHBoxLayout(); layout.addLayout(top)
@@ -914,6 +961,8 @@ class Window(QMainWindow):
         try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size,channel=self.update_channel.currentText(),density=self.density.currentText())),encoding='utf-8')
         except OSError:pass
     def closeEvent(self,e):
+        if getattr(self,'pg_active',False):
+            self.pg_commands.put('stop'); e.ignore(); QMessageBox.information(self,'PGDAS-D','Aguarde o encerramento do navegador e feche novamente.'); return
         if self.busy:QMessageBox.information(self,'Consulta','Aguarde o término da consulta.'); e.ignore()
         else:e.accept()
 if __name__=='__main__':
