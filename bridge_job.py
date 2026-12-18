@@ -1,4 +1,4 @@
-"""Single active, expiring PGDAS pilot package; no transmission authorization."""
+"""Expiring PGDAS jobs and persistent per-period submission guard."""
 import re, time, uuid, json
 from decimal import Decimal
 from bridge_control import root, write
@@ -29,12 +29,16 @@ def cancel():
     (root()/'job.json').unlink(missing_ok=True)
     if j:safe_event('Pacote encerrado','Encerrado no Desktop',j['id'])
 
-def progress(token,stage):
+def progress(token,stage,total=None):
     j=active()
-    if not j or token!=j['id'] or stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
+    if not j or token!=j['id']:return False
+    if j['mode']=='original-v1':
+        if stage not in STAGES:return False
+    elif stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
+    if not isinstance(total,str) or not re.fullmatch(r'[0-9]{1,15}\.[0-9]{2}',total):total=None
     previous=status(token)
-    if not previous or previous.get('stage')!=stage:safe_event(stage,j['cnpj']+' | '+j['period'],token)
-    write(root()/'job-status.json',{'id':token,'stage':stage,'time':time.time()})
+    if not previous or previous.get('stage')!=stage:safe_event(stage,j['cnpj']+' | '+j['period']+(' | DAS e-CAC '+total if total else ''),token)
+    write(root()/'job-status.json',{'id':token,'stage':stage,'time':time.time(),'total':total})
     return True
 
 def status(token):
@@ -44,7 +48,7 @@ def status(token):
     except (OSError,ValueError,KeyError):return None
 
 def automatic_review(c):
-    """Eligibility for navigation-only pilot; never authorizes a declaration."""
+    """Validate the report at the fiscal audit boundary."""
     if not c:raise ValueError('Selecione uma empresa')
     from pgdas_assisted import candidate
     if candidate(c['report'])!=c:raise ValueError('Conferência fiscal inconsistente')
@@ -60,3 +64,49 @@ def automatic_review(c):
         except (KeyError,ArithmeticError,ValueError):raise ValueError('Evidência ausente: '+key)
         if not actual.is_finite() or actual!=expected:raise ValueError('Divergência: '+key)
     return True
+
+AVAILABLE = 'Disponível para envio de DAS'
+STAGES = {'received','profile','period','revenue','activity','allocation','summary',
+          'divergent','submitting','confirmed','documents','complete','unknown',
+          'blocked','paused','cancelled','waiting','existing','payroll','identity'}
+
+def lock_path(c):
+    return root() / ('envio-'+c['cnpj']+'-'+c['period'].replace('/','-')+'.json')
+
+def eligible(report):
+    from pgdas_assisted import candidate, History
+    c = candidate(report)
+    automatic_review(c)
+    if 'Atividade mista:' in report or 'REVISÃO MANUAL OBRIGATÓRIA' in report or c['das']<=0:
+        raise ValueError('Segregação ou DAS fora do escopo')
+    old = History(root().parent/'pgdas_assisted.sqlite3').get(c)
+    if lock_path(c).exists() or old and old[2]:
+        raise ValueError('Envio já registrado ou aguardando confirmação')
+    return c
+
+def dispatch(report):
+    c = eligible(report)
+    if active():
+        raise ValueError('Já existe um envio em andamento')
+    job = dict(id=uuid.uuid4().hex, mode='original-v1', cnpj=c['cnpj'], period=c['period'],
+               regime='competencia', annex='III', factor='Fator R:' in report,
+               revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
+               expires=time.time()+900, fingerprint=c['fingerprint'])
+    write(root()/'job.json',job)
+    safe_event('Envio solicitado',job['cnpj']+' | '+job['period'],job['id'])
+    return job
+
+def reserve(token, total):
+    """One durable attempt per CNPJ/period, even after a crash or an expired job."""
+    job=active()
+    if not job or job['mode']!='original-v1' or token!=job['id'] or total!=job['das']:
+        return False
+    last=status(token) or {}
+    if last.get('stage')!='summary' or last.get('total')!=total:
+        return False
+    try:
+        with lock_path(job).open('x',encoding='utf-8') as f:
+            json.dump({'id':token,'das':total,'time':time.time()},f)
+    except FileExistsError:
+        return False
+    return progress(token,'submitting')

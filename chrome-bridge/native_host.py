@@ -6,11 +6,19 @@ import bridge_job
 import bridge_monitor
 
 def handle(msg):
+    if isinstance(msg,dict) and msg.get('action')=='reserve':
+        return {'ok':bridge_job.reserve(msg.get('id'),msg.get('total'))}
     if isinstance(msg,dict) and msg.get('action')=='monitor':
         j=bridge_job.active()
         return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200]}
-    if isinstance(msg,dict) and msg.get('action')=='job-poll':return {'job':bridge_job.active()}
-    if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'))}
+    if isinstance(msg,dict) and msg.get('action')=='job-poll':
+        j=bridge_job.active()
+        docs=[]
+        if j:
+            path=bridge_control.root()/('docs-'+j['id']+'.json')
+            if path.exists():docs=json.loads(path.read_text(encoding='utf-8'))
+        return {'job':j,'docs':docs,'status':bridge_job.status(j['id']) if j else None}
+    if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'),msg.get('total'))}
     if isinstance(msg,dict) and msg.get("action")=="poll":return bridge_control.poll()
     if isinstance(msg,dict) and msg.get("action")=="ack":return {"ok":bridge_control.acknowledge(msg.get("id"),msg.get("screen"),msg.get("values"))}
     if not isinstance(msg,dict) or msg.get("action")!="download":

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "CCP Fiscal Bridge — DAS",
-  "version": "0.6.1",
-  "description": "Captura local de downloads fiscais concluídos.",
+  "version": "0.7.0",
+  "description": "Envio PGDAS-D e captura de guia e recibo.concluídos.",
   "permissions": [
     "downloads",
     "storage",

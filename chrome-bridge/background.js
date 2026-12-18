@@ -4,7 +4,7 @@ chrome.downloads.onChanged.addListener(async delta => {
   if(!item || !/\.pdf$/i.test(item.filename)) return;
   const trusted = [item.url,item.finalUrl,item.referrer].some(s=>{try {const u=new URL(s);return u.protocol==='https:' && /(^|\.)receita\.fazenda\.gov\.br$|(^|\.)receita\.economia\.gov\.br$|(^|\.)receita\.federal\.gov\.br$/.test(u.hostname)}catch{return false}});
   if(!trusted) return;
-  const {enabled=false}=await chrome.storage.local.get('enabled'); if(!enabled)return;
+  const {enabled=true}=await chrome.storage.local.get('enabled'); if(!enabled)return;
   chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'download',path:item.filename},async response=>{
     const error=chrome.runtime.lastError?.message;
     await chrome.storage.local.set({status:error||response?.message||'Sem resposta do componente local'});
@@ -16,7 +16,7 @@ async function pollControl(){
   if(polling)return;
   polling=true;
   try{
-    const {enabled=false}=await chrome.storage.local.get('enabled');
+    const {enabled=true}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
     if(await runJob())return;
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
@@ -168,42 +168,286 @@ chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')pollControl();})
 chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled?.newValue)pollControl();});
 setupAlarm();
 
-async function runJob(){
-  const host='br.com.ccp.fiscal_bridge';
-  const {job}=await chrome.runtime.sendNativeMessage(host,{action:'job-poll'});
-  if(!job){await chrome.storage.local.remove(['pilot']);return false;}
-  if(job.mode!=='pilot'||job.annex!=='III'||job.regime!=='competencia'||!/^\d{14}$/.test(job.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(job.period))return true;
-  const state=await chrome.storage.local.get(['pilot','pilotPaused','pilotCancelled']);
-  const prev=state.pilot?.id===job.id?state.pilot:null;
-  const report=async(stage,tabId=prev?.tabId??null)=>{
-    await chrome.storage.local.set({pilot:{...job,stage,tabId}});
-    await chrome.runtime.sendNativeMessage(host,{action:'job-progress',id:job.id,stage});
+// Runs in an isolated world. Probe first, then re-evaluate inside the same document.
+function portalStep(j, phase, execute=false) {
+  const ecac=location.origin==='https://cav.receita.fazenda.gov.br';
+  if(!ecac && !/^https:\/\/[\w.-]+\.receita\.fazenda\.gov\.br$/.test(location.origin))return null;
+  if(!document.body || Date.now()>=j.expires*1000)return null;
+  const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f"'“”]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+  const body=norm(document.body.innerText);
+  const visible=e=>e.getClientRects().length&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&getComputedStyle(e).visibility==='visible';
+  const list=(selector,root=document)=>Array.from(root.querySelectorAll(selector)).filter(visible);
+  const one=a=>a.length===1?a[0]:null;
+  const controls=(re,root)=>list('a,button,input[type=submit],input[type=button],[role=button]',root)
+    .filter(e=>[e.innerText,e.value,e.title,e.getAttribute('aria-label')].some(s=>re.test(norm(s).replace(/^\$\s*/,''))));
+  const fields=list('input:not([type]),input[type=text],input[type=tel]').filter(e=>!e.readOnly);
+  const digits=s=>s.replace(/\D/g,'');
+  const block=(error='blocked')=>({error});
+  const click=(e,next,stage,prepare=()=>true)=>{
+    if(!e)return null;
+    if(execute){
+      if(!prepare() || !visible(e) || Date.now()>=j.expires*1000)return block();
+      e.click();
+    }
+    return {next,stage};
   };
-  if(state.pilotCancelled===job.id){await report('cancelled');return true;}
-  if(state.pilotPaused===job.id){await report('paused');return true;}
-  if(!prev){await report('received');return true;}
-  if(['manual-check','blocked','cancelled'].includes(prev.stage))return true;
-  let tab;
-  if(prev.tabId!==null){try{tab=await chrome.tabs.get(prev.tabId);}catch{await report('blocked');return true;}}
-  else{[tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});}
-  if(!tab?.url)return true;
-  const u=new URL(tab.url);
-  if(u.origin!=='https://cav.receita.fazenda.gov.br')return true;
-  if(prev.tabId!==null&&prev.tabId!==tab.id){await report('blocked');return true;}
-  if(tab.status!=='complete')return true;
-  const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},args:[job.cnpj],func:(cnpj)=>{
-    if(location.origin!=='https://cav.receita.fazenda.gov.br')return 'blocked';
-    const text=document.body.innerText;
-    const ids=[...text.matchAll(/Procurador de:\s*(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/gi)].map(m=>m[1].replace(/\D/g,''));
-    if(!ids.length||ids.some(x=>x!==cnpj))return 'profile-required';
-    if(/PGDAS-D\s*2018/i.test(text)&&/CNPJ da Matriz/i.test(text))return 'manual-check';
-    return 'profile-confirmed';
-  }});
-  const stage=result?.result||'blocked';
-  if(stage==='profile-confirmed'){
-    if(prev.stage==='pgdas-opened'){await report('blocked',tab.id);return true;}
-    // Only the observed official service route; never submit declarations.
-    await report('pgdas-opened',tab.id);
-    await chrome.tabs.update(tab.id,{url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx?id=10009&origem=menu'});
-  }else await report(stage,tab.id);
+  const put=(field,value,check)=>{
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);
+    for(const type of ['input','change'])field.dispatchEvent(new Event(type,{bubbles:true}));
+    field.blur();
+    return check(field.value);
+  };
+  const cash=s=>{
+    const v=norm(s).replace(/^r\$\s*/,'');
+    return /^(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}$/.test(v)?v.replace(/\./g,'').replace(',','.'):null;
+  };
+  const empty=e=>!e.value.trim()||cash(e.value)==='0.00';
+  const putRevenue=e=>put(e,j.revenue.replace('.',','),v=>cash(v)===j.revenue);
+  const label=e=>norm([e.placeholder,e.title,e.getAttribute('aria-label'),...Array.from(e.labels||[],l=>l.innerText)].join(' '));
+  function container(e,re,group=fields){
+    for(let p=e.parentElement;p&&p!==document.body;p=p.parentElement){
+      if(group.filter(x=>p.contains(x)).length!==1)break;
+      if(re.test(norm(p.innerText)))return p;
+    }
+    return null;
+  }
+  const ids=[...body.matchAll(/procurador de:\s*([\d./-]{14,18})/g)].map(m=>digits(m[1]));
+  if(['start','switch','verify','guard'].includes(phase)){
+    if(!ecac||window!==top)return null;
+    if(ids.length===1&&ids[0]===j.cnpj){
+      if(phase==='guard')return {ok:true};
+      return {next:'period',stage:'profile',navigate:true};
+    }
+    if(phase==='guard')return block('identity');
+    if(phase==='verify')return null;
+    const re=/procurador de pessoa juridica\s*-\s*cnpj/;
+    const field=one(fields.filter(e=>re.test(label(e))||container(e,re)));
+    if(!field)return phase==='start'?click(one(controls(/^(alterar|trocar) perfil( de acesso)?$/)),'switch','profile'):null;
+    const box=container(field,re);
+    if(!box)return null;
+    for(let p=box;p&&fields.filter(e=>p.contains(e)).length===1;p=p.parentElement){
+      const button=one(controls(/^alterar$/,p));
+      if(button)return click(button,'verify','profile',()=>put(field,j.cnpj,v=>digits(v)===j.cnpj));
+    }
+    return null;
+  }
+  if(!body.includes('cnpj da matriz'))return null;
+  // The identity header may be a horizontal table or a stack of labels.
+  const header={};
+  for(const table of list('table')){
+    const rows=Array.from(table.rows).filter(visible).map(r=>Array.from(r.cells,c=>norm(c.innerText)));
+    for(let i=0;i<rows.length-1;i++){
+      const labels=rows[i].map(x=>x.replace(/:$/,''));
+      if(!labels.includes('cnpj da matriz'))continue;
+      if(header['cnpj da matriz'])return block('identity');
+      labels.forEach((key,k)=>header[key]=rows[i+1][k]);
+    }
+  }
+  const matrices=[...body.matchAll(/cnpj da matriz\s*:?\s*([\d./-]{14,18})/g)].map(m=>m[1]);
+  if(header['cnpj da matriz'])matrices.push(header['cnpj da matriz']);
+  if(!matrices.length)return null;
+  if(matrices.some(id=>digits(id)!==j.cnpj))return block('identity');
+  if(/retificadora|ja (existe|foi transmitida)|deseja retificar|declaracao ja transmitida/.test(body))return block('existing');
+  if(phase==='period'||phase==='declare'||phase==='form'){
+    if(/informe o periodo de apuracao/.test(body)){
+      const f=one(fields);
+      if(!f||f.value&&f.value!==j.period)return block('identity');
+      return click(one(controls(/^salvar$/)),'rpa','period',()=>put(f,j.period,v=>v===j.period));
+    }
+    if(phase==='form')return null;
+    const declare=one(controls(/^declarar\s*\/\s*retificar$/));
+    if(declare)return click(declare,'form','period');
+    if(phase==='period')return click(one(controls(/^declaracao mensal$/)),'declare','period');
+    return null;
+  }
+  const periods=[...body.matchAll(/(?:periodo de apuracao|declaracao do periodo|\bpa\b)\s*:?\s*(\d{2}\/\d{4})/g)].map(m=>m[1]);
+  if(header['periodo de apuracao'])periods.push(header['periodo de apuracao']);
+  if(periods.some(x=>x!==j.period))return block('identity');
+  const button=re=>one(controls(re).filter(e=>!e.closest('nav,aside,.sidebar,.list-group')));
+  if(phase==='success'){
+    if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
+    return click(button(/^imprimir recibo$/),'receipt','confirmed');
+  }
+  if(phase==='receipt'){
+    if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
+    return click(button(/^gerar das$/),'guide','documents');
+  }
+  if(phase==='guide'){
+    if(!/geracao de das/.test(body))return null;
+    const principal=body.match(/principal:\s*([\d.,]+)/);
+    if(!principal||cash(principal[1])!==j.das)return block('divergent');
+    return click(button(/^gerar das$/),'files','documents');
+  }
+  if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
+  const original=header.declaracao==='original'||/declaracao\s*:?\s*original\b/.test(body);
+  const competence=header.regime==='competencia'||/regime( de apuracao)?\s*:?\s*(de )?competencia\b/.test(body);
+  if(!periods.length||!original||!competence)return null;
+  if(/folha de salarios/.test(body)&&fields.length>0)return block('payroll');
+  const save=one(controls(/^salvar$/));
+  if(phase==='rpa'){
+    if(!/receita bruta total|receitas no mercado interno/.test(body))return null;
+    const named=re=>one(fields.filter(e=>re.test(label(e))||container(e,re)));
+    const domestic=named(/mercado interno/),foreign=named(/mercado externo/);
+    if(fields.length!==2||!domestic||!foreign||domestic===foreign||!empty(domestic)||!empty(foreign))return null;
+    return click(save,'activities','revenue',()=>putRevenue(domestic)&&put(foreign,'0,00',v=>cash(v)==='0.00')&&cash(domestic.value)===j.revenue);
+  }
+  const activity=j.factor?/^sujeitos ao fator r\b/:/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
+  const matchesActivity=s=>activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
+  if(['activities','expand','selected'].includes(phase)){
+    const boxes=list('input[type=checkbox]');
+    const field=one(boxes.filter(e=>matchesActivity(label(e))||matchesActivity(norm(container(e,/fator r/,boxes)?.innerText))));
+    if(!field){
+      if(phase!=='activities')return null;
+      return click(one(controls(/^prestacao de servicos,? exceto para o exterior$/)),'expand','activity');
+    }
+    if(boxes.some(e=>e!==field&&e.checked))return block();
+    if(!field.checked)return phase==='selected'?null:click(field,'selected','activity');
+    return click(save,'allocation','activity');
+  }
+  if(phase==='allocation'){
+    const f=one(fields);
+    const desc=body.split(/prestacao de servicos,? exceto para o exterior\s*[>:-]?\s*/).pop();
+    if(!f||!matchesActivity(desc)||!empty(f)||!/\breceita\s*\(r\$\)/.test(body))return null;
+    if(list('select').some(e=>e.value&&e.value!=='0')||list('input:checked').length)return block();
+    return click(one(controls(/^(salvar|calcular)$/)),'summary','allocation',()=>putRevenue(f));
+  }
+  if(!['summary','calculated'].includes(phase))return null;
+  if(phase==='summary'&&/valores fixos de icms e iss/.test(body)&&fields.length&&fields.every(empty))
+    return click(one(controls(/^calcular$/)),'calculated','allocation');
+  if(!/resumo da declaracao no simples nacional/.test(body)||/geracao de das|saldo devedor/.test(body))return null;
+  const totals=[],revenues=[];
+  for(const table of list('table')){
+    const rows=Array.from(table.rows).filter(visible).map(r=>Array.from(r.cells,c=>norm(c.innerText)));
+    const content=norm(table.innerText);
+    for(let i=0;i<rows.length-1;i++){
+      const header=rows[i],values=rows[i+1];
+      if(content.includes('total geral da empresa')&&header.at(-1)==='total'&&header.includes('irpj')&&header.includes('iss')&&values.length===header.length)
+        totals.push(cash(values.at(-1)));
+      const idx=header.findIndex(h=>/^receita do pa/.test(h));
+      if(idx>=0&&idx===header.length-1){
+        const total=one(rows.slice(i+1).filter(row=>row[0]==='total'));
+        revenues.push(total?cash(total.at(-1)):null);
+      }
+    }
+  }
+  if(totals.length!==1||!totals[0]||revenues.length!==1||revenues[0]!==j.revenue)return block('identity');
+  if(totals[0]!==j.das)return {error:'divergent',total:totals[0]};
+  const send=one(controls(/^transmitir$/));
+  if(!send)return null;
+  return {...click(send,'success','submitting'),total:totals[0]};
 }
+
+const hostName='br.com.ccp.fiscal_bridge';
+const native=message=>chrome.runtime.sendNativeMessage(hostName,message);
+const stopped=new Set(['blocked','cancelled','divergent','identity','unknown','complete','existing','payroll']);
+async function openMonitor(){
+  const url=chrome.runtime.getURL('monitor.html');
+  const [existing]=await chrome.tabs.query({url});
+  if(existing){
+    await chrome.tabs.update(existing.id,{active:true});
+    await chrome.windows.update(existing.windowId,{focused:true});
+  }else await chrome.windows.create({url,type:'popup',width:1060,height:700});
+}
+async function runJob(){
+  const initial=await native({action:'job-poll'});
+  const j=initial.job;
+  if(!j){await chrome.storage.local.remove('pilot');return false;}
+  if(j.mode!=='original-v1'||j.annex!=='III'||j.regime!=='competencia'||typeof j.factor!=='boolean'||
+     !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
+     ![j.revenue,j.das].every(v=>/^\d+\.\d\d$/.test(v)&&v!=='0.00'))return true;
+  const {pilot}=await chrome.storage.local.get('pilot');
+  let state=pilot?.id===j.id?pilot:{...j,phase:'start',tabId:null};
+  const report=async(stage,extra={})=>{
+    state={...state,...extra,stage};
+    await chrome.storage.local.set({pilot:state});
+    const result=await native({action:'job-progress',id:j.id,stage,total:state.total});
+    if(!result?.ok)throw Error('Processo expirado ou encerrado');
+    return true;
+  };
+  if(stopped.has(state.stage))return true;
+  if(initial.status&&stopped.has(initial.status.stage))return true;
+  if(!state.stage){
+    if(initial.status)return report('unknown');
+    await report('received');
+    await openMonitor();
+  }
+  const allowed=async()=>{
+    const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled']);
+    if(v.pilotCancelled===j.id){await report('cancelled');return false;}
+    if(v.enabled===false||v.pilotPaused===j.id){
+      if(state.stage!=='paused')await report('paused');
+      return false;
+    }
+    return Date.now()<j.expires*1000;
+  };
+  const inject=(target,phase,execute=false)=>chrome.scripting.executeScript({target,func:portalStep,args:[j,phase,execute]});
+  const guard=async()=> (await inject({tabId:state.tabId},'guard'))[0]?.result?.ok;
+  for(let tries=0;tries<45;tries++){
+    if(!await allowed())return true;
+    const current=await native({action:'job-poll'});
+    if(current.job?.id!==j.id)return true;
+    if(state.phase==='files'){
+      if(['receipt','guide'].every(k=>current.docs?.includes(k)))return report('complete');
+      if(state.stage!=='documents')await report('documents');
+      return true;
+    }
+    if(state.tabId===null){
+      const tabs=await chrome.tabs.query({url:'https://cav.receita.fazenda.gov.br/*'});
+      if(tabs.length!==1)return report('waiting');
+      state.tabId=tabs[0].id;
+      await chrome.storage.local.set({pilot:state});
+    }
+    const tab=await chrome.tabs.get(state.tabId).catch(()=>null);
+    if(!tab||!tab.url?.startsWith('https://cav.receita.fazenda.gov.br/'))return report('identity');
+    const profile=['start','switch','verify'].includes(state.phase);
+    if(tab.status==='complete'){
+      if(!profile&&!await guard())return report('identity');
+      const results=await inject({tabId:tab.id,allFrames:!profile},state.phase);
+      const found=results.filter(x=>x.result);
+      if(found.length>1)return report('blocked');
+      if(found.length){
+        const {result:r,documentId}=found[0];
+        if(r.error)return report(r.error,{total:r.total});
+        if(!await allowed())return true;
+        if(r.navigate){
+          await report(r.stage,{phase:r.next});
+          await chrome.tabs.update(tab.id,{url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx?id=10009&origem=menu'});
+        }else{
+          const phase=state.phase;
+          if(r.stage==='submitting'){
+            await report('summary',{total:r.total});
+            if(!await allowed())return true;
+            if(!await guard())return report('identity');
+            if(!(await native({action:'reserve',id:j.id,total:r.total}))?.ok)return report('existing');
+          }
+          // Persist the next step before a navigation can interrupt the script.
+          await report(r.stage,{phase:r.next,actionTime:Date.now()});
+          if(!await allowed())return true;
+          if(!profile&&!await guard())return report('identity');
+          if((await native({action:'job-poll'})).job?.id!==j.id)return true;
+          if(!await allowed())return true;
+          const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true).catch(()=>[]);
+          if(done?.result?.error)return report(done.result.error);
+          if(done&&done.result?.next!==r.next)return report('blocked');
+        }
+        tries=0;
+      }
+    }
+    await new Promise(resolve=>setTimeout(resolve,850));
+  }
+  return report(state.phase==='success'?'unknown':'blocked');
+}
+
+// Some portal buttons open a PDF viewer instead of starting a download.
+chrome.tabs.onUpdated.addListener(async(id,change,tab)=>{
+  if(!change.url||!tab.openerTabId)return;
+  const {pilot:p,enabled=true,pilotCancelled}=await chrome.storage.local.get(['pilot','enabled','pilotCancelled']);
+  if(!enabled||!p||p.tabId!==tab.openerTabId||p.id===pilotCancelled||stopped.has(p.stage)||
+     Date.now()-p.actionTime>30000||!['receipt','guide','files'].includes(p.phase))return;
+  const u=new URL(change.url);
+  if(u.protocol!=='https:'||!u.hostname.endsWith('.receita.fazenda.gov.br')||
+     !/recibo|\.pdf$|imprimirDas|visualizarDas/i.test(u.pathname))return;
+  if((await native({action:'job-poll'})).job?.id!==p.id)return;
+  await chrome.downloads.download({url:u.href,saveAs:false,conflictAction:'uniquify'});
+});

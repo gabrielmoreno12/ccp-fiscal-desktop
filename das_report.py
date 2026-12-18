@@ -45,6 +45,7 @@ def parse(text):
     reported=amounts.copy()
     retained=Decimal("0.00")
     segregated=Decimal("0.00")
+    factors=set()
     factor_r=False
     for section in sections:
         if not commerce and not re.match(r'Anexo III\s*-',section,re.I):
@@ -64,7 +65,8 @@ def parse(text):
             else:
                 if not re.match(r'Tabela\s+\d+\s*-\s*(?:Não sujeitos|Sujeitos) ao fator "r"\s*-\s*',heading,re.I):
                     raise ValueError("Segregação fora do escopo")
-                factor_r |= bool(re.search(r'-\s*Sujeitos ao fator',heading,re.I))
+                factors.add(bool(re.search(r'-\s*Sujeitos ao fator',heading,re.I)))
+                factor_r=any(factors)
                 no_ret=bool(re.search(r'Sem retenção ou substituição tributária,\s*com ISS devido ao próprio Município',heading,re.I))
                 ret=bool(re.search(r'\bCom retenção ou substituição tributária (?:de|do) ISS\b|\bCom retenção (?:de|do) ISS\b',heading,re.I))
                 if no_ret==ret:
@@ -81,7 +83,7 @@ def parse(text):
                 amounts[name]+=result['amounts'][name]
     if segregated!=revenue:
         raise ValueError("Receita segregada divergente")
-    result.update(amounts=amounts,total=sum(amounts.values()),reported=reported,differences={k:amounts[k]-reported[k] for k in TAXES},factor_r=factor_r,retained_revenue=retained,annex='I' if commerce else 'III')
+    result.update(amounts=amounts,total=sum(amounts.values()),reported=reported,differences={k:amounts[k]-reported[k] for k in TAXES},factor_r=factor_r,mixed=len(factors)>1,retained_revenue=retained,annex='I' if commerce else 'III')
     if sum(reported.values())!=due:
         raise ValueError("Partilha não corresponde ao DAS informado")
     return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)

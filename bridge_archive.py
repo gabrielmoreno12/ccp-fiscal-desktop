@@ -22,15 +22,8 @@ def archive(source,c,root,folders):
     else:
         kind='guide'; data=guide(text,c)
         if data['principal']!=c['das'] or not shares_match(c,data['shares']):raise ValueError('Guia divergente')
-    code=company_code(folders.get(c['cnpj'],''))
-    if code is None:raise ValueError('Empresa sem código')
-    root=Path(root).resolve(strict=True)
-    matches=[p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and company_code(p.name)==code]
-    if len(matches)!=1:raise ValueError('Pasta da empresa ausente ou duplicada')
+    dest,name=destination(c,root,folders)
     month,year=c['period'].split('/')
-    annual=matches[0]/year; dest=annual/(month+'-'+year)
-    if not dest.is_dir() or annual.is_symlink() or dest.is_symlink() or not dest.resolve().is_relative_to(root):raise ValueError('Pasta da competência inválida')
-    name=re.sub(r'^\s*\d+\s*[-–—]\s*','',matches[0].name)
     target=dest/(('GUIA DAS ' if kind=='guide' else 'RECIBO PGDAS ')+name+' '+month+'-'+year[-2:]+'.pdf')
     base=target
     for revision in range(1000):
@@ -45,3 +38,16 @@ def archive(source,c,root,folders):
             continue
         return kind,data,target
     raise ValueError('Limite de revisões atingido')
+
+
+def destination(c,root,folders):
+    code=company_code(folders.get(c['cnpj'],''))
+    if code is None:raise ValueError('Empresa sem código')
+    root=Path(root).resolve(strict=True)
+    matches=[p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and company_code(p.name)==code]
+    if len(matches)!=1:raise ValueError('Pasta da empresa ausente ou duplicada')
+    month,year=c['period'].split('/')
+    annual=matches[0]/year; dest=annual/(month+'-'+year)
+    if not dest.is_dir() or annual.is_symlink() or dest.is_symlink() or not dest.resolve().is_relative_to(root):raise ValueError('Pasta da competência inválida')
+    name=re.sub(r'^\s*\d+\s*[-–—]\s*','',matches[0].name)
+    return dest,name

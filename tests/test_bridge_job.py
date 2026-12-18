@@ -19,9 +19,34 @@ class JobTests(unittest.TestCase):
             self.assertIsNone(b.active())
             self.assertFalse(b.progress(j['id'],'received'))
 
+    def report(self):
+        return '\n'.join(['CNPJ: 12345678000199','Competência: 11/2026','Anexo: III','Receita Domínio: 100','DAS Domínio: 6','DAS calculado: 6','Diferença DAS: 0','Receita com ISS retido (SN): 0','ISS nos XMLs: Sem retenção explícita','Receita NFS-e: 100','Diferença receita: 0','Receita com ISS retido (NFS-e): 0','Diferença receita retida: 0','Base do DAS Proposto: receita NFS-e; RBT12 informado pelo Domínio.']+[f'{k}: CCP 1 | Domínio 1 | Diferença 0' for k in ('IRPJ','CSLL','COFINS','PIS','CPP','ISS')]+[f'NFS-e {k}: 1' for k in ('IRPJ','CSLL','COFINS','PIS','CPP','ISS')])
+
     def test_automatic_review(self):
         from pgdas_assisted import candidate
-        report='\n'.join(['CNPJ: 12345678000199','Competência: 11/2026','Anexo: III','Receita Domínio: 100','DAS Domínio: 6','DAS calculado: 6','Diferença DAS: 0','Receita com ISS retido (SN): 0','ISS nos XMLs: Sem retenção explícita','Receita NFS-e: 100','Diferença receita: 0','Receita com ISS retido (NFS-e): 0','Diferença receita retida: 0','Base do DAS Proposto: receita NFS-e; RBT12 informado pelo Domínio.']+[f'{k}: CCP 1 | Domínio 1 | Diferença 0' for k in ('IRPJ','CSLL','COFINS','PIS','CPP','ISS')]+[f'NFS-e {k}: 1' for k in ('IRPJ','CSLL','COFINS','PIS','CPP','ISS')])
+        report=self.report()
         self.assertTrue(b.automatic_review(candidate(report)))
         for modified in (report.replace('NFS-e ISS: 1','NFS-e ISS: 0'),report.replace('ISS nos XMLs: Sem retenção explícita','ISS nos XMLs: Não confirmado'),report.replace('Receita NFS-e: 100','Receita NFS-e: 101'),report+'\nAtenção: competência divergente'):
             with self.assertRaises(ValueError):b.automatic_review(candidate(modified))
+
+    def test_original_once(self):
+        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'LOCALAPPDATA':d}):
+            report=self.report()
+            for bad in (report+'\nAtividade mista: várias',report.replace('Receita NFS-e: 100','Receita NFS-e: 90')):
+                with self.assertRaises(ValueError):b.dispatch(bad)
+            job=b.dispatch(report)
+            self.assertEqual(job['das'],'6.00')
+            self.assertNotIn('shares',job)
+            token=job['id']
+            self.assertFalse(b.reserve(token,'6.00'))
+            self.assertTrue(b.progress(token,'summary','6.00'))
+            self.assertFalse(b.reserve('other','6.00'))
+            self.assertFalse(b.reserve(token,'6.01'))
+            self.assertTrue(b.reserve(token,'6.00'))
+            self.assertFalse(b.reserve(token,'6.00'))
+            b.cancel()
+            with self.assertRaises(ValueError):b.dispatch(report)
+            next_job=b.dispatch(report.replace('11/2026','10/2026'))
+            self.assertNotEqual(next_job['id'],token)
+            b.cancel()
+            self.assertFalse(b.reserve(next_job['id'],'6.00'))

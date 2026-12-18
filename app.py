@@ -212,243 +212,111 @@ class Window(QMainWindow):
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
         self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def build_pgdas(self):
-        from PySide6.QtWidgets import QScrollArea
-        from pgdas_assisted import candidate, History, parse_money, ECAC, tax_shares, shares_match
-        from pgdas_documents import read_text, guide, receipt
-        documents={}
-        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); self.stack.addWidget(page)
-        heading=QLabel('PGDAS-D | Assistido Beta'); heading.setObjectName('heading'); layout.addWidget(heading)
-        layout.addWidget(QLabel('Conferência tripla — acesso e lançamento manual no navegador padrão.'))
-        bar=QHBoxLayout(); layout.addLayout(bar)
-        refresh=QPushButton('Importar conferências DAS'); bar.addWidget(refresh)
-        portal=QPushButton('Abrir e-CAC'); portal.setObjectName('primary'); bar.addWidget(portal); bar.addStretch()
-        portal.clicked.connect(lambda:QDesktopServices.openUrl(QUrl(ECAC)))
-        guide_button=QPushButton('Importar Guia DAS'); bar.addWidget(guide_button)
-        receipt_button=QPushButton('Importar Recibo PGDAS'); bar.addWidget(receipt_button)
-        doc_status=QLabel('Documentos não importados'); doc_status.setWordWrap(True); layout.addWidget(doc_status)
-        summary=QLabel('Importe as conferências realizadas.'); layout.addWidget(summary)
-        split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1)
-        table=QTableWidget(0,5); table.setHorizontalHeaderLabels(['Empresa','Competência','DAS SN','DAS Proposto','Situação']); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.horizontalHeader().setStretchLastSection(True); split.addWidget(table)
-        table.setMouseTracking(True); table.cellClicked.connect(lambda row,col:self.copy_cell(table,row,col,col) if col in (2,3) else None); table.cellEntered.connect(lambda row,col:table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col in (2,3) else Qt.CursorShape.ArrowCursor))
-        table.setColumnWidth(0,200); table.setColumnWidth(2,125); table.setColumnWidth(3,135)
-        panel=QWidget(); detail=QVBoxLayout(panel); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(panel); split.addWidget(scroll)
-        identity=QLabel('Selecione uma empresa'); identity.setWordWrap(True); detail.addWidget(identity)
-        report=QPlainTextEdit(); report.setReadOnly(True); report.setMinimumHeight(120); detail.addWidget(report)
-        detail.addWidget(QLabel('Partilha tributária — informe os valores oficiais'))
-        shares=QTableWidget(0,5); shares.setHorizontalHeaderLabels(['Tributo','SN','CCP','e-CAC','Diferença']); shares.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); shares.setMinimumHeight(350); detail.addWidget(shares)
-        share_inputs={}
-        share_status=QLabel(''); detail.addWidget(share_status)
-        review=QCheckBox('Revisei CNPJ, competência, faturamento, segregações e declaração existente'); detail.addWidget(review)
-        copies=QHBoxLayout(); detail.addLayout(copies)
-        copy_cnpj=QPushButton('Copiar CNPJ'); copies.addWidget(copy_cnpj)
-        copy_normal=QPushButton('Copiar receita normal'); copies.addWidget(copy_normal)
-        copy_retained=QPushButton('Copiar receita retida'); copies.addWidget(copy_retained)
-        copy_status=QLabel(''); detail.addWidget(copy_status)
-        detail.addWidget(QLabel('DAS calculado no e-CAC (R$)'))
-        official=QLineEdit(); official.setPlaceholderText('504,00'); detail.addWidget(official)
-        result=QLabel('Aguardando conferência'); detail.addWidget(result)
-        save=QPushButton('Salvar conferência'); detail.addWidget(save)
-        transmitted=QPushButton('Registrar transmissão manual'); detail.addWidget(transmitted)
-        next_button=QPushButton('Próxima empresa'); detail.addWidget(next_button)
-        split.setSizes([650,500])
+        import bridge_job as jobs
+        from pgdas_assisted import candidate
+        page=QWidget()
+        self.stack.addWidget(page)
+        layout=QVBoxLayout(page)
+        heading=QLabel('PGDAS-D | Declaração original')
+        heading.setObjectName('heading')
+        layout.addWidget(heading)
+        layout.addWidget(QLabel('Selecione uma empresa. O Bridge compara o DAS proposto com o total do e-CAC antes da transmissão automática.'))
+        actions=QHBoxLayout()
+        layout.addLayout(actions)
+        refresh=QPushButton('Importar empresas disponíveis')
+        send=QPushButton('Transmitir no e-CAC')
+        send.setObjectName('primary')
+        stop=QPushButton('Encerrar processo')
+        for button in (refresh,send,stop):actions.addWidget(button)
+        actions.addStretch()
+        table=QTableWidget(0,6)
+        table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(table,1)
+        summary=QLabel('Importe os resultados da Conferência de DAS.')
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        bridge_bar=QHBoxLayout()
+        layout.addLayout(bridge_bar)
+        bridge_root=QLineEdit()
+        bridge_root.setReadOnly(True)
+        bridge_root.setPlaceholderText('Superpasta usada na conferência')
+        bridge_bar.addWidget(bridge_root,1)
+        bridge_choose=QPushButton('Selecionar superpasta')
+        bridge_bar.addWidget(bridge_choose)
+        bridge_status=QLabel('')
+        bridge_status.setWordWrap(True)
+        layout.addWidget(bridge_status)
         rows=[]
-        try:
-            history=History(Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'pgdas_assisted.sqlite3')
-        except Exception:
-            history=None
-            summary.setText('Histórico indisponível — operações bloqueadas.')
+        documents={}
+        finished=set()
         def selected():
             i=table.currentRow()
             return rows[i] if 0<=i<len(rows) else None
-        def entered_shares():
-            values={}
-            for name,widget in share_inputs.items():
-                try:values[name]=parse_money(widget.text())
-                except ValueError:pass
-            return values
         def update(*_):
-            c=selected(); allowed=bool(c and review.isChecked() and history)
-            old=history.get(c) if c and history else None
-            locked=bool(old and old[2])
-            for widget in (copy_cnpj,copy_normal):widget.setEnabled(bool(c))
-            official.setEnabled(bool(c and not locked))
-            save.setEnabled(allowed and not locked)
-            copy_retained.setEnabled(bool(c and c['annex']=='III' and c['retained']>0))
-            copy_retained.setToolTip('Copiar receita com ISS retido' if c and c['retained']>0 else 'Não há receita com ISS retido nesta empresa')
-            equal=False
-            try:
-                value=parse_money(official.text()); equal=bool(c and value==c['das'])
-                result.setText('Valores coincidem — confira os tributos antes de transmitir' if equal else 'Divergência — não transmitir')
-                result.setStyleSheet('color:#22c55e' if equal else 'color:#ef4444')
-            except ValueError:
-                result.setText('Aguardando cálculo oficial'); result.setStyleSheet('')
-            expected=tax_shares(c) if c else None; entered=entered_shares()
-            matched=bool(c and shares_match(c,entered))
-            for i,(name,widget) in enumerate(share_inputs.items()):
-                widget.setEnabled(not locked)
-                diff=entered[name]-expected[name][1] if expected and name in expected and name in entered else None
-                item=QTableWidgetItem(money(diff) if diff is not None else '—'); item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                if diff is not None:item.setForeground(QColor('#22c55e' if diff==0 else '#ef4444'))
-                shares.setItem(i,4,item)
-            share_status.setText('Partilha conciliada' if matched else 'Partilha incompleta ou divergente' if expected else 'Partilha indisponível — registro de transmissão bloqueado')
-            transmitted.setEnabled(allowed and not locked and equal and matched)
-            guide_button.setEnabled(bool(c)); receipt_button.setEnabled(bool(c))
-            docs=documents.get(c['fingerprint'],{}) if c else {}
-            g=docs.get('guide'); r=docs.get('receipt')
-            ok=bool(g and r and g['principal']==r['debt']==c['das'] and r['revenue']==c['revenue'] and shares_match(c,g['shares']))
-            doc_status.setText('Documentos conciliados — recibo apresentado; pagamento não verificado' if ok else 'Documentos: '+('Guia importada' if g else 'Guia pendente')+' | '+('Recibo importado' if r else 'Recibo pendente')+(' | Divergência documental' if g and r else ''))
-            if locked:result.setText('Transmissão manual já registrada — não repetir')
-        def load_row(*_):
-            c=selected(); review.setChecked(False); official.clear(); copy_status.clear()
-            identity.setText(c['cnpj']+' | '+c['period']+' | Anexo '+c['annex'] if c else 'Selecione uma empresa')
-            report.setPlainText(c['report'] if c else '')
-            share_inputs.clear(); shares.setRowCount(0)
-            expected=tax_shares(c) if c else None
-            for name,values in (expected or {}).items():
-                i=shares.rowCount(); shares.insertRow(i)
-                for j,v in enumerate((name,money(values[0]),money(values[1]))):
-                    item=QTableWidgetItem(v); item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable); shares.setItem(i,j,item)
-                widget=QLineEdit(); widget.setPlaceholderText('0,00'); shares.setCellWidget(i,3,widget); share_inputs[name]=widget; widget.textChanged.connect(update)
-            if c and history:
-                old=history.get(c)
-                if old and old[0]==c['fingerprint']:
-                    official.setText(old[1].replace('.',','))
-                    for name,value in json.loads(old[3]).items():
-                        if name in share_inputs:share_inputs[name].setText(value.replace('.',','))
-            update()
-        def import_document(kind):
-            c=selected()
-            if not c:return
-            path,_=QFileDialog.getOpenFileName(self,'Selecionar documento PDF','','PDF (*.pdf)')
-            if not path:return
-            try:
-                data=(guide if kind=='guide' else receipt)(read_text(path),c)
-                documents.setdefault(c['fingerprint'],{})[kind]=data
-                if kind=='guide':
-                    official.setText(format(data['principal'],'.2f').replace('.',','))
-                    for name,value in data['shares'].items():
-                        if name in share_inputs:share_inputs[name].setText(format(value,'.2f').replace('.',','))
-                    QMessageBox.information(self,'Guia DAS','Principal: '+money(data['principal'])+' | Acréscimos: '+money(data['acrescimos'])+' | Total: '+money(data['total']))
-                else:
-                    QMessageBox.information(self,'Recibo PGDAS','Receita declarada: '+money(data['revenue'])+' | Débito: '+money(data['debt'])+' — '+('Valores coincidem' if data['revenue']==c['revenue'] and data['debt']==c['das'] else 'DIVERGÊNCIA'))
-                update()
-            except Exception as exc:
-                QMessageBox.warning(self,'Importação bloqueada',str(exc) if isinstance(exc,ValueError) else 'Não foi possível ler o PDF.')
-        guide_button.clicked.connect(lambda:import_document('guide'))
-        receipt_button.clicked.connect(lambda:import_document('receipt'))
+            job=jobs.active()
+            ready=self.das_button.isEnabled() and not job
+            send.setEnabled(bool(selected() and ready))
+            refresh.setEnabled(ready)
+            bridge_choose.setEnabled(not job)
+            stop.setEnabled(bool(job))
+            if job:
+                stage=(jobs.status(job['id']) or {}).get('stage')
+                if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
+                elif stage=='complete' and job['id'] not in finished:
+                    finished.add(job['id'])
+                    jobs.cancel()
+                    refresh_rows()
+                    summary.setText(job['cnpj']+' | '+job['period']+' — Guia e recibo arquivados.')
+                else:summary.setText('Acompanhe o processo no Monitor Bridge do Chrome.')
         def refresh_rows():
-            bridge_seen.clear(); rows.clear(); table.setRowCount(0); seen=set(); blocked=0
-            for i,(raw,status) in enumerate(self.das_rows):
-                c=candidate(raw)
-                if not c or (c['cnpj'],c['period']) in seen:blocked+=1; continue
-                seen.add((c['cnpj'],c['period'])); rows.append(c)
-                row=table.rowCount(); table.insertRow(row)
-                old=history.get(c) if history else None
-                state='Revisão fiscal'
-                if old:state='Transmitido (manual)' if old[2] else ('Conciliado' if old[0]==c['fingerprint'] and old[1]==str(c['das']) and shares_match(c,{k:__import__('decimal').Decimal(v) for k,v in json.loads(old[3]).items()}) else 'Revisar histórico')
-                name=self.das_table.item(i,0).text()
-                for j,v in enumerate((name,c['period'],money(c['das']),money(c['das']),state)):table.setItem(row,j,QTableWidgetItem(v))
-            summary.setText(f'{len(rows)} candidatas à revisão | {blocked} bloqueadas ou duplicadas')
-            if rows:table.selectRow(0)
-            load_row()
-        def copy_value(key):
+            if jobs.active():return
+            rows.clear()
+            table.setRowCount(0)
+            folders=self.get_config()['folders']
+            if getattr(self,'audit_root',None):bridge_root.setText(self.audit_root)
+            if not bridge_root.text():bridge_root.setText(self.fields['out'].text())
+            bridge_seen.clear()
+            for report,status in self.das_rows:
+                if status!=jobs.AVAILABLE:continue
+                c=candidate(report)
+                if not c or jobs.lock_path(c).exists():continue
+                if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):continue
+                i=len(rows)
+                rows.append(c)
+                table.insertRow(i)
+                for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),status]):
+                    table.setItem(i,col,QTableWidgetItem(value))
+            table.resizeColumnsToContents()
+            summary.setText(f'{len(rows)} empresa(s) disponível(is) para envio.')
+            update()
+        def send_job():
             c=selected()
             if not c:return
-            value=c['cnpj'] if key=='cnpj' else format(c['retained'] if key=='retained' else c['revenue']-c['retained'],'.2f').replace('.',',')
-            QApplication.clipboard().setText(value)
-            copy_status.setText('Copiado: '+value)
-        def persist(mark=False):
-            c=selected()
-            if not c or not review.isChecked() or not history:return
             try:
-                value=parse_money(official.text())
-                if mark:
-                    if value!=c['das'] or not shares_match(c,entered_shares()):return
-                    if QMessageBox.question(self,'Registro manual','Confirma que já transmitiu manualmente esta declaração no portal?')!=QMessageBox.StandardButton.Yes:return
-                history.save(c,value,mark,entered_shares())
-                table.item(table.currentRow(),4).setText('Transmitido (manual)' if mark else 'Conciliado' if value==c['das'] and shares_match(c,entered_shares()) else 'Partilha pendente' if value==c['das'] else 'Divergência')
+                if (c['report'],jobs.AVAILABLE) not in self.das_rows or c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):
+                    raise ValueError('Conferência alterada. Importe novamente.')
+                from bridge_archive import destination
+                if not bridge_root.text():raise ValueError('Superpasta não localizada')
+                destination(c,bridge_root.text(),self.get_config()['folders'])
+                jobs.dispatch(c['report'])
+                table.item(table.currentRow(),5).setText('Enviado ao Bridge')
                 update()
-            except Exception as exc:QMessageBox.warning(self,'PGDAS-D',str(exc) if isinstance(exc,ValueError) else 'Falha ao salvar histórico.')
-        bridge_bar=QHBoxLayout(); layout.addLayout(bridge_bar)
-        bridge_root=QLineEdit(); bridge_root.setReadOnly(True); bridge_root.setPlaceholderText('Superpasta para arquivamento Bridge'); bridge_bar.addWidget(bridge_root,1)
-        bridge_choose=QPushButton('Selecionar superpasta'); bridge_bar.addWidget(bridge_choose)
-        bridge_enable=QCheckBox('Arquivar automaticamente'); bridge_bar.addWidget(bridge_enable)
-        bridge_status=QLabel('Bridge: aguardando configuração'); bridge_status.setWordWrap(True); layout.addWidget(bridge_status)
-        from bridge_control import request, response
-        commands=QComboBox()
-        for label,action in [('Testar Chrome','ping'),('Identificar portal','inspect'),('Localizar perfil','controls'),('Abrir alteração de perfil','open-profile'),('Localizar campo CNPJ','profile-form'),('Localizar PGDAS-D','pgdas-menu'),('Abrir PGDAS-D','open-pgdas'),('Localizar DAS / Recibo / Consulta','documents-menu'),('Preencher CNPJ (sem confirmar)','fill-cnpj'),('Validar perfil ativo','verify-profile'),('Abrir Simples Nacional','open-simples'),('Localizar competência','period-form'),('Preencher competência (sem salvar)','fill-period'),('Abrir Declaração Mensal','monthly-menu'),('Abrir Consultar Declarações','query-menu'),('Ler partilha oficial','official-table')]:
-            commands.addItem(label,action)
-        bridge_bar.addWidget(commands)
-        bridge_test=QPushButton('Executar teste'); bridge_bar.addWidget(bridge_test)
-        bridge_probe=QTimer(self); bridge_probe.setInterval(1000)
-        probe_state=[None,0]
-        def start_probe():
-            action=commands.currentData()
-            c=selected()
-            needs=action in ('fill-cnpj','verify-profile','period-form','fill-period','official-table','monthly-menu','query-menu')
-            if needs and (not c or c['annex']!='III' or c['retained']!=0):
-                bridge_status.setText('Selecione uma empresa Anexo III sem ISS retido'); return
-            if action in ('open-profile','open-pgdas','open-simples','fill-cnpj','fill-period','monthly-menu','query-menu') and QMessageBox.question(self,'Navegação Chrome','Executar '+commands.currentText()+' na aba ativa?'+ ('\nCNPJ: '+c['cnpj']+' | '+c['period'] if needs else ''))!=QMessageBox.StandardButton.Yes:return
-            try:
-                probe_state[:]=[request(action,c['cnpj'] if needs else None,c['period'] if needs else None),0,c['fingerprint'] if needs else None]; bridge_test.setEnabled(False); commands.setEnabled(False)
-                bridge_status.setText('Bridge: aguardando resposta do Chrome (até 120 s)')
-                bridge_probe.start()
-            except (OSError,ValueError) as exc:bridge_status.setText('Bridge: '+str(exc))
-        def check_probe():
-            probe_state[1]+=1
-            reply=response(probe_state[0])
-            if reply:
-                labels={'profile-found':'Controle de alteração de perfil localizado','profile-missing':'Controle de perfil não localizado','profile-ambiguous':'Múltiplos controles de perfil','profile-opened':'Clique de abertura do perfil executado — confira a tela','form-found':'Campo CNPJ localizado','form-missing':'Campo CNPJ não localizado','form-ambiguous':'Múltiplos campos CNPJ','pgdas-found':'Acesso PGDAS-D localizado','pgdas-missing':'Acesso PGDAS-D não localizado','pgdas-ambiguous':'Múltiplos acessos PGDAS-D','pgdas-opened':'Clique de abertura do PGDAS-D executado — confira a tela','docs-both':'Controles DAS e Recibo localizados','docs-guide':'Controle DAS localizado','docs-receipt':'Controle Recibo localizado','docs-query':'Controle de consulta localizado','docs-missing':'Controles documentais não localizados','already-attempted':'Comando já tentado — confira o Chrome antes de repetir','ecac':'e-CAC identificado','pgdas':'PGDAS-D identificado','simples':'Portal do Simples identificado','other':'Aba fora do portal esperado','unavailable':'Aba indisponível ou controle não seguro para abertura'}
-                labels.update({'cnpj-filled':'CNPJ preenchido — confirme Alterar manualmente','profile-match':'Perfil ativo corresponde à empresa','profile-mismatch':'CNPJ ativo divergente — bloqueado','profile-unverified':'Perfil não comprovado nesta tela','simples-opened':'Menu Simples Nacional acionado','simples-missing':'Menu Simples não encontrado','simples-ambiguous':'Menu Simples duplicado','period-found':'Campo de competência localizado','period-filled':'Competência preenchida — não salva','period-missing':'Campo competência não localizado','period-ambiguous':'Campos de competência múltiplos','period-unverified':'Competência não comprovada na página','monthly-opened':'Declaração Mensal acionada','monthly-missing':'Declaração Mensal não localizada','monthly-ambiguous':'Declaração Mensal duplicada','query-opened':'Consulta acionada','query-missing':'Consulta não localizada','query-ambiguous':'Consulta duplicada','official-found':'Partilha oficial lida','official-missing':'Tabela oficial não localizada','official-ambiguous':'Tabela oficial ambígua'})
-                message='Bridge: '+labels.get(reply.get('screen'),'comunicação bidirecional confirmada')
-                if reply.get('screen')=='official-found':
-                    c=selected()
-                    if c and c['fingerprint']==probe_state[2]:
-                        try:
-                            from pgdas_assisted import shares_match
-                            vals={k:parse_money(v) for k,v in reply['values'].items()}
-                            matched=vals['IPI']==vals['ICMS']==0 and vals['TOTAL']==c['das'] and shares_match(c,{k:vals[k] for k in ('IRPJ','CSLL','COFINS','PIS','CPP','ISS')})
-                            message+=' — '+('valores conciliados' if matched else 'divergência — não transmitir')
-                            if matched and not (history and history.get(c) and history.get(c)[2]):
-                                official.setText(reply['values']['TOTAL'])
-                                for name,widget in share_inputs.items():
-                                    if name in reply['values']:widget.setText(reply['values'][name])
-                                update()
-                        except Exception as exc:message+=' — falha na validação: '+type(exc).__name__
-                bridge_status.setText(message); self.record(message); bridge_probe.stop(); bridge_test.setEnabled(True); commands.setEnabled(True)
-            elif probe_state[1]>=120:
-                bridge_status.setText('Bridge: sem resposta — confira extensão 0.5.0 e monitoramento'); bridge_probe.stop(); bridge_test.setEnabled(True); commands.setEnabled(True)
-        bridge_test.clicked.connect(start_probe); bridge_probe.timeout.connect(check_probe)
-        from bridge_job import create as create_job, active as active_job, cancel as cancel_job, status as job_status
-        pilot_bar=QHBoxLayout(); layout.addLayout(pilot_bar)
-        pilot_send=QPushButton('Enviar pacote piloto ao Chrome'); pilot_bar.addWidget(pilot_send)
-        pilot_stop=QPushButton('Encerrar pacote'); pilot_bar.addWidget(pilot_stop)
-        pilot_status=QLabel('Motor piloto: sem pacote'); pilot_status.setWordWrap(True); pilot_bar.addWidget(pilot_status,1)
-        def send_job():
-            from bridge_job import automatic_review
-            c=selected()
-            try:
-                automatic_review(c)
-                j=create_job(c,'competencia')
-                pilot_status.setText('Revisão automática OK — pacote enviado: '+j['cnpj']+' | '+j['period'])
-                self.record('Bridge: revisão numérica automática concluída; regime e RBT12 ainda pendentes de validação independente')
-            except (ValueError,OSError) as exc:
-                pilot_status.setText('Bloqueado: '+str(exc)); self.record('Bridge: '+str(exc))
-                from bridge_monitor import safe_event
-                safe_event('Revisão bloqueada',str(exc))
+            except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
         def stop_job():
-            try:cancel_job();pilot_status.setText('Pacote encerrado')
-            except OSError as exc:pilot_status.setText(str(exc))
-        def poll_job():
-            j=active_job()
-            pilot_send.setEnabled(not j)
-            pilot_stop.setEnabled(bool(j))
-            if j:
-                result=job_status(j['id'])
-                labels={'received':'Recebido','profile-required':'Selecione perfil manualmente','pgdas-opened':'Abertura solicitada','manual-check':'PGDAS aberto — conferência manual','blocked':'Bloqueado','paused':'Pausado','cancelled':'Encerrado no Chrome'}
-                pilot_status.setText(j['cnpj']+' | '+j['period']+' | '+labels.get((result or {}).get('stage'),'Aguardando Chrome'))
-        pilot_send.clicked.connect(send_job);pilot_stop.clicked.connect(stop_job)
-        self.pilot_timer=QTimer(self);self.pilot_timer.timeout.connect(poll_job);self.pilot_timer.start(1000)
+            jobs.cancel()
+            summary.setText('Processo encerrado. Uma transmissão já iniciada não pode ser desfeita.')
+            update()
+        send.clicked.connect(send_job)
+        stop.clicked.connect(stop_job)
+        refresh.clicked.connect(refresh_rows)
+        table.currentCellChanged.connect(update)
+        self.pilot_timer=QTimer(self)
+        self.pilot_timer.timeout.connect(update)
+        self.pilot_timer.start(1000)
         bridge_results=queue.Queue()
         bridge_active=[False]
         bridge_seen=set()
@@ -462,17 +330,15 @@ class Window(QMainWindow):
                 message, evidence=bridge_results.get_nowait()
                 if evidence:
                     fingerprint,kind,data=evidence
-                    documents.setdefault(fingerprint,{})[kind]=data
-                    c=selected()
-                    if c and c['fingerprint']==fingerprint and kind=='guide' and not (history and history.get(c) and history.get(c)[2]):
-                        official.setText(format(data['principal'],'.2f').replace('.',','))
-                        for name,value in data['shares'].items():
-                            if name in share_inputs:share_inputs[name].setText(format(value,'.2f').replace('.',','))
-                    update()
+                    job=jobs.active()
+                    if job and job.get('fingerprint')==fingerprint and jobs.lock_path(job).exists():
+                        documents.setdefault(job['id'],{})[kind]=data
+                        write_file=jobs.root()/('docs-'+job['id']+'.json')
+                        jobs.write(write_file,sorted(documents[job['id']]))
                 bridge_status.setText(message); self.record(message)
                 from bridge_monitor import safe_event
                 safe_event('PDF arquivado' if evidence else 'PDF pendente',message)
-            if not bridge_enable.isChecked() or not bridge_root.text() or bridge_active[0]:return
+            if not bridge_root.text() or bridge_active[0]:return
             from bridge_archive import archive
             inbox=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'bridge-inbox'
             if not inbox.is_dir():return
@@ -503,13 +369,8 @@ class Window(QMainWindow):
                             bridge_seen.add(p); bridge_results.put(('Bridge: falha local '+type(exc).__name__+': '+str(exc),None))
                 finally:bridge_active[0]=False
             threading.Thread(target=worker,daemon=True).start()
-        bridge_enable.toggled.connect(lambda _:bridge_seen.clear())
+
         self.bridge_timer=QTimer(self); self.bridge_timer.timeout.connect(poll_bridge); self.bridge_timer.start(2000)
-        refresh.clicked.connect(refresh_rows); table.currentCellChanged.connect(load_row)
-        review.toggled.connect(update); official.textChanged.connect(update)
-        copy_cnpj.clicked.connect(lambda:copy_value('cnpj')); copy_normal.clicked.connect(lambda:copy_value('normal')); copy_retained.clicked.connect(lambda:copy_value('retained'))
-        save.clicked.connect(lambda:persist()); transmitted.clicked.connect(lambda:persist(True))
-        next_button.clicked.connect(lambda:table.selectRow(min(table.currentRow()+1,table.rowCount()-1)) if rows else None)
         update()
     def build_das(self):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); layout.setSpacing(10); self.stack.addWidget(page)
@@ -520,7 +381,7 @@ class Window(QMainWindow):
         self.das_year=QSpinBox(); self.das_year.setRange(2026,2026); self.das_year.setValue(2026); top.addWidget(self.das_year)
         layout.addWidget(QLabel('Simples Nacional / Anexos I e III — Comércio e Serviços'))
         metrics=QHBoxLayout(); layout.addLayout(metrics); self.das_metrics={}
-        for label in ['Total','Valores conciliados','Divergência','Pendente','Bloqueado']:
+        for label in ['Total','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']:
             tile=QPushButton(label+'\n0'); tile.setObjectName('dasMetric'); tile.setMinimumHeight(58); metrics.addWidget(tile,1); self.das_metrics[label]=tile
             tile.clicked.connect(lambda _,key=label:self.das_filter.setCurrentText('Todos' if key=='Total' else key))
         tools=QHBoxLayout(); layout.addLayout(tools)
@@ -532,7 +393,7 @@ class Window(QMainWindow):
         self.das_rows=[]; self.das_summary=QLabel('Nenhuma conferência realizada')
         filters=QHBoxLayout(); layout.addLayout(filters)
         self.das_search=QLineEdit(); self.das_search.setPlaceholderText('Buscar empresa ou CNPJ'); filters.addWidget(self.das_search,1)
-        self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Valores conciliados','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
+        self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
         self.das_table=QTableWidget(0,8); self.das_table.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
         self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setAlternatingRowColors(True); self.das_table.setItemDelegate(DasDivider(self.das_table)); self.das_table.horizontalHeader().setSectionsMovable(False)
         self.das_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.das_table.horizontalHeader().setStretchLastSection(True); self.das_table.setColumnWidth(0,190)
@@ -550,7 +411,7 @@ class Window(QMainWindow):
         self.das_search.textChanged.connect(self.filter_das); self.das_filter.currentTextChanged.connect(self.filter_das)
         button.clicked.connect(self.audit_das)
         bottom=QHBoxLayout(); layout.addLayout(bottom)
-        self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); bottom.addWidget(self.das_online); bottom.addStretch()
+        self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); self.das_online.setChecked(True); bottom.addWidget(self.das_online); bottom.addStretch()
         self.das_cancel=QPushButton('Cancelar'); self.das_cancel.setEnabled(False); bottom.addWidget(self.das_cancel); self.das_cancel.clicked.connect(lambda:self.das_control.cancel())
         status=QHBoxLayout(); layout.addLayout(status); status.addWidget(self.das_summary,1)
         self.das_progress=QProgressBar(); self.das_progress.setMaximumWidth(240); status.addWidget(self.das_progress)
@@ -560,7 +421,15 @@ class Window(QMainWindow):
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
         keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
         values=[fields.get(k) for k in keys]
-        status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente' if values[1] is None or 'REVISÃO MANUAL OBRIGATÓRIA' in report else 'Valores conciliados'
+        status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
+        if status=='Pendente':
+            from bridge_job import eligible, AVAILABLE
+            try:
+                c=eligible(report)
+                if not valid_cnpj(c['cnpj']):raise ValueError('CNPJ inválido')
+                status=AVAILABLE
+            except Exception as exc:
+                report+='\nPendência: '+str(exc)
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)) if v is not None else '—' for v in values]+[status]
         for col,value in enumerate(cells):
@@ -568,9 +437,9 @@ class Window(QMainWindow):
             if col in range(1,7):item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
             if col in (4,5) and values[3] is not None and values[4] is not None and Decimal(values[3])==Decimal(values[4]):
                 item.setBackground(QColor('#166534')); item.setForeground(QColor('#ffffff'))
-                item.setToolTip(value+' — DAS conciliado; não dispensa revisão fiscal')
+                item.setToolTip(value+' — '+status)
             self.das_table.setItem(row,col,item)
-        self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Valores conciliados','Divergência','Pendente','Bloqueado']]))
+        self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Disponível para envio de DAS','Divergência','Pendente','Bloqueado']]))
         for label,tile in self.das_metrics.items():tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
         self.filter_das()
     def filter_das(self,*args):
@@ -605,13 +474,19 @@ class Window(QMainWindow):
         from decimal import Decimal
         if folder is None and not isinstance(paths,list):paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
         if folder is None and not paths:return
-        settings=self.get_config(); period=(int(settings['year']),int(settings['month']))
+        period=(self.das_year.value(),int(self.das_month.currentText()))
+        settings=self.get_config()
         folders=settings['folders']
         if self.busy or self.update_busy or not self.das_button.isEnabled():return
         from batch import Control
         cfg=self.get_config() if self.das_online.isChecked() else None
         if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
             QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
+        self.audit_root=folder
+        if not folder and len({Path(path).parent for path in paths})==1:
+            directory=Path(paths[0]).parent
+            if directory.name==f'{period[1]:02d}-{period[0]}' and directory.parent.name==str(period[0]):
+                self.audit_root=str(directory.parent.parent.parent)
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
         self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear(); self.das_rows.clear(); self.das_table.setRowCount(0); self.das_detail.clear(); self.das_band.setText('Faixa: —'); self.das_rate.setText('Alíquota efetiva: —'); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
         cached=list(self.batch_results.values())+[self.result]
@@ -658,7 +533,8 @@ class Window(QMainWindow):
             lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+(str(calc['band']) if calc['band'] is not None else 'Não aplicável'), 'Alíquota efetiva: '+(format(calc['effective']*100,'.4f').replace('.',',')+'%' if calc['effective'] is not None else 'Não aplicável'), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
             lines.append('Anexo: '+calc.get('annex','Não aplicável'))
             if calc.get('annex')!='I':lines.append('Receita com ISS retido (SN): '+str(calc.get('retained_revenue',Decimal('0.00'))))
-            if calc.get('factor_r'):lines.append('Fator R: Anexo III informado pelo Domínio; validar folha e receita dos 12 meses (mínimo 28%).')
+            if calc.get('mixed'):lines.append('Atividade mista: segregações distintas')
+            if calc.get('factor_r'):lines.append('Fator R: sujeito conforme relatório SN')
             lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
             if calc.get('annex')=='I':
                 lines.append('REVISÃO MANUAL OBRIGATÓRIA — comércio: faturamento NF-e/SAT e segregações não conferidos independentemente.')
@@ -698,7 +574,7 @@ class Window(QMainWindow):
                     lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
                     lines.extend(['DAS calculado: 0.00','Diferença DAS: '+str(-data['due']),'Base do DAS Proposto: nenhuma NFS-e normal localizada; revisão obrigatória.'])
             else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
-            lines.append('REVISÃO MANUAL OBRIGATÓRIA — retenções, segregação e sublimites não confirmados independentemente.')
+
             return '\n'.join(lines)
         except Exception as exc:
             return 'Conferência bloqueada ('+Path(path).name+'): '+(str(exc) if isinstance(exc,ValueError) else type(exc).__name__)

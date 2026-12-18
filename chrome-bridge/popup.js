@@ -2,9 +2,9 @@ const e=document.getElementById('enabled'),s=document.getElementById('status');
 let current=null;
 async function render(){
  const v=await chrome.storage.local.get(['enabled','status','pilot','pilotPaused','pilotCancelled']);
- e.checked=!!v.enabled;s.textContent=v.status||'Aguardando documentos';
+ e.checked=v.enabled!==false;s.textContent=v.status||'Aguardando documentos';
  current=v.pilot&&v.pilot.expires>Date.now()/1000?v.pilot:null;
- const labels={received:'Pacote recebido', 'profile-required':'Selecione manualmente o perfil correto', 'profile-confirmed':'Perfil confirmado', 'pgdas-opened':'Abertura do PGDAS solicitada', 'manual-check':'PGDAS aberto — conferência manual necessária',blocked:'Bloqueado — confira a aba',paused:'Pausado',cancelled:'Encerrado'};
+const labels={received:'Recebido',waiting:'Mantenha uma única aba do e-CAC aberta',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação do portal',confirmed:'Transmissão confirmada',documents:'Aguardando os dois PDFs',complete:'Guia e recibo arquivados',blocked:'Tela não reconhecida ou ambígua',existing:'Declaração existente ou tentativa anterior',identity:'Dados do portal incompatíveis',payroll:'Folha exigida pelo portal',divergent:'DAS divergente',unknown:'Resultado incerto. Consulte o portal antes de tentar novamente',paused:'Pausado',cancelled:'Encerrado'};
  document.getElementById('job').textContent=current?current.cnpj+' | '+current.period:'Nenhum pacote ativo';
  document.getElementById('stage').textContent=current?('DAS esperado: R$ '+current.das.replace('.',',')+' — '+(labels[current.stage]||current.stage)):'';
  const stopped=!current||v.pilotCancelled===current.id;

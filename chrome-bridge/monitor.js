@@ -1,5 +1,5 @@
 const el=id=>document.getElementById(id);
-const labels={received:'Recebido', 'profile-required':'Aguardando perfil', 'profile-confirmed':'Perfil confirmado', 'pgdas-opened':'Abertura solicitada', 'manual-check':'Conferência manual', blocked:'Bloqueado',paused:'Pausado',cancelled:'Encerrado'};
+const labels={received:'Recebido',waiting:'Mantenha uma única aba do e-CAC aberta',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação do portal',confirmed:'Transmissão confirmada',documents:'Aguardando os dois PDFs',complete:'Guia e recibo arquivados',blocked:'Tela não reconhecida ou ambígua',existing:'Declaração existente ou tentativa anterior',identity:'Dados do portal incompatíveis',payroll:'Folha exigida pelo portal',divergent:'DAS divergente',unknown:'Resultado incerto. Consulte o portal antes de tentar novamente',paused:'Pausado',cancelled:'Encerrado'};
 let snapshot=null,busy=false;
 const stamp=t=>t?new Date(t*1000).toLocaleString('pt-BR'):'—';
 function table(id,rows){
@@ -12,13 +12,13 @@ async function render(){
  const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled']);
  el('identity').textContent=j?j.cnpj+' | '+j.period:'Nenhum pacote ativo';
  el('amount').textContent=j?Number(j.das).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'—';
- el('stage').textContent=j?(labels[s?.stage]||'Aguardando Chrome'):'—';
+ el('stage').textContent=j?(labels[s?.stage]||'Aguardando Chrome')+(s?.total?' • e-CAC R$ '+s.total.replace('.',','):''):'—';
  el('age').textContent=j?((s?.time?Math.max(0,Math.floor(Date.now()/1000-s.time))+'s':'Sem retorno')+' / '+Math.max(0,Math.floor(j.expires-Date.now()/1000))+'s'):'—';
  const stopped=!j||v.pilotCancelled===j.id;
  el('pause').disabled=stopped||v.pilotPaused===j.id;
  el('resume').disabled=stopped||v.pilotPaused!==j.id;
  el('stop').disabled=stopped;
- el('controlStatus').textContent=!v.enabled?'Monitoramento fiscal desativado no popup':stopped&&j?'Encerramento solicitado':j&&v.pilotPaused===j.id?'Pausa solicitada':'';
+ el('controlStatus').textContent=v.enabled===false?'Monitoramento fiscal desativado no popup':stopped&&j?'Encerramento solicitado':j&&v.pilotPaused===j.id?'Pausa solicitada':'';
  const history=snapshot?.events||[],queue=snapshot?.pending||[];
  el('historyTitle').textContent='Histórico — '+history.length+' eventos recentes';
  el('queueTitle').textContent='Fila de PDFs — '+queue.length+' registros exibidos';
