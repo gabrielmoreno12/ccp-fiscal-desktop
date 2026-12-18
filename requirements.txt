@@ -12,3 +12,4 @@ cryptography>=42
 
 pypdf>=5,<7
 pdfplumber>=0.11,<0.12
+selenium>=4.26,<5
