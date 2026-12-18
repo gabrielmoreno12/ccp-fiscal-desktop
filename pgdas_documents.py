@@ -40,7 +40,7 @@ def guide(text,c):
         if not 2<=len(amounts)<=4:raise ValueError('Composição da guia não reconhecida')
         nums=list(map(parse_money,amounts))
         if sum(nums[:-1])!=nums[-1]:raise ValueError('Composição inconsistente')
-        if i+1>=len(lines) or not lines[i+1].strip().endswith(c['period']):raise ValueError('Competência do tributo divergente')
+        if not next((x.strip() for x in lines[i+1:] if x.strip()),'').endswith(c['period']):raise ValueError('Competência do tributo divergente')
         values[name]=nums[0]; total+=nums[-1]
     totals=re.findall(r'^\s*Totais\s+(.+)$',block,re.M)
     if len(totals)!=1:raise ValueError('Total da guia não localizado')
