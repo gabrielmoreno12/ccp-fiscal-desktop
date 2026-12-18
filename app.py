@@ -212,6 +212,7 @@ class Window(QMainWindow):
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
         self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def build_pgdas(self):
+        from PySide6.QtWidgets import QScrollArea
         from pgdas_assisted import candidate, History, parse_money, ECAC, tax_shares, shares_match
         from pgdas_documents import read_text, guide, receipt
         documents={}
@@ -230,11 +231,11 @@ class Window(QMainWindow):
         table=QTableWidget(0,5); table.setHorizontalHeaderLabels(['Empresa','Competência','DAS SN','DAS Proposto','Situação']); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.horizontalHeader().setStretchLastSection(True); split.addWidget(table)
         table.setMouseTracking(True); table.cellClicked.connect(lambda row,col:self.copy_cell(table,row,col,col) if col in (2,3) else None); table.cellEntered.connect(lambda row,col:table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col in (2,3) else Qt.CursorShape.ArrowCursor))
         table.setColumnWidth(0,200); table.setColumnWidth(2,125); table.setColumnWidth(3,135)
-        panel=QWidget(); detail=QVBoxLayout(panel); split.addWidget(panel)
+        panel=QWidget(); detail=QVBoxLayout(panel); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(panel); split.addWidget(scroll)
         identity=QLabel('Selecione uma empresa'); identity.setWordWrap(True); detail.addWidget(identity)
-        report=QPlainTextEdit(); report.setReadOnly(True); detail.addWidget(report,1)
+        report=QPlainTextEdit(); report.setReadOnly(True); report.setMinimumHeight(120); detail.addWidget(report)
         detail.addWidget(QLabel('Partilha tributária — informe os valores oficiais'))
-        shares=QTableWidget(0,5); shares.setHorizontalHeaderLabels(['Tributo','SN','CCP','e-CAC','Diferença']); shares.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); shares.setMinimumHeight(210); detail.addWidget(shares,1)
+        shares=QTableWidget(0,5); shares.setHorizontalHeaderLabels(['Tributo','SN','CCP','e-CAC','Diferença']); shares.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); shares.setMinimumHeight(350); detail.addWidget(shares)
         share_inputs={}
         share_status=QLabel(''); detail.addWidget(share_status)
         review=QCheckBox('Revisei CNPJ, competência, faturamento, segregações e declaração existente'); detail.addWidget(review)
@@ -336,7 +337,7 @@ class Window(QMainWindow):
         guide_button.clicked.connect(lambda:import_document('guide'))
         receipt_button.clicked.connect(lambda:import_document('receipt'))
         def refresh_rows():
-            rows.clear(); table.setRowCount(0); seen=set(); blocked=0
+            bridge_seen.clear(); rows.clear(); table.setRowCount(0); seen=set(); blocked=0
             for i,(raw,status) in enumerate(self.das_rows):
                 c=candidate(raw)
                 if not c or (c['cnpj'],c['period']) in seen:blocked+=1; continue
@@ -372,7 +373,7 @@ class Window(QMainWindow):
         bridge_root=QLineEdit(); bridge_root.setReadOnly(True); bridge_root.setPlaceholderText('Superpasta para arquivamento Bridge'); bridge_bar.addWidget(bridge_root,1)
         bridge_choose=QPushButton('Selecionar superpasta'); bridge_bar.addWidget(bridge_choose)
         bridge_enable=QCheckBox('Arquivar automaticamente'); bridge_bar.addWidget(bridge_enable)
-        bridge_status=QLabel('Bridge: aguardando configuração'); layout.addWidget(bridge_status)
+        bridge_status=QLabel('Bridge: aguardando configuração'); bridge_status.setWordWrap(True); layout.addWidget(bridge_status)
         bridge_results=queue.Queue()
         bridge_active=[False]
         bridge_seen=set()
@@ -383,7 +384,16 @@ class Window(QMainWindow):
         bridge_choose.clicked.connect(choose_bridge)
         def poll_bridge():
             while not bridge_results.empty():
-                message=bridge_results.get_nowait()
+                message, evidence=bridge_results.get_nowait()
+                if evidence:
+                    fingerprint,kind,data=evidence
+                    documents.setdefault(fingerprint,{})[kind]=data
+                    c=selected()
+                    if c and c['fingerprint']==fingerprint and kind=='guide' and not (history and history.get(c) and history.get(c)[2]):
+                        official.setText(format(data['principal'],'.2f').replace('.',','))
+                        for name,value in data['shares'].items():
+                            if name in share_inputs:share_inputs[name].setText(format(value,'.2f').replace('.',','))
+                    update()
                 bridge_status.setText(message); self.record(message)
             if not bridge_enable.isChecked() or not bridge_root.text() or bridge_active[0]:return
             from bridge_archive import archive
@@ -400,19 +410,20 @@ class Window(QMainWindow):
                     for p in pending:
                         try:
                             source=json.loads(p.read_text(encoding='utf-8'))['path']
-                            successes=[]
+                            successes=[]; errors=[]
                             for c in candidates:
                                 try:
                                     kind,data,target=archive(source,c,root,folders)
-                                    successes.append(target)
+                                    successes.append((target,c['fingerprint'],kind,data))
                                     break
-                                except ValueError:continue
+                                except ValueError as exc:errors.append(str(exc)); continue
                             if successes:
-                                p.unlink(); bridge_results.put('Bridge: arquivado '+successes[0].name)
+                                target,fingerprint,kind,data=successes[0]
+                                p.unlink(); bridge_results.put(('Bridge: arquivado '+str(target),(fingerprint,kind,data)))
                             else:
-                                bridge_seen.add(p); bridge_results.put('Bridge: documento pendente — confira identidade, valores e pasta')
+                                bridge_seen.add(p); bridge_results.put(('Bridge: pendente — '+' | '.join(dict.fromkeys(errors)),None))
                         except Exception as exc:
-                            bridge_seen.add(p); bridge_results.put('Bridge: falha local '+type(exc).__name__)
+                            bridge_seen.add(p); bridge_results.put(('Bridge: falha local '+type(exc).__name__+': '+str(exc),None))
                 finally:bridge_active[0]=False
             threading.Thread(target=worker,daemon=True).start()
         bridge_enable.toggled.connect(lambda _:bridge_seen.clear())
