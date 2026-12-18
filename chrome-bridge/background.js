@@ -18,6 +18,7 @@ async function pollControl(){
   try{
     const {enabled=false}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
+    if(await runJob())return;
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
     if(!commands.includes(p?.command)||!/^[a-f0-9]{32}$/.test(p.id))return;
     let screen=null,values=null;
@@ -166,3 +167,41 @@ chrome.runtime.onStartup.addListener(setupAlarm);
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')pollControl();});
 chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled?.newValue)pollControl();});
 setupAlarm();
+
+async function runJob(){
+  const host='br.com.ccp.fiscal_bridge';
+  const {job}=await chrome.runtime.sendNativeMessage(host,{action:'job-poll'});
+  if(!job){await chrome.storage.local.remove(['pilot']);return false;}
+  if(job.mode!=='pilot'||job.annex!=='III'||job.regime!=='competencia'||!/^\d{14}$/.test(job.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(job.period))return true;
+  const state=await chrome.storage.local.get(['pilot','pilotPaused','pilotCancelled']);
+  const prev=state.pilot?.id===job.id?state.pilot:null;
+  const report=async(stage,tabId=prev?.tabId??null)=>{
+    await chrome.storage.local.set({pilot:{...job,stage,tabId}});
+    await chrome.runtime.sendNativeMessage(host,{action:'job-progress',id:job.id,stage});
+  };
+  if(state.pilotCancelled===job.id){await report('cancelled');return true;}
+  if(state.pilotPaused===job.id){await report('paused');return true;}
+  if(!prev){await report('received');return true;}
+  if(['manual-check','blocked','cancelled'].includes(prev.stage))return true;
+  const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+  if(!tab?.url)return true;
+  const u=new URL(tab.url);
+  if(u.origin!=='https://cav.receita.fazenda.gov.br')return true;
+  if(prev.tabId!==null&&prev.tabId!==tab.id){await report('blocked');return true;}
+  if(tab.status!=='complete')return true;
+  const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},args:[job.cnpj],func:(cnpj)=>{
+    if(location.origin!=='https://cav.receita.fazenda.gov.br')return 'blocked';
+    const text=document.body.innerText;
+    const ids=[...text.matchAll(/Procurador de:\s*(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/gi)].map(m=>m[1].replace(/\D/g,''));
+    if(!ids.length||ids.some(x=>x!==cnpj))return 'profile-required';
+    if(/PGDAS-D\s*2018/i.test(text)&&/CNPJ da Matriz/i.test(text))return 'manual-check';
+    return 'profile-confirmed';
+  }});
+  const stage=result?.result||'blocked';
+  if(stage==='profile-confirmed'){
+    if(prev.stage==='pgdas-opened'){await report('blocked',tab.id);return true;}
+    // Only the observed official service route; never submit declarations.
+    await report('pgdas-opened',tab.id);
+    await chrome.tabs.update(tab.id,{url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx?id=10009&origem=menu'});
+  }else await report(stage,tab.id);
+}
