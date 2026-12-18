@@ -425,13 +425,15 @@ class Window(QMainWindow):
         pilot_stop=QPushButton('Encerrar pacote'); pilot_bar.addWidget(pilot_stop)
         pilot_status=QLabel('Motor piloto: sem pacote'); pilot_status.setWordWrap(True); pilot_bar.addWidget(pilot_status,1)
         def send_job():
+            from bridge_job import automatic_review
             c=selected()
-            if not c or not review.isChecked():
-                pilot_status.setText('Selecione e revise a empresa primeiro');return
-            if QMessageBox.question(self,'Pacote piloto','Confirma regime competência para '+c['cnpj']+' | '+c['period']+'? O piloto apenas abre o PGDAS, sem transmitir.')!=QMessageBox.StandardButton.Yes:return
             try:
-                j=create_job(c,'competencia');pilot_status.setText('Pacote enviado: '+j['cnpj']+' | '+j['period'])
-            except (ValueError,OSError) as exc:pilot_status.setText(str(exc))
+                automatic_review(c)
+                j=create_job(c,'competencia')
+                pilot_status.setText('Revisão automática OK — pacote enviado: '+j['cnpj']+' | '+j['period'])
+                self.record('Bridge: revisão numérica automática concluída; regime e RBT12 ainda pendentes de validação independente')
+            except (ValueError,OSError) as exc:
+                pilot_status.setText('Bloqueado: '+str(exc)); self.record('Bridge: '+str(exc))
         def stop_job():
             try:cancel_job();pilot_status.setText('Pacote encerrado')
             except OSError as exc:pilot_status.setText(str(exc))
