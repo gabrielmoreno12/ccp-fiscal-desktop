@@ -1,6 +1,9 @@
-param([ValidatePattern('^[a-p]{32}$')][string]$ExtensionId = 'gmahcldhgmealkkmlomhdpinadjejiih')
+param([string]$HostName = '', [ValidatePattern('^[a-p]{32}$')][string]$ExtensionId = 'gmahcldhgmealkkmlomhdpinadjejiih')
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $PSScriptRoot 'CCP-Bridge-Host.exe'
+if (!$HostName) {
+    $HostName = (Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'CCP-Bridge-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1).Name
+}
+$exe = Join-Path $PSScriptRoot $HostName
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Componente local não encontrado.' }
 $manifest = Join-Path $PSScriptRoot 'native-manifest.json'
 $origins = @("chrome-extension://gmahcldhgmealkkmlomhdpinadjejiih/", "chrome-extension://$ExtensionId/")
@@ -19,3 +22,4 @@ $key='HKCU:\Software\Google\Chrome\NativeMessagingHosts\br.com.ccp.fiscal_bridge
 New-Item -Path $key -Force | Out-Null
 Set-Item -Path $key -Value $manifest
 Write-Host 'Bridge registrada automaticamente.'
+

@@ -19,6 +19,11 @@ function records(){
    const d=list.find(d=>d.id===j.id);d.stage=s?.stage;
    if(d.status!=='Concluído'&&!['blocked','existing','identity','payroll','divergent','unknown','cancelled'].includes(s?.stage))d.status='Em andamento';
  }
+ for(const a of snapshot?.audits||[]){
+   const match=list.find(d=>annotationKey(d)===a.id);
+   if(match)match.audit=a.status;
+   else list.push(a);
+ }
  return list;
 }
 function metrics(list){
@@ -39,13 +44,14 @@ function docCell(d,kind){
 }
 function rows(list){
  const q=el('search').value.toLowerCase(),f=el('filter').value;
- const filtered=list.filter(d=>(d.cnpj+' '+(d.companyName||'')+' '+d.period).toLowerCase().includes(q)&&(!f||d.status===f)&&
+ const filtered=list.filter(d=>(d.cnpj+' '+(d.companyName||'')+' '+d.period).toLowerCase().includes(q)&&(!f||d.status===f||d.audit===f)&&
  (view!=='Concluídas'||d.status==='Concluído')&&(view!=='Pendências'||d.status==='Pendente')&&(view!=='Processamento'||d.status==='Em andamento'));
  el('rows').replaceChildren(...filtered.map(d=>{
    const tr=node('tr');tr.dataset.id=d.id;if(d.id===selected)tr.className='selected';
    const company=node('td',d.companyName||d.cnpj);if(d.companyName)company.append(node('small',d.cnpj));
-   tr.append(company,node('td',d.period),node('td',money(d.das)),docCell(d,'receipt'),docCell(d,'guide'));
+   tr.append(company,node('td',d.period),node('td',d.das?money(d.das):'—'),docCell(d,'receipt'),docCell(d,'guide'));
    let td=node('td');td.append(node('span',d.status,'pill '+(d.status==='Concluído'?'good':'warn')));
+   if(d.audit){td.replaceChildren(node('span',d.audit,'pill good'),node('small','Documentos · '+d.status));}
    const note=annotations[annotationKey(d)]||annotations[d.id];if(note?.state&&note.state!=='Automática')td.append(node('small',note.state));
    if(note?.label)td.append(node('small',note.label));tr.append(td);
    tr.onclick=()=>{selected=d.id;render();};return tr;
@@ -60,7 +66,7 @@ function details(list){
  if(d.stage)box.append(node('p','Etapa: '+(labels[d.stage]||d.stage)));
  const tag=node('input');tag.placeholder='Etiqueta ou observação';tag.value=d.tag||'';
  const state=node('select');
- for(const value of ['Automática','Em revisão','Refazer','Arquivado']){const o=node('option',value);state.append(o);}
+ for(const value of ['Automática','Em revisão','Refazer','Arquivado','Pendente','Bloqueado','Disponível para envio de DAS']){const o=node('option',value);state.append(o);}
  const note=annotations[annotationKey(d)]||annotations[d.id];
  state.value=note?.state||'Automática';
  tag.value=note?.label||'';

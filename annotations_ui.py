@@ -18,7 +18,7 @@ def edit_annotations(parent,reports):
     for key,name in entries.items():
         item=QListWidgetItem(name+' · '+key);item.setData(256,key);items.addItem(item)
     tag=QLineEdit();tag.setPlaceholderText('Etiqueta ou observação');tag.setMaxLength(120);layout.addWidget(tag)
-    state=QComboBox();state.addItems(['Automática','Em revisão','Refazer','Arquivado']);layout.addWidget(state)
+    state=QComboBox();state.addItems(['Automática','Em revisão','Refazer','Arquivado','Pendente','Bloqueado','Disponível para envio de DAS']);layout.addWidget(state)
     def select():
         item=items.currentItem()
         note=notes.get(item.data(256),{}) if item else {}

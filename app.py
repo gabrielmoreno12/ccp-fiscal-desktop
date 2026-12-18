@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent
 from PySide6.QtGui import QFont, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
+import bridge_monitor as journal
 import credentials
 import registry
 from core import run, HOSTS, valid_cnpj
@@ -265,6 +266,7 @@ class Window(QMainWindow):
         documents={}
         finished=set()
         queue_ids=[]
+        self.lot_pending=lambda:bool(queue_ids or batch_current[0])
         batch_current=[None]
         def selected():
             i=table.currentRow()
@@ -343,6 +345,7 @@ class Window(QMainWindow):
             c=selected()
             if not c:return
             try:
+                self.sync_states(False)
                 if (c['report'],jobs.AVAILABLE) not in self.das_rows or c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):
                     raise ValueError('Conferência alterada. Importe novamente.')
                 from bridge_archive import destination
@@ -359,6 +362,7 @@ class Window(QMainWindow):
                             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
                         if not repeat:return
                 jobs.dispatch(c['report'],test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                journal.set_state(c['report'],'Automática')
                 self.das_override.pop(c['report'],None)
                 self.reclassify_das_tests(False)
                 table.item(table.currentRow(),5).setText('Enviado ao Bridge')
@@ -372,12 +376,14 @@ class Window(QMainWindow):
                 if index is None:
                     queue_ids.clear();summary.setText('Lote interrompido. Empresa removida da conferência.');return
                 try:
+                    self.sync_states(False)
                     if (rows[index]['report'],jobs.AVAILABLE) not in self.das_rows or key[1]!=self.das_month.currentText()+'/'+str(self.das_year.value()):raise ValueError('Conferência alterada')
                     c=jobs.eligible(rows[index]['report'])
                     from bridge_archive import destination
                     destination(c,bridge_root.text(),self.get_config()['folders'])
                     table.selectRow(index)
                     job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                    journal.set_state(c['report'],'Automática')
                     self.das_override.pop(c['report'],None)
                     batch_current[0]=job['id']
                     table.item(index,5).setText('Enviado ao Bridge')
@@ -429,6 +435,7 @@ class Window(QMainWindow):
         send.clicked.connect(send_job)
         batch.clicked.connect(start_batch)
         stop.clicked.connect(stop_job)
+        self.refresh_loaded=lambda:refresh_rows() if rows and not queue_ids else None
         refresh.clicked.connect(refresh_rows)
         table.currentCellChanged.connect(update)
         self.pilot_timer=QTimer(self)
@@ -509,6 +516,10 @@ class Window(QMainWindow):
         folder=QPushButton('Localizar na superpasta'); tools.addWidget(folder); folder.clicked.connect(self.audit_das_folder)
         export=QPushButton('Exportar TXT'); tools.addWidget(export); export.clicked.connect(self.export_das)
         self.das_override={}
+        self.last_notes={}
+        self.sync_timer=QTimer(self)
+        self.sync_timer.timeout.connect(self.sync_states)
+        self.sync_timer.start(2000)
         change=QPushButton('Alterar situação'); tools.addWidget(change); change.clicked.connect(self.change_das)
         pdf=QPushButton('Somente baixar PDFs'); tools.addWidget(pdf); pdf.clicked.connect(lambda:self.resume_documents())
         remove=QPushButton('Excluir selecionadas'); tools.addWidget(remove); remove.clicked.connect(self.remove_das_rows)
@@ -544,6 +555,14 @@ class Window(QMainWindow):
         status=QHBoxLayout(); layout.addLayout(status); status.addWidget(self.das_summary,1)
         self.das_progress=QProgressBar(); self.das_progress.setMaximumWidth(240); status.addWidget(self.das_progress)
         self.das_button=button; self.das_queue=queue.Queue(); self.das_timer=QTimer(self); self.das_timer.timeout.connect(self.poll_das); self.das_timer.start(150)
+    def sync_states(self,refresh=True):
+        if not self.das_button.isEnabled():return
+        notes=journal.annotations()
+        if self.last_notes!=notes:
+            self.last_notes=notes
+            self.reclassify_das_tests(False)
+            if refresh and getattr(self,'refresh_loaded',None):self.refresh_loaded()
+
     def reclassify_das_tests(self,enabled):
         if not hasattr(self,'das_rows'):return
         entries=[(report.split('\nPendência: ',1)[0],self.das_table.item(i,0).text())
@@ -567,6 +586,7 @@ class Window(QMainWindow):
                 try:jobs.eligible(report,test_mode=True)
                 except ValueError as exc:
                     errors.append(self.das_table.item(i,0).text()+' — '+str(exc));continue
+            journal.set_state(report,choice)
             if choice=='Automática':self.das_override.pop(report,None)
             else:self.das_override[report]=choice
         self.reclassify_das_tests(False)
@@ -580,6 +600,7 @@ class Window(QMainWindow):
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
         for i in indices:
             self.das_override.pop(self.das_rows[i][0].split('\nPendência: ',1)[0],None)
+            journal.audit_row(journal.key_for(self.das_rows[i][0]))
             del self.das_rows[i]
             self.das_table.removeRow(i)
         self.das_output.setPlainText('\n\n'.join(r for r,_ in self.das_rows))
@@ -599,7 +620,13 @@ class Window(QMainWindow):
         keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
         values=[fields.get(k) for k in keys]
         status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
-        override=self.das_override.get(report)
+        key=journal.key_for(report)
+        note=journal.annotations().get(key,{})
+        if key:
+            state=note.get('state','Automática')
+            override={'Refazer':'Disponível para envio de DAS','Em revisão':'Pendente','Arquivado':'Bloqueado'}.get(state,state)
+            self.das_override[report]=override
+        else:override=self.das_override.get(report)
         if override in ('Pendente','Bloqueado'):status=override
         if status=='Pendente' and not override=='Pendente':
             from bridge_job import eligible, AVAILABLE
@@ -609,6 +636,7 @@ class Window(QMainWindow):
                 status=AVAILABLE
             except Exception as exc:
                 report+='\nPendência: '+str(exc)
+        journal.audit_row(key,name,fields.get('DAS calculado',''),status)
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)) if v is not None else '—' for v in values]+[status]
         for col,value in enumerate(cells):
@@ -620,6 +648,9 @@ class Window(QMainWindow):
             if col in (3,6) and values[col-1] is not None and Decimal(values[col-1])!=0:
                 item.setData(Qt.ItemDataRole.UserRole,'diff')
                 item.setBackground(QColor('#b4232d'));item.setForeground(QColor('#ffffff'))
+            if col==7 and note:
+                item.setText(' · '.join([status]+[v for v in (note['state'],note['label']) if v and v not in (status,'Automática')]))
+                item.setToolTip(item.text())
             self.das_table.setItem(row,col,item)
         self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Disponível para envio de DAS','Divergência','Pendente','Bloqueado']]))
         for label,tile in self.das_metrics.items():tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
@@ -931,7 +962,7 @@ class Window(QMainWindow):
             try:
                 folder=self.base/'Atualizacoes'
                 path=download_installer(info,folder,lambda done,total:self.q.put(('update_progress',done,total)))
-                self.q.put(('update_ready',path))
+                self.pending_tag=info['tag']; self.q.put(('update_ready',path))
             except Exception as exc:self.q.put(('update_error',False,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
     def on_update_ready(self,path):
@@ -945,12 +976,15 @@ class Window(QMainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if answer==QMessageBox.StandardButton.Yes:
             try:
+                import bridge_job,update_runner
+                if self.busy or bridge_job.active() or self.lot_pending() or not self.das_button.isEnabled():
+                    QMessageBox.warning(self,'Atualização','Finalize o lote ou a consulta antes de instalar.');return
                 backup_settings(self.base)
-                subprocess.Popen([path,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CCPRESTART=1'],cwd=str(Path(path).parent),close_fds=True)
+                update_runner.launch(path,self.pending_tag,self.base)
             except OSError:
                 self.record('Falha técnica: não foi possível executar o instalador')
                 QMessageBox.warning(self,'Atualização','Não foi possível iniciar o instalador.')
-            else:self.close()
+            else:QApplication.instance().quit()
     def copy_money(self,value):
         if not value.startswith('R$'):return
         QApplication.clipboard().setText(value[2:].strip())
@@ -1280,5 +1314,9 @@ if __name__=='__main__':
     lock=QLockFile(str(base/'app.lock')); lock.setStaleLockTime(0)
     if not lock.tryLock(0):
         QMessageBox.information(None,'CCP Fiscal','O aplicativo já está aberto.'); sys.exit(0)
-    w=Window(); w.show(); sys.exit(app.exec())
+    w=Window(); w.show()
+    ready=os.environ.pop('CCP_READY','')
+    if ready and Path(ready).parent==base and re.fullmatch(r'ready-[0-9a-f]{32}',Path(ready).name):
+        QTimer.singleShot(250,lambda:Path(ready).write_text(APP_TAG,encoding='ascii'))
+    sys.exit(app.exec())
 

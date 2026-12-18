@@ -11,6 +11,7 @@ def connect():
     db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
     if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
         db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
+    db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
     return db
 
 def annotations():
@@ -21,7 +22,7 @@ def annotate(job,label,state):
     import re
     if not isinstance(job,str) or not (re.fullmatch(r'[a-f0-9]{32}',job) or re.fullmatch(r'\d{14}\|(?:0[1-9]|1[0-2])/\d{4}',job)):
         raise ValueError('Registro inválido')
-    if state not in ('Automática','Em revisão','Refazer','Arquivado'):raise ValueError('Situação inválida')
+    if state not in ('Automática','Em revisão','Refazer','Arquivado','Pendente','Bloqueado','Disponível para envio de DAS'):raise ValueError('Situação inválida')
     with closing(connect()) as db, db:
         db.execute('INSERT OR REPLACE INTO annotations VALUES (?,?,?)',(job,str(label)[:120],state))
 
@@ -48,7 +49,8 @@ def event(stage,detail='',job=''):
 
 def events():
     with closing(connect()) as db:
-        return db.execute('SELECT stamp,job,stage,detail FROM events ORDER BY seq DESC LIMIT 500').fetchall()
+        db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
+    return db.execute('SELECT stamp,job,stage,detail FROM events ORDER BY seq DESC LIMIT 500').fetchall()
 
 def pending():
     inbox=root().parent/'bridge-inbox'
@@ -65,3 +67,24 @@ def pending():
 def safe_event(stage,detail='',job=''):
     try:event(stage,detail,job)
     except (OSError,sqlite3.Error):pass
+
+
+def key_for(report):
+    import re
+    fields=dict(s.split(': ',1) for s in report.splitlines() if ': ' in s)
+    key=fields.get('CNPJ','')+'|'+fields.get('Competência','')
+    return key if re.fullmatch(r'\d{14}\|(?:0[1-9]|1[0-2])/\d{4}',key) else None
+
+def set_state(report,state):
+    key=key_for(report)
+    if key:annotate(key,annotations().get(key,{}).get('label',''),state)
+
+def audit_row(key,name='',das='',status=None):
+    if not key:return
+    with closing(connect()) as db, db:
+        if status is None:db.execute('DELETE FROM audit WHERE key=?',(key,))
+        else:db.execute('INSERT OR REPLACE INTO audit VALUES(?,?,?,?,?)',(key,name,das,status,time.time()))
+
+def audits():
+    with closing(connect()) as db:
+        return [dict(id=key,cnpj=key.split('|')[0],period=key.split('|')[1],companyName=name,das=das,status=status,files={}) for key,name,das,status in db.execute('SELECT key,name,das,status FROM audit ORDER BY stamp DESC LIMIT 500')]

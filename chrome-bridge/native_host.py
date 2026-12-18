@@ -6,6 +6,10 @@ import bridge_job
 import bridge_monitor
 
 def handle(msg):
+    if isinstance(msg,dict) and msg.get("action")=="installed-version":
+        folder=Path(sys.executable).parent/"extension-update"
+        version=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))["version"]
+        return dict(version=version,folder=str(folder),active=bool(bridge_job.active()))
     if isinstance(msg,dict) and msg.get('action') in ('pdf-chunk','pdf-finish','pdf-abort'):
         import base64, re
         job=bridge_job.active()
@@ -58,7 +62,7 @@ def handle(msg):
         return {'ok':bridge_job.reserve(msg.get('id'),msg.get('total'))}
     if isinstance(msg,dict) and msg.get('action')=='monitor':
         j=bridge_job.active()
-        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':bridge_monitor.documents(),'annotations':bridge_monitor.annotations()}
+        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':bridge_monitor.documents(),'annotations':bridge_monitor.annotations(),'audits':bridge_monitor.audits()}
     if isinstance(msg,dict) and msg.get('action')=='job-poll':
         j=bridge_job.active()
         docs=[]
@@ -119,3 +123,4 @@ def main():
         sys.stdout.buffer.flush()
 
 if __name__=="__main__":main()
+
