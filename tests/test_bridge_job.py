@@ -32,7 +32,7 @@ class JobTests(unittest.TestCase):
     def test_original_once(self):
         with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'LOCALAPPDATA':d}):
             report=self.report()
-            for bad in (report+'\nAtividade mista: várias',report.replace('Receita NFS-e: 100','Receita NFS-e: 90')):
+            for bad in (report+'\nFator R: sujeito',report+'\nAtividade mista: várias',report.replace('Receita NFS-e: 100','Receita NFS-e: 90')):
                 with self.assertRaises(ValueError):b.dispatch(bad)
             job=b.dispatch(report)
             self.assertEqual(job['das'],'6.00')

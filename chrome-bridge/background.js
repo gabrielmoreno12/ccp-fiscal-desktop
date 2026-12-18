@@ -4,8 +4,10 @@ chrome.downloads.onChanged.addListener(async delta => {
   if(!item || !/\.pdf$/i.test(item.filename)) return;
   const trusted = [item.url,item.finalUrl,item.referrer].some(s=>{try {const u=new URL(s);return u.protocol==='https:' && /(^|\.)receita\.fazenda\.gov\.br$|(^|\.)receita\.economia\.gov\.br$|(^|\.)receita\.federal\.gov\.br$/.test(u.hostname)}catch{return false}});
   if(!trusted) return;
-  const {enabled=true}=await chrome.storage.local.get('enabled'); if(!enabled)return;
-  chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'download',path:item.filename},async response=>{
+  const {enabled=true,pilot}=await chrome.storage.local.get(['enabled','pilot']); if(!enabled)return;
+  const id=pilot&&['downloadGuide','files'].includes(pilot.phase)&&
+    Date.parse(item.startTime)>=pilot.actionTime?pilot.id:null;
+  chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'download',id,path:item.filename},async response=>{
     const error=chrome.runtime.lastError?.message;
     await chrome.storage.local.set({status:error||response?.message||'Sem resposta do componente local'});
   });
@@ -169,7 +171,7 @@ chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled?.ne
 setupAlarm();
 
 // Runs in an isolated world. Probe first, then re-evaluate inside the same document.
-function portalStep(j, phase, execute=false) {
+function portalStep(j, phase, execute=false, expected=null) {
   const ecac=location.origin==='https://cav.receita.fazenda.gov.br';
   if(!ecac && !/^https:\/\/[\w.-]+\.receita\.fazenda\.gov\.br$/.test(location.origin))return null;
   if(!document.body || Date.now()>=j.expires*1000)return null;
@@ -186,7 +188,7 @@ function portalStep(j, phase, execute=false) {
   const click=(e,next,stage,prepare=()=>true)=>{
     if(!e)return null;
     if(execute){
-      if(!prepare() || !visible(e) || Date.now()>=j.expires*1000)return block();
+      if((expected&&next!==expected)||!prepare() || !visible(e) || Date.now()>=j.expires*1000)return block();
       e.click();
     }
     return {next,stage};
@@ -223,7 +225,7 @@ function portalStep(j, phase, execute=false) {
     if(phase==='verify')return null;
     const re=/procurador de pessoa juridica\s*-\s*cnpj/;
     const field=one(fields.filter(e=>re.test(label(e))||container(e,re)));
-    if(!field)return phase==='start'?click(one(controls(/^(alterar|trocar) perfil( de acesso)?$/)),'switch','profile'):null;
+    if(!field)return phase==='start'?click(controls(/^(alterar|trocar) perfil( de acesso)?$/)[0],'switch','profile'):null;
     const box=container(field,re);
     if(!box)return null;
     for(let p=box;p&&fields.filter(e=>p.contains(e)).length===1;p=p.parentElement){
@@ -248,11 +250,10 @@ function portalStep(j, phase, execute=false) {
   if(header['cnpj da matriz'])matrices.push(header['cnpj da matriz']);
   if(!matrices.length)return null;
   if(matrices.some(id=>digits(id)!==j.cnpj))return block('identity');
-  if(/retificadora|ja (existe|foi transmitida)|deseja retificar|declaracao ja transmitida/.test(body))return block('existing');
   if(phase==='period'||phase==='declare'||phase==='form'){
     if(/informe o periodo de apuracao/.test(body)){
       const f=one(fields);
-      if(!f||f.value&&f.value!==j.period)return block('identity');
+      if(!f||digits(f.value)&&f.value!==j.period)return block('identity');
       return click(one(controls(/^salvar$/)),'rpa','period',()=>put(f,j.period,v=>v===j.period));
     }
     if(phase==='form')return null;
@@ -264,57 +265,96 @@ function portalStep(j, phase, execute=false) {
   const periods=[...body.matchAll(/(?:periodo de apuracao|declaracao do periodo|\bpa\b)\s*:?\s*(\d{2}\/\d{4})/g)].map(m=>m[1]);
   if(header['periodo de apuracao'])periods.push(header['periodo de apuracao']);
   if(periods.some(x=>x!==j.period))return block('identity');
-  const button=re=>one(controls(re).filter(e=>!e.closest('nav,aside,.sidebar,.list-group')));
+  const button=re=>{
+    const options=controls(re).filter(e=>!e.closest('nav,aside,.sidebar,.list-group'));
+    return one(options)||one(options.filter(e=>e.matches?.('button,.btn,input[type=submit]')));
+  };
+  const amended=header.declaracao==='retificadora'||/declaracao\s*:?\s*retificadora\b/.test(body);
+  if(/retificadora/.test(body)&&(!amended||!j.rectifying))return block('existing');
+  if(/deseja retificar a declaracao anterior/.test(body)){
+    if(phase==='amending')return null;
+    if(!periods.length||phase!=='rpa'||!j.allowRectification||
+       !body.includes('ja existe uma declaracao transmitida para este pa'))return block('existing');
+    return click(button(/^sim$/),'amending','period');
+  }
   if(phase==='success'){
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
-    return click(button(/^imprimir recibo$/),'receipt','confirmed');
+    return click(button(/^gerar das$/),'guide','confirmed');
   }
   if(phase==='receipt'){
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
-    return click(button(/^gerar das$/),'guide','documents');
+    return click(button(/^imprimir recibo$/),'files','documents');
   }
   if(phase==='guide'){
     if(!/geracao de das/.test(body))return null;
     const principal=body.match(/principal:\s*([\d.,]+)/);
     if(!principal||cash(principal[1])!==j.das)return block('divergent');
-    return click(button(/^gerar das$/),'files','documents');
+    return click(button(/^gerar das$/),'downloadGuide','documents');
+  }
+  if(phase==='downloadGuide'){
+    if(/declaracao transmitida com sucesso/.test(body)&&periods.length)return {next:'receipt',stage:'documents'};
+    if(!/geracao de das/.test(body))return null;
+    if(execute)history.back();
+    return {next:'receipt',stage:'documents'};
   }
   if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
   const original=header.declaracao==='original'||/declaracao\s*:?\s*original\b/.test(body);
   const competence=header.regime==='competencia'||/regime( de apuracao)?\s*:?\s*(de )?competencia\b/.test(body);
-  if(!periods.length||!original||!competence)return null;
-  if(/folha de salarios/.test(body)&&fields.length>0)return block('payroll');
+  if(!periods.length||!competence||!(j.rectifying?amended:original))return null;
+  if(j.factor!==false)return block();
+  const canFill=e=>empty(e)||cash(e.value)===j.revenue||(amended&&cash(e.value)!==null);
   const save=one(controls(/^salvar$/));
-  if(phase==='rpa'){
+  if(['rpa','amending'].includes(phase)){
     if(!/receita bruta total|receitas no mercado interno/.test(body))return null;
     const named=re=>one(fields.filter(e=>re.test(label(e))||container(e,re)));
     const domestic=named(/mercado interno/),foreign=named(/mercado externo/);
-    if(fields.length!==2||!domestic||!foreign||domestic===foreign||!empty(domestic)||!empty(foreign))return null;
+    if(fields.length!==2||!domestic||!foreign||domestic===foreign||!canFill(domestic)||!empty(foreign))return null;
     return click(save,'activities','revenue',()=>putRevenue(domestic)&&put(foreign,'0,00',v=>cash(v)==='0.00')&&cash(domestic.value)===j.revenue);
   }
-  const activity=j.factor?/^sujeitos ao fator r\b/:/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
+  const activity=/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
   const matchesActivity=s=>activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
   if(['activities','expand','selected'].includes(phase)){
     const boxes=list('input[type=checkbox]');
     const field=one(boxes.filter(e=>matchesActivity(label(e))||matchesActivity(norm(container(e,/fator r/,boxes)?.innerText))));
     if(!field){
+      // Some versions render links with check-square icons instead of native inputs.
+      const link=one(list('a,[role=checkbox]').filter(e=>matchesActivity(norm(e.innerText))));
+      if(link){
+        const checked=e=>e.getAttribute('aria-checked')==='true'||!!e.querySelector('.fa-check-square-o,.fa-check-square,.glyphicon-check');
+        if(list('a,[role=checkbox]').some(e=>e!==link&&checked(e)))return block();
+        if(checked(link))return click(save,'allocation','activity');
+        if(phase==='selected'||(!link.querySelector('.fa-square-o,.fa-square,.glyphicon-unchecked')&&link.getAttribute('aria-checked')!=='false'))return null;
+        return click(link,'selected','activity');
+      }
       if(phase!=='activities')return null;
       return click(one(controls(/^prestacao de servicos,? exceto para o exterior$/)),'expand','activity');
     }
-    if(boxes.some(e=>e!==field&&e.checked))return block();
+    if([...document.querySelectorAll('input[type=checkbox]')].some(e=>e!==field&&e.checked))return block();
     if(!field.checked)return phase==='selected'?null:click(field,'selected','activity');
     return click(save,'allocation','activity');
   }
   if(phase==='allocation'){
     const f=one(fields);
     const desc=body.split(/prestacao de servicos,? exceto para o exterior\s*[>:-]?\s*/).pop();
-    if(!f||!matchesActivity(desc)||!empty(f)||!/\breceita\s*\(r\$\)/.test(body))return null;
+    if(!f||!matchesActivity(desc)||!canFill(f)||!/\breceita\s*\(r\$\)/.test(body))return null;
     if(list('select').some(e=>e.value&&e.value!=='0')||list('input:checked').length)return block();
     return click(one(controls(/^(salvar|calcular)$/)),'summary','allocation',()=>putRevenue(f));
   }
-  if(!['summary','calculated'].includes(phase))return null;
-  if(phase==='summary'&&/valores fixos de icms e iss/.test(body)&&fields.length&&fields.every(empty))
-    return click(one(controls(/^calcular$/)),'calculated','allocation');
+  if(!['summary','salary','accepted','calculated'].includes(phase))return null;
+  const zero=e=>put(e,'0,00',v=>cash(v)==='0.00');
+  if(phase==='salary'&&/folha de salarios/.test(body)&&/deseja (continuar|prosseguir)|confirma/.test(body)){
+    if(fields.some(e=>!empty(e)))return block('payroll');
+    const modal=one(list('.modal,.alert,[role=dialog]').filter(e=>/folha de salarios/.test(norm(e.innerText))));
+    return modal?click(one(controls(/^sim$/,modal)),'accepted','allocation'):null;
+  }
+  if(phase==='summary'&&/folha de salarios,? incluidos encargos/.test(body)){
+    if(!fields.length||fields.length>13||fields.some(e=>!empty(e)))return block('payroll');
+    return click(button(/^calcular$/),'salary','allocation',()=>fields.every(zero)&&fields.every(empty));
+  }
+  if(phase!=='calculated'&&/valores fixos para recolhimento|valores fixos de icms e iss/.test(body)){
+    if(!fields.length||fields.length>2||!fields.every(empty))return block();
+    return click(button(/^calcular$/),'calculated','allocation',()=>fields.every(zero));
+  }
   if(!/resumo da declaracao no simples nacional/.test(body)||/geracao de das|saldo devedor/.test(body))return null;
   const totals=[],revenues=[];
   for(const table of list('table')){
@@ -322,7 +362,7 @@ function portalStep(j, phase, execute=false) {
     const content=norm(table.innerText);
     for(let i=0;i<rows.length-1;i++){
       const header=rows[i],values=rows[i+1];
-      if(content.includes('total geral da empresa')&&header.at(-1)==='total'&&header.includes('irpj')&&header.includes('iss')&&values.length===header.length)
+      if((content.includes('total geral da empresa')||body.includes('total geral da empresa'))&&header.at(-1)==='total'&&header.includes('irpj')&&header.includes('iss')&&values.length===header.length)
         totals.push(cash(values.at(-1)));
       const idx=header.findIndex(h=>/^receita do pa/.test(h));
       if(idx>=0&&idx===header.length-1){
@@ -353,7 +393,7 @@ async function runJob(){
   const initial=await native({action:'job-poll'});
   const j=initial.job;
   if(!j){await chrome.storage.local.remove('pilot');return false;}
-  if(j.mode!=='original-v1'||j.annex!=='III'||j.regime!=='competencia'||typeof j.factor!=='boolean'||
+  if(j.mode!=='pgdas-v2'||j.annex!=='III'||j.regime!=='competencia'||j.factor!==false||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
      ![j.revenue,j.das].every(v=>/^\d+\.\d\d$/.test(v)&&v!=='0.00'))return true;
   const {pilot}=await chrome.storage.local.get('pilot');
@@ -381,16 +421,21 @@ async function runJob(){
     }
     return Date.now()<j.expires*1000;
   };
-  const inject=(target,phase,execute=false)=>chrome.scripting.executeScript({target,func:portalStep,args:[j,phase,execute]});
+  const inject=(target,phase,execute=false,expected=null)=>chrome.scripting.executeScript({target,func:portalStep,args:[{...j,rectifying:state.rectifying===true},phase,execute,expected]});
   const guard=async()=> (await inject({tabId:state.tabId},'guard'))[0]?.result?.ok;
   for(let tries=0;tries<45;tries++){
     if(!await allowed())return true;
     const current=await native({action:'job-poll'});
     if(current.job?.id!==j.id)return true;
+    if(state.phase==='downloadGuide'&&!current.docs?.includes('guide')){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      continue;
+    }
     if(state.phase==='files'){
       if(['receipt','guide'].every(k=>current.docs?.includes(k)))return report('complete');
       if(state.stage!=='documents')await report('documents');
-      return true;
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      continue;
     }
     if(state.tabId===null){
       const tabs=await chrome.tabs.query({url:'https://cav.receita.fazenda.gov.br/*'});
@@ -427,15 +472,17 @@ async function runJob(){
           if(!profile&&!await guard())return report('identity');
           if((await native({action:'job-poll'})).job?.id!==j.id)return true;
           if(!await allowed())return true;
-          const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true).catch(()=>[]);
+          const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next).catch(()=>[]);
           if(done?.result?.error)return report(done.result.error);
           if(done&&done.result?.next!==r.next)return report('blocked');
+          if(r.next==='amending')await report('period',{rectifying:true});
         }
         tries=0;
       }
     }
     await new Promise(resolve=>setTimeout(resolve,850));
   }
+  if(['downloadGuide','files'].includes(state.phase))return report('documents');
   return report(state.phase==='success'?'unknown':'blocked');
 }
 
@@ -444,10 +491,28 @@ chrome.tabs.onUpdated.addListener(async(id,change,tab)=>{
   if(!change.url||!tab.openerTabId)return;
   const {pilot:p,enabled=true,pilotCancelled}=await chrome.storage.local.get(['pilot','enabled','pilotCancelled']);
   if(!enabled||!p||p.tabId!==tab.openerTabId||p.id===pilotCancelled||stopped.has(p.stage)||
-     Date.now()-p.actionTime>30000||!['receipt','guide','files'].includes(p.phase))return;
+     Date.now()-p.actionTime>30000||!['receipt','guide','downloadGuide','files'].includes(p.phase))return;
   const u=new URL(change.url);
   if(u.protocol!=='https:'||!u.hostname.endsWith('.receita.fazenda.gov.br')||
      !/recibo|\.pdf$|imprimirDas|visualizarDas/i.test(u.pathname))return;
   if((await native({action:'job-poll'})).job?.id!==p.id)return;
   await chrome.downloads.download({url:u.href,saveAs:false,conflictAction:'uniquify'});
 });
+
+// Keep a single native channel while enabled. Alarms still recover a disconnected host.
+let channel;
+async function connectDesktop(){
+  const {enabled=true}=await chrome.storage.local.get('enabled');
+  if(!enabled){channel?.disconnect();channel=null;return;}
+  if(channel||!chrome.runtime.connectNative)return;
+  const port=channel=chrome.runtime.connectNative(hostName);
+  port.onDisconnect.addListener(()=>{
+    void chrome.runtime.lastError;
+    if(channel===port)channel=null;
+  });
+  port.onMessage.addListener(message=>{if(message.ready)pollControl();});
+  port.postMessage({action:'watch'});
+}
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')connectDesktop();});
+chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled)connectDesktop();});
+connectDesktop();

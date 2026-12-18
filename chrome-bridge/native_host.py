@@ -30,9 +30,28 @@ def handle(msg):
     root.mkdir(parents=True,exist_ok=True)
     target=root/(uuid.uuid4().hex+".json")
     tmp=target.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"path":str(p)},ensure_ascii=False),encoding="utf-8")
+    job=bridge_job.active()
+    record={"path":str(p)}
+    if job and msg.get('id')==job['id'] and bridge_job.lock_path(job).exists():
+        record['job']=job['id']
+    tmp.write_text(json.dumps(record,ensure_ascii=False),encoding="utf-8")
     tmp.replace(target)
     return {"message":"PDF recebido na fila local — validação fiscal pendente"}
+
+def watch():
+    import time
+    last=None
+    heartbeat=0
+    while True:
+        job=bridge_job.active()
+        token=job and job['id']
+        if token!=last or time.monotonic()>=heartbeat:
+            out=json.dumps({'ready':bool(token)}).encode()
+            sys.stdout.buffer.write(struct.pack('<I',len(out))+out)
+            sys.stdout.buffer.flush()
+            heartbeat=time.monotonic()+10
+            last=token
+        time.sleep(0.75)
 
 def main():
     while True:
@@ -42,7 +61,10 @@ def main():
         if not 0<n<=65536:return
         data=sys.stdin.buffer.read(n)
         if len(data)!=n:return
-        try:response=handle(json.loads(data))
+        try:
+            msg=json.loads(data)
+            if isinstance(msg,dict) and msg.get('action')=='watch':return watch()
+            response=handle(msg)
         except Exception:response={"message":"Documento não recebido: entrada inválida ou falha local"}
         out=json.dumps(response).encode("utf-8")
         sys.stdout.buffer.write(struct.pack("<I",len(out))+out)

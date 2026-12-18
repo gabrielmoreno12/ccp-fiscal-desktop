@@ -217,10 +217,10 @@ class Window(QMainWindow):
         page=QWidget()
         self.stack.addWidget(page)
         layout=QVBoxLayout(page)
-        heading=QLabel('PGDAS-D | Declaração original')
+        heading=QLabel('PGDAS-D | Declaração original ou retificadora')
         heading.setObjectName('heading')
         layout.addWidget(heading)
-        layout.addWidget(QLabel('Selecione uma empresa. O Bridge compara o DAS proposto com o total do e-CAC antes da transmissão automática.'))
+        layout.addWidget(QLabel('Se já houver declaração, a Bridge fará uma retificação. A Bridge compara o DAS proposto com o total do e-CAC antes da transmissão automática.'))
         actions=QHBoxLayout()
         layout.addLayout(actions)
         refresh=QPushButton('Importar empresas disponíveis')
@@ -329,9 +329,9 @@ class Window(QMainWindow):
             while not bridge_results.empty():
                 message, evidence=bridge_results.get_nowait()
                 if evidence:
-                    fingerprint,kind,data=evidence
+                    token,fingerprint,kind,data=evidence
                     job=jobs.active()
-                    if job and job.get('fingerprint')==fingerprint and jobs.lock_path(job).exists():
+                    if job and token==job['id'] and job.get('fingerprint')==fingerprint and jobs.lock_path(job).exists():
                         documents.setdefault(job['id'],{})[kind]=data
                         write_file=jobs.root()/('docs-'+job['id']+'.json')
                         jobs.write(write_file,sorted(documents[job['id']]))
@@ -352,7 +352,8 @@ class Window(QMainWindow):
                 try:
                     for p in pending:
                         try:
-                            source=json.loads(p.read_text(encoding='utf-8'))['path']
+                            record=json.loads(p.read_text(encoding='utf-8'))
+                            source=record['path']
                             successes=[]; errors=[]
                             for c in candidates:
                                 try:
@@ -362,7 +363,7 @@ class Window(QMainWindow):
                                 except ValueError as exc:errors.append(str(exc)); continue
                             if successes:
                                 target,fingerprint,kind,data=successes[0]
-                                p.unlink(); bridge_results.put(('Bridge: arquivado '+str(target),(fingerprint,kind,data)))
+                                p.unlink(); bridge_results.put(('Bridge: arquivado '+str(target),(record.get('job'),fingerprint,kind,data)))
                             else:
                                 bridge_seen.add(p); bridge_results.put(('Bridge: pendente — '+' | '.join(dict.fromkeys(errors)),None))
                         except Exception as exc:

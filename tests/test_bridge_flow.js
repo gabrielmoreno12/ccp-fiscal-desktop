@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const code=fs.readFileSync(__dirname+'/../chrome-bridge/background.js','utf8');
 const job={cnpj:'12345678000199',period:'11/2026',revenue:'1000.00',das:'60.00',factor:false,
-  expires:Date.now()/1000+600,mode:'original-v1',annex:'III',regime:'competencia',id:'fixture'};
+  expires:Date.now()/1000+600,mode:'pgdas-v2',annex:'III',regime:'competencia',id:'fixture'};
 const header='CNPJ da Matriz 12.345.678/0001-99 Declaração Original Período de Apuração 11/2026 Regime Competência ';
 const activity='Não sujeitos ao fator “r” e tributados pelo Anexo III, sem retenção/substituição tributária de ISS, com ISS devido ao próprio Município';
 const summary=header+'Resumo da Declaração no Simples Nacional - Valor Devido por Tributo';
@@ -54,9 +54,10 @@ test('Procurador, competência, receita nacional sem ISS retido, transmissão e 
   page(header+'Prestação de Serviços, exceto para o exterior > '+activity+' Receita (R$)',['Calcular'],[f]);
   run('allocation','summary');assert.equal(f.value,'1000,00');
   page(summary,['Transmitir']);assert.equal(step(job,'summary').total,'60.00');run('summary','success');
-  page(header+'Declaração transmitida com sucesso!',['Imprimir Recibo','Gerar DAS']);run('success','receipt');run('receipt','guide');
-  page(header+'Geração de DAS Principal: 60,00',['Gerar DAS','Pagar Online']);run('guide','files');
-  assert.deepEqual(clicks.slice(-4),['Transmitir','Imprimir Recibo','Gerar DAS','Gerar DAS']);
+  page(header+'Declaração transmitida com sucesso!',['Imprimir Recibo','Gerar DAS']);run('success','guide');
+  page(header+'Geração de DAS Principal: 60,00',['Gerar DAS','Pagar Online']);run('guide','downloadGuide');
+  page(header+'Declaração transmitida com sucesso!',['Imprimir Recibo']);run('downloadGuide','receipt');run('receipt','files');
+  assert.deepEqual(clicks.slice(-4),['Transmitir','Gerar DAS','Gerar DAS','Imprimir Recibo']);
 });
 test('Divergência de R$ 0,01 e outras condições inseguras impedem o clique',()=>{
   const {step,page,clicks,tax,revenue}=fixture();
@@ -69,5 +70,46 @@ test('Divergência de R$ 0,01 e outras condições inseguras impedem o clique',(
   page(summary,['Transmitir','Transmitir']);assert.equal(step(job,'summary',true),null);
   page(summary,['Transmitir'],[],[],[tax,tax,revenue]);assert.ok(step(job,'summary',true).error);
   page(summary.replace('Competência','Caixa'),['Transmitir']);assert.ok(step(job,'summary',true).error);
+  assert.deepEqual(clicks,[]);
+});
+test('Retificação explícita, receita anterior, folha opcional e valores fixos',()=>{
+  const {page,step,Input,clicks}=fixture();
+  const prompt=header+'Já existe uma declaração transmitida para este PA. Você deseja retificar a declaração anterior?';
+  page(prompt,['Não','Sim']);
+  assert.equal(step(job,'rpa',true).error,'existing');
+  const j={...job,allowRectification:true};
+  assert.equal(step(j,'rpa',true).next,'amending');
+  const h=header.replace('Original','Retificadora');
+  const a=new Input('Receitas no mercado interno'),b=new Input('Receitas no mercado externo');
+  a.value='900,00'; b.value='0,00';
+  page(h+'Receita bruta total',['Salvar'],[a,b]);
+  assert.equal(step(j,'amending',true).error,'existing');
+  j.rectifying=true;
+  assert.equal(step(j,'amending',true).next,'activities');
+  assert.equal(a.value,'1000,00');
+  const months=Array.from({length:13},()=>new Input(''));
+  page(h+'Folha de Salários, incluídos encargos',['Calcular'],months);
+  months[5].value='500,00';
+  assert.equal(step(j,'summary',true).error,'payroll');
+  assert.equal(months[5].value,'500,00');
+  months[5].value='';
+  assert.equal(step(j,'summary',true).next,'salary');
+  assert.ok(months.every(x=>x.value==='0,00'));
+  page(h+'Valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[new Input('')]);
+  assert.equal(step(j,'salary',true).next,'calculated');
+  page(h+'Resumo da declaração no simples nacional',['Transmitir']);
+  assert.equal(step(j,'calculated',true).next,'success');
+  assert.deepEqual(clicks,['Sim','Salvar','Calcular','Calcular','Transmitir']);
+});
+test('Guia de outro CNPJ não é gerada',()=>{
+  const {page,step,clicks}=fixture();
+  page(header.replace('12.345','99.999')+'Geração de DAS Principal: 60,00',['Gerar DAS']);
+  assert.equal(step(job,'guide',true).error,'identity');
+  assert.deepEqual(clicks,[]);
+});
+test('Mudança da página entre leitura e ação não dispensa a reserva',()=>{
+  const {page,step,clicks}=fixture();
+  page(summary,['Transmitir']);
+  assert.equal(step(job,'summary',true,'salary').error,'blocked');
   assert.deepEqual(clicks,[]);
 });

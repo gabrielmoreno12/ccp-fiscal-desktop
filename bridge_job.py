@@ -32,7 +32,7 @@ def cancel():
 def progress(token,stage,total=None):
     j=active()
     if not j or token!=j['id']:return False
-    if j['mode']=='original-v1':
+    if j['mode']=='pgdas-v2':
         if stage not in STAGES:return False
     elif stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
     if not isinstance(total,str) or not re.fullmatch(r'[0-9]{1,15}\.[0-9]{2}',total):total=None
@@ -77,6 +77,7 @@ def eligible(report):
     from pgdas_assisted import candidate, History
     c = candidate(report)
     automatic_review(c)
+    if 'Fator R:' in report:raise ValueError('Atividade sujeita ao fator R fora do piloto')
     if 'Atividade mista:' in report or 'REVISÃO MANUAL OBRIGATÓRIA' in report or c['das']<=0:
         raise ValueError('Segregação ou DAS fora do escopo')
     old = History(root().parent/'pgdas_assisted.sqlite3').get(c)
@@ -88,8 +89,8 @@ def dispatch(report):
     c = eligible(report)
     if active():
         raise ValueError('Já existe um envio em andamento')
-    job = dict(id=uuid.uuid4().hex, mode='original-v1', cnpj=c['cnpj'], period=c['period'],
-               regime='competencia', annex='III', factor='Fator R:' in report,
+    job = dict(id=uuid.uuid4().hex, mode='pgdas-v2', cnpj=c['cnpj'], period=c['period'],
+               regime='competencia', annex='III', factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])
     write(root()/'job.json',job)
@@ -99,7 +100,7 @@ def dispatch(report):
 def reserve(token, total):
     """One durable attempt per CNPJ/period, even after a crash or an expired job."""
     job=active()
-    if not job or job['mode']!='original-v1' or token!=job['id'] or total!=job['das']:
+    if not job or job['mode']!='pgdas-v2' or token!=job['id'] or total!=job['das']:
         return False
     last=status(token) or {}
     if last.get('stage')!='summary' or last.get('total')!=total:

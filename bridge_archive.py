@@ -2,7 +2,7 @@
 import json, hashlib, os, re, tempfile
 from pathlib import Path
 from pgdas_documents import read_text, guide, receipt
-from pgdas_assisted import shares_match
+
 from das_scan import company_code
 
 def archive(source,c,root,folders):
@@ -21,7 +21,7 @@ def archive(source,c,root,folders):
         if data['revenue']!=c['revenue'] or data['debt']!=c['das']:raise ValueError('Recibo divergente')
     else:
         kind='guide'; data=guide(text,c)
-        if data['principal']!=c['das'] or not shares_match(c,data['shares']):raise ValueError('Guia divergente')
+        if data['principal']!=c['das']:raise ValueError('Guia divergente')
     dest,name=destination(c,root,folders)
     month,year=c['period'].split('/')
     target=dest/(('GUIA DAS ' if kind=='guide' else 'RECIBO PGDAS ')+name+' '+month+'-'+year[-2:]+'.pdf')
