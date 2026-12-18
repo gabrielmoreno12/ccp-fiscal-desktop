@@ -1,8 +1,8 @@
 [Setup]
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.35-beta.7
-VersionInfoVersion=0.35.0.7
+AppVersion=0.35-beta.8
+VersionInfoVersion=0.35.0.8
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest
@@ -14,12 +14,18 @@ CloseApplications=yes
 UninstallDisplayIcon={app}\CCP-NFSe.exe
 [Files]
 Source: "..\dist\CCP-NFSe\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\chrome-bridge\CCP-Bridge-Host.exe"; DestDir: "{app}\bridge"; Flags: ignoreversion
+Source: "..\chrome-bridge\register-host.ps1"; DestDir: "{app}\bridge"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\CCP Fiscal"; Filename: "{app}\CCP-NFSe.exe"
 Name: "{userdesktop}\CCP NFS-e"; Filename: "{app}\CCP-NFSe.exe"
 [Run]
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bridge\register-host.ps1"" -ExtensionId akhbjfghgdffmokidkbfdagoknkdaape"; Flags: runhidden waituntilterminated
+
 Filename: "{app}\CCP-NFSe.exe"; Description: "Abrir CCP Fiscal"; Flags: nowait postinstall skipifsilent
 
+[Registry]
+Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\br.com.ccp.fiscal_bridge"; Flags: uninsdeletekey
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);
 var
