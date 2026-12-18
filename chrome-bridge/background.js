@@ -449,7 +449,7 @@ async function openMonitor(){
   if(existing){
     await chrome.tabs.update(existing.id,{active:true});
     await chrome.windows.update(existing.windowId,{focused:true});
-  }else await chrome.windows.create({url,type:'popup',width:1060,height:700});
+  }else await chrome.windows.create({url,type:'popup',width:1250,height:800});
 }
 async function runJob(){
   const initial=await native({action:'job-poll'});

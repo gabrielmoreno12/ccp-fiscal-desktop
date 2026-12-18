@@ -318,7 +318,7 @@ class Window(QMainWindow):
                             'Esta empresa já tem uma tentativa registrada. Confira o e-CAC. O novo envio pode transmitir uma retificadora real. Deseja liberar esta tentativa?',
                             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
                         if not repeat:return
-                jobs.dispatch(c['report'],test_mode=testing,confirm_repeat=repeat)
+                jobs.dispatch(c['report'],test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
                 table.item(table.currentRow(),5).setText('Enviado ao Bridge')
                 update()
             except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
@@ -345,9 +345,11 @@ class Window(QMainWindow):
             while not bridge_results.empty():
                 message, evidence=bridge_results.get_nowait()
                 if evidence:
-                    token,fingerprint,kind,data=evidence
+                    token,fingerprint,kind,data,target=evidence
                     job=jobs.active()
                     if job and token==job['id'] and job.get('fingerprint')==fingerprint and jobs.lock_path(job).exists():
+                        from bridge_monitor import record_document
+                        record_document(job,kind,target)
                         documents.setdefault(job['id'],{})[kind]=data
                         write_file=jobs.root()/('docs-'+job['id']+'.json')
                         jobs.write(write_file,sorted(documents[job['id']]))
@@ -379,7 +381,7 @@ class Window(QMainWindow):
                                 except ValueError as exc:errors.append(str(exc)); continue
                             if successes:
                                 target,fingerprint,kind,data=successes[0]
-                                p.unlink(); bridge_results.put(('Bridge: arquivado '+str(target),(record.get('job'),fingerprint,kind,data)))
+                                p.unlink(); bridge_results.put(('Bridge: arquivado '+str(target),(record.get('job'),fingerprint,kind,data,target)))
                             else:
                                 bridge_seen.add(p); bridge_results.put(('Bridge: pendente — '+' | '.join(dict.fromkeys(errors)),None))
                         except Exception as exc:

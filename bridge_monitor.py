@@ -7,7 +7,25 @@ from bridge_control import root
 def connect():
     db=sqlite3.connect(root()/'monitor.sqlite3',timeout=3)
     db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
+    db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
+    if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
+        db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
     return db
+
+def record_document(job,kind,path):
+    if kind not in ('receipt','guide'):raise ValueError('Tipo inválido')
+    with closing(connect()) as db, db:
+        db.execute('INSERT OR REPLACE INTO documents (job,kind,cnpj,period,das,path,stamp,company) VALUES (?,?,?,?,?,?,?,?)',
+                   (job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),time.time(),job.get('companyName','')))
+
+def documents():
+    with closing(connect()) as db:
+        rows=db.execute('SELECT job,kind,cnpj,period,das,path,stamp,company FROM documents ORDER BY stamp DESC LIMIT 400').fetchall()
+    groups={}
+    for job,kind,cnpj,period,das,path,stamp,company in rows:
+        entry=groups.setdefault(job,dict(id=job,cnpj=cnpj,companyName=company,period=period,das=das,stamp=stamp,files={}))
+        entry['files'][kind]={'path':path,'available':Path(path).is_file()}
+    return list(groups.values())
 
 def event(stage,detail='',job=''):
     with closing(connect()) as db, db:

@@ -85,7 +85,7 @@ def eligible(report, test_mode=False):
         raise ValueError('Envio já registrado ou aguardando confirmação')
     return c
 
-def dispatch(report, test_mode=False, confirm_repeat=False):
+def dispatch(report, test_mode=False, confirm_repeat=False, company_name=''):
     c = eligible(report, test_mode=test_mode)
     if active():
         raise ValueError('Já existe um envio em andamento')
@@ -103,7 +103,7 @@ def dispatch(report, test_mode=False, confirm_repeat=False):
             if previous.exists():
                 backup=previous.with_name(previous.stem+'-historico-'+uuid.uuid4().hex+'.json')
                 previous.rename(backup)
-    job = dict(id=uuid.uuid4().hex, mode='pgdas-v2', cnpj=c['cnpj'], period=c['period'],
+    job = dict(id=uuid.uuid4().hex, mode='pgdas-v2', cnpj=c['cnpj'], companyName=str(company_name)[:160], period=c['period'],
                regime='competencia', annex='III', factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])

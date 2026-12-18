@@ -6,11 +6,18 @@ import bridge_job
 import bridge_monitor
 
 def handle(msg):
+    if isinstance(msg,dict) and msg.get('action')=='open-document':
+        if msg.get('kind') not in ('receipt','guide'):raise ValueError('Tipo inválido')
+        entry=next((d for d in bridge_monitor.documents() if d['id']==msg.get('id')),None)
+        file=entry and entry['files'].get(msg['kind'])
+        if not file or not file['available']:return {'ok':False}
+        os.startfile(file['path'])
+        return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='reserve':
         return {'ok':bridge_job.reserve(msg.get('id'),msg.get('total'))}
     if isinstance(msg,dict) and msg.get('action')=='monitor':
         j=bridge_job.active()
-        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200]}
+        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':bridge_monitor.documents()}
     if isinstance(msg,dict) and msg.get('action')=='job-poll':
         j=bridge_job.active()
         docs=[]
