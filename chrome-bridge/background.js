@@ -270,13 +270,13 @@ function portalStep(j, phase, execute=false, expected=null) {
     return one(options)||one(options.filter(e=>e.matches?.('button,.btn,input[type=submit]')));
   };
   const amended=header.declaracao==='retificadora'||/declaracao\s*:?\s*retificadora\b/.test(body);
-  if(/retificadora/.test(body)&&(!amended||!j.rectifying))return block('existing');
   if(/deseja retificar a declaracao anterior/.test(body)){
     if(phase==='amending')return null;
-    if(!periods.length||phase!=='rpa'||!j.allowRectification||
+    if(phase!=='rpa'||!j.allowRectification||
        !body.includes('ja existe uma declaracao transmitida para este pa'))return block('existing');
     return click(button(/^sim$/),'amending','period');
   }
+  if(/retificadora/.test(body)&&(!amended||!j.rectifying))return block('existing');
   if(phase==='success'){
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
     return click(button(/^gerar das$/),'guide','confirmed');
