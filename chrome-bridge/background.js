@@ -10,3 +10,20 @@ chrome.downloads.onChanged.addListener(async delta => {
     await chrome.storage.local.set({status:error||response?.message||'Sem resposta do componente local'});
   });
 });
+async function pollControl(){
+  const {enabled=false}=await chrome.storage.local.get('enabled');
+  if(!enabled)return;
+  try {
+    const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
+    if(p?.command==='ping' && /^[a-f0-9]{32}$/.test(p.id)){
+      const ack=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'ack',id:p.id});
+      if(ack?.ok)await chrome.storage.local.set({status:'Comunicação bidirecional confirmada'});
+    }
+  } catch(e){await chrome.storage.local.set({status:String(e.message||e)});}
+}
+async function setupAlarm(){if(!await chrome.alarms.get('ccp-control'))await chrome.alarms.create('ccp-control',{periodInMinutes:0.5});}
+chrome.runtime.onInstalled.addListener(setupAlarm);
+chrome.runtime.onStartup.addListener(setupAlarm);
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')pollControl();});
+chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled?.newValue)pollControl();});
+setupAlarm();
