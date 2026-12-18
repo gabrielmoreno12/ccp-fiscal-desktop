@@ -422,6 +422,7 @@ class Window(QMainWindow):
         from bridge_job import create as create_job, active as active_job, cancel as cancel_job, status as job_status
         pilot_bar=QHBoxLayout(); layout.addLayout(pilot_bar)
         pilot_send=QPushButton('Enviar pacote piloto ao Chrome'); pilot_bar.addWidget(pilot_send)
+        monitor_button=QPushButton('Monitor Bridge'); pilot_bar.addWidget(monitor_button); monitor_button.clicked.connect(self.show_bridge_monitor)
         pilot_stop=QPushButton('Encerrar pacote'); pilot_bar.addWidget(pilot_stop)
         pilot_status=QLabel('Motor piloto: sem pacote'); pilot_status.setWordWrap(True); pilot_bar.addWidget(pilot_status,1)
         def send_job():
@@ -434,6 +435,8 @@ class Window(QMainWindow):
                 self.record('Bridge: revisão numérica automática concluída; regime e RBT12 ainda pendentes de validação independente')
             except (ValueError,OSError) as exc:
                 pilot_status.setText('Bloqueado: '+str(exc)); self.record('Bridge: '+str(exc))
+                from bridge_monitor import safe_event
+                safe_event('Revisão bloqueada',str(exc))
         def stop_job():
             try:cancel_job();pilot_status.setText('Pacote encerrado')
             except OSError as exc:pilot_status.setText(str(exc))
@@ -468,6 +471,8 @@ class Window(QMainWindow):
                             if name in share_inputs:share_inputs[name].setText(format(value,'.2f').replace('.',','))
                     update()
                 bridge_status.setText(message); self.record(message)
+                from bridge_monitor import safe_event
+                safe_event('PDF arquivado' if evidence else 'PDF pendente',message)
             if not bridge_enable.isChecked() or not bridge_root.text() or bridge_active[0]:return
             from bridge_archive import archive
             inbox=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'bridge-inbox'
@@ -507,6 +512,14 @@ class Window(QMainWindow):
         save.clicked.connect(lambda:persist()); transmitted.clicked.connect(lambda:persist(True))
         next_button.clicked.connect(lambda:table.selectRow(min(table.currentRow()+1,table.rowCount()-1)) if rows else None)
         update()
+    def show_bridge_monitor(self):
+        from bridge_window import BridgeWindow
+        if not getattr(self,'bridge_monitor_window',None):
+            self.bridge_monitor_window=BridgeWindow(self)
+        self.bridge_monitor_window.refresh()
+        self.bridge_monitor_window.show()
+        self.bridge_monitor_window.raise_()
+        self.bridge_monitor_window.activateWindow()
     def build_das(self):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); layout.setSpacing(10); self.stack.addWidget(page)
         top=QHBoxLayout(); layout.addLayout(top)
