@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CCP Fiscal Bridge — DAS",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Captura local de downloads fiscais concluídos.",
   "permissions": [
     "downloads",
@@ -29,5 +29,10 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "host_permissions": [
+    "https://*.receita.fazenda.gov.br/*",
+    "https://*.receita.economia.gov.br/*",
+    "https://*.receita.federal.gov.br/*"
+  ]
 }
