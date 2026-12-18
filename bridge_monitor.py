@@ -49,8 +49,7 @@ def event(stage,detail='',job=''):
 
 def events():
     with closing(connect()) as db:
-        db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
-    return db.execute('SELECT stamp,job,stage,detail FROM events ORDER BY seq DESC LIMIT 500').fetchall()
+        return db.execute('SELECT stamp,job,stage,detail FROM events ORDER BY seq DESC LIMIT 500').fetchall()
 
 def pending():
     inbox=root().parent/'bridge-inbox'
