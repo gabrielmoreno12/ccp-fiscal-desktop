@@ -309,24 +309,20 @@ function portalStep(j, phase, execute=false, expected=null) {
   if(/retificadora/.test(body)&&(!amended||!j.allowRectification||(!j.rectifying&&!directAmendment)))return block('existing');
   if(phase==='success'){
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
-    return click(button(/^gerar das$/),'guide','confirmed');
-  }
-  if(phase==='receipt'){
-    if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
-    return click(button(/^imprimir recibo$/),'files','documents');
+    return click(button(/^imprimir recibo$/),'files','confirmed');
   }
   if(phase==='guide'){
+    if(/declaracao transmitida com sucesso/.test(body)&&periods.length)
+      return click(button(/^gerar das$/),'guideSummary','documents');
+    return null;
+  }
+  if(phase==='guideSummary'){
     if(!/geracao de das/.test(body))return null;
     const principal=body.match(/principal:\s*([\d.,]+)/);
     if(!principal||cash(principal[1])!==j.das)return block('divergent');
     return click(button(/^gerar das$/),'downloadGuide','documents');
   }
-  if(phase==='downloadGuide'){
-    if(/declaracao transmitida com sucesso/.test(body)&&periods.length)return {next:'receipt',stage:'documents'};
-    if(!/geracao de das/.test(body))return null;
-    if(execute)history.back();
-    return {next:'receipt',stage:'documents'};
-  }
+  if(phase==='downloadGuide')return null;
   if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
   if(!periods.length||!competence||!((j.rectifying||directAmendment)?amended:original))return null;
   if(j.factor!==false)return block();
@@ -404,10 +400,12 @@ function portalStep(j, phase, execute=false, expected=null) {
   }
   if(!['summary','salary','accepted','calculated'].includes(phase))return null;
   const zero=e=>put(e,'0,00',v=>cash(v)==='0.00');
-  if(phase==='salary'&&/folha de salarios/.test(body)&&/deseja (continuar|prosseguir)|confirma/.test(body)){
+  if(phase==='salary'&&/folha de salarios/.test(body)&&
+     /um ou mais campos foram preenchidos com valor 0,00\. deseja continuar/.test(body)){
     if(fields.some(e=>!empty(e)))return block('payroll');
-    const modal=one(list('.modal,.alert,[role=dialog]').filter(e=>/folha de salarios/.test(norm(e.innerText))));
-    return modal?click(one(controls(/^sim$/,modal)),'accepted','allocation'):null;
+    const modal=one(list('.modal,.alert,[role=dialog]').filter(e=>/um ou mais campos foram preenchidos com valor 0,00/.test(norm(e.innerText))));
+    const yes=modal?one(controls(/^sim$/,modal)):one(controls(/^sim$/));
+    return click(yes,'accepted','allocation');
   }
   if(phase==='summary'&&/folha de salarios,? incluidos encargos/.test(body)){
     if(!fields.length||fields.length>13||fields.some(e=>!empty(e)))return block('payroll');
@@ -415,7 +413,9 @@ function portalStep(j, phase, execute=false, expected=null) {
   }
   if(phase!=='calculated'&&/valores fixos para recolhimento|valores fixos de icms e iss/.test(body)){
     if(!fields.length||fields.length>2||!fields.every(empty))return block();
-    return click(button(/^calcular$/),'calculated','allocation',()=>fields.every(zero));
+    // Clear zero values so fixed ICMS/ISS fields remain genuinely blank.
+    const clear=e=>put(e,'',v=>v==='');
+    return click(button(/^calcular$/),'calculated','allocation',()=>fields.every(clear)&&fields.every(e=>e.value===''));
   }
   if(!/resumo da declaracao no simples nacional/.test(body)||/geracao de das|saldo devedor/.test(body))return null;
   const totals=[],revenues=[];
@@ -489,12 +489,11 @@ async function runJob(){
     if(!await allowed())return true;
     const current=await native({action:'job-poll'});
     if(current.job?.id!==j.id)return true;
-    if(state.phase==='downloadGuide'&&!current.docs?.includes('guide')){
-      await new Promise(resolve=>setTimeout(resolve,1000));
-      continue;
-    }
-    if(state.phase==='files'){
+    if(state.phase==='files'||state.phase==='downloadGuide'){
       if(['receipt','guide'].every(k=>current.docs?.includes(k)))return report('complete');
+      if(state.phase==='files'&&current.docs?.includes('receipt')){
+        await report('documents',{phase:'guide'});continue;
+      }
       if(state.stage!=='documents')await report('documents');
       await new Promise(resolve=>setTimeout(resolve,1000));
       continue;

@@ -57,10 +57,10 @@ test('Procurador, competência, receita nacional sem ISS retido, transmissão e 
   page(header+'Prestação de Serviços, exceto para o exterior > '+activity+' Receita (R$)',['Calcular'],[f]);
   run('allocation','summary');assert.equal(f.value,'1000,00');
   page(summary,['Transmitir']);assert.equal(step(job,'summary').total,'60.00');run('summary','success');
-  page(header+'Declaração transmitida com sucesso!',['Imprimir Recibo','Gerar DAS']);run('success','guide');
-  page(header+'Geração de DAS Principal: 60,00',['Gerar DAS','Pagar Online']);run('guide','downloadGuide');
-  page(header+'Declaração transmitida com sucesso!',['Imprimir Recibo']);run('downloadGuide','receipt');run('receipt','files');
-  assert.deepEqual(clicks.slice(-4),['Transmitir','Gerar DAS','Gerar DAS','Imprimir Recibo']);
+  page(header+'Declaração transmitida com sucesso!',['Imprimir Recibo','Gerar DAS']);run('success','files');
+  page(header+'Geração de DAS Principal: 60,00',['Gerar DAS','Pagar Online']);run('guideSummary','downloadGuide');
+  page(header+'Declaração transmitida com sucesso!',['Gerar DAS']);run('guide','guideSummary');
+  assert.deepEqual(clicks.slice(-4),['Transmitir','Imprimir Recibo','Gerar DAS','Gerar DAS']);
 });
 test('Divergência de R$ 0,01 e outras condições inseguras impedem o clique',()=>{
   const {step,page,clicks,tax,revenue}=fixture();
@@ -157,11 +157,11 @@ test('Gerar DAS do conteúdo tem prioridade sobre a opção homônima do menu',(
   const {page,step,element,clicks}=fixture();
   const menu=element('Gerar DAS',{matches:()=>false});
   const action=element('Gerar DAS',{matches:()=>true});
-  page(header+'Declaração transmitida com sucesso!',[menu,action]);
-  assert.equal(step(job,'success',true).next,'guide');
+  page(header+'Declaração transmitida com sucesso!',[menu,element('Imprimir Recibo')]);
+  assert.equal(step(job,'success',true).next,'files');
   page(header+'Geração de DAS Principal: 60,00',[menu,action,'Pagar Online']);
-  assert.equal(step(job,'guide',true).next,'downloadGuide');
-  assert.deepEqual(clicks,['Gerar DAS','Gerar DAS']);
+  assert.equal(step(job,'guideSummary',true).next,'downloadGuide');
+  assert.deepEqual(clicks,['Imprimir Recibo','Gerar DAS']);
 });
 test('Guia de outro CNPJ não é gerada',()=>{
   const {page,step,clicks}=fixture();
@@ -195,8 +195,8 @@ function runtimeFixture({divergent=false}={}){
       case 'summary':
         if(divergent)f.tax.rows[1].cells[2].innerText='60,01';
         page(h+'Resumo da declaração no Simples Nacional',['Transmitir']);break;
-      case 'success':case 'receipt':page(h+'Declaração transmitida com sucesso!',['Gerar DAS','Imprimir Recibo']);break;
-      case 'guide':page(h+'Geração de DAS Principal: 60,00',['Gerar DAS']);break;
+      case 'success':case 'guide':page(h+'Declaração transmitida com sucesso!',['Gerar DAS','Imprimir Recibo']);break;
+      case 'guideSummary':page(h+'Geração de DAS Principal: 60,00',['Gerar DAS']);break;
       case 'downloadGuide':page(h+'Declaração transmitida com sucesso!',['Imprimir Recibo']);break;
     }
   }
@@ -248,7 +248,8 @@ test('Orquestração completa: retificação direta, reserva única, guia, recib
   const x=runtimeFixture();
   await vm.runInContext('runJob()',x.context);
   assert.deepEqual(x.events,['revenue','activity','allocation','summary','reserve','submitting','confirmed','documents','documents','documents','complete']);
-  assert.deepEqual(x.docs,['guide','receipt']);
+  assert.deepEqual(x.docs,['receipt','guide']);
+  assert.ok(x.clicks.indexOf('Imprimir Recibo')<x.clicks.indexOf('Gerar DAS'));
   assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
   await vm.runInContext('runJob()',x.context);
   assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
@@ -288,4 +289,17 @@ test('Visualizador em outra aba: apenas documento oficial, sem duplicar ou abrir
   await capture({...tab,id:4,openerTabId:42},url);
   assert.equal(x.downloads.length,1);
   assert.equal(x.downloads[0].filename,'CCP_PGDAS_fixture_RECIBO.pdf');
+});
+
+test('Confirmação de folha e ICMS vazio antes do cálculo',()=>{
+  const {page,step,Input,clicks}=fixture();
+  const fields=Array.from({length:13},()=>{const e=new Input('');e.value='0,00';return e;});
+  page(header+'Folha de Salários, incluídos encargos. Um ou mais campos foram preenchidos com valor 0,00. Deseja continuar?',['Não','Sim'],fields);
+  assert.equal(step(job,'salary',true).next,'accepted');
+  fields[0].value='1,00';
+  assert.equal(step(job,'salary',true).error,'payroll');
+  const icms=new Input('ICMS (estado)');icms.value='0,00';
+  page(header+'Valores Fixos Caso seu Estado ou Município tenha estabelecido valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[icms]);
+  assert.equal(step(job,'accepted',true).next,'calculated');assert.equal(icms.value,'');
+  assert.deepEqual(clicks,['Sim','Calcular']);
 });
