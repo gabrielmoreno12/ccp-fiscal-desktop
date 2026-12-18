@@ -32,7 +32,7 @@ def cancel():
 def progress(token,stage,total=None):
     j=active()
     if not j or token!=j['id']:return False
-    if j['mode']=='pgdas-v2':
+    if j['mode'] in ('pgdas-v2','documents-only'):
         if stage not in STAGES:return False
     elif stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
     if not isinstance(total,str) or not re.fullmatch(r'[0-9]{1,15}\.[0-9]{2}',total):total=None
@@ -125,3 +125,14 @@ def reserve(token, total):
     except FileExistsError:
         return False
     return progress(token,'submitting')
+
+def documents_only(c,name):
+    if active():raise ValueError('Existe um pacote ativo')
+    lock=json.loads(lock_path(c).read_text(encoding='utf-8'))
+    if lock.get('das')!=format(c['das'],'.2f'):raise ValueError('DAS diferente da tentativa anterior')
+    job=dict(id=uuid.uuid4().hex,mode='documents-only',cnpj=c['cnpj'],period=c['period'],
+             companyName=name,regime='competencia',annex='III',factor=False,allowRectification=False,
+             revenue=format(c['revenue'],'.2f'),das=lock['das'],expires=time.time()+900,fingerprint=c['fingerprint'])
+    write(root()/'job.json',job)
+    safe_event('Somente documentos',c['cnpj']+' | '+c['period'],job['id'])
+

@@ -176,7 +176,7 @@ test('Mudança da página entre leitura e ação não dispensa a reserva',()=>{
   assert.deepEqual(clicks,[]);
 });
 
-function runtimeFixture({divergent=false}={}){
+function runtimeFixture({divergent=false,recover=false}={}){
   const j={...job,allowRectification:true};
   const f=fixture(),{page,step,Input,element}=f;
   const h=header.replace('Original','Retificadora');
@@ -200,7 +200,7 @@ function runtimeFixture({divergent=false}={}){
       case 'downloadGuide':page(h+'Declaração transmitida com sucesso!',['Imprimir Recibo']);break;
     }
   }
-  select('rpa');
+  if(recover){j.mode='documents-only';j.allowRectification=false;stored.pilot.phase='success';select('success');}else select('rpa');
   const chrome={
     storage:{local:{
       async get(keys){return Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,stored[k]]));},
@@ -225,7 +225,7 @@ function runtimeFixture({divergent=false}={}){
       async download(item){downloads.push(item);return 1;}
     },
     tabs:{onUpdated:event('tabUpdated'),onCreated:event('tabCreated'),async get(){return {id:1,status:'complete',url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx'};}},
-    alarms:{onAlarm:event('alarm'),async get(){return true;}},
+    alarms:{create(){},onAlarm:event('alarm'),async get(){return true;}},
     scripting:{async executeScript({target,args:[data,phase,execute,expected]}){
       if(phase==='guard')return [{result:{ok:true}}];
       if(execute&&phase==='rpa')assert.equal(stored.pilot.rectifying,true,'persistir retificação antes de Salvar');
@@ -302,4 +302,11 @@ test('Confirmação de folha e ICMS vazio antes do cálculo',()=>{
   page(header+'Valores Fixos Caso seu Estado ou Município tenha estabelecido valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[icms]);
   assert.equal(step(job,'accepted',true).next,'calculated');assert.equal(icms.value,'');
   assert.deepEqual(clicks,['Sim','Calcular']);
+});
+test('Recuperação em retificadora não reserva nem transmite',async()=>{
+ const x=runtimeFixture({recover:true});
+ await vm.runInContext('runJob()',x.context);
+ assert.deepEqual(x.docs,['receipt','guide']);
+ assert.deepEqual(x.clicks,['Imprimir Recibo','Gerar DAS','Gerar DAS']);
+ assert.ok(!x.events.includes('reserve'));
 });

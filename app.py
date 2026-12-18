@@ -15,6 +15,9 @@ from sat import probe, sync
 
 class DasDivider(QStyledItemDelegate):
     def paint(self,painter,option,index):
+        if index.column() in (3,6) and index.data(Qt.ItemDataRole.UserRole)=="diff":
+            option=QStyleOptionViewItem(option)
+            option.state &= ~QStyle.StateFlag.State_Selected
         super().paint(painter,option,index)
         if index.column()==4:
             painter.save()
@@ -282,6 +285,7 @@ class Window(QMainWindow):
                     advance=batch_current[0]==job['id']
                     if advance:batch_current[0]=None
                     jobs.cancel()
+                    self.reclassify_das_tests(False)
                     refresh_rows()
                     summary.setText(job['cnpj']+' | '+job['period']+' — Guia e recibo arquivados.')
                     if advance:
@@ -305,7 +309,7 @@ class Window(QMainWindow):
                 if status!=jobs.AVAILABLE:continue
                 c=candidate(report)
                 if not c:continue
-                if not self.das_test.isChecked() and jobs.lock_path(c).exists():continue
+                if not self.das_test.isChecked() and self.das_override.get(report)!=jobs.AVAILABLE and jobs.lock_path(c).exists():continue
                 if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):continue
                 i=len(rows)
                 rows.append(c)
@@ -315,6 +319,26 @@ class Window(QMainWindow):
             table.resizeColumnsToContents()
             summary.setText(f'{len(rows)} empresa(s) disponível(is) para envio.')
             update()
+        def resume_documents():
+            indices={i.row() for i in self.das_table.selectedIndexes()}
+            if len(indices)!=1 or jobs.active() or not self.das_button.isEnabled():
+                QMessageBox.warning(self,'Documentos','Selecione uma empresa e encerre o pacote anterior.');return
+            try:
+                from bridge_archive import destination
+                report=self.das_rows[indices.pop()][0].split('\nPendência: ',1)[0]
+                c=jobs.eligible(report,test_mode=True)
+                if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):raise ValueError('Confira a competência selecionada.')
+                if not bridge_root.text():bridge_root.setText(getattr(self,'audit_root',None) or self.fields['out'].text())
+                folders=self.get_config()['folders']
+                destination(c,bridge_root.text(),folders)
+                jobs.documents_only(c,folders.get(c['cnpj'],''))
+                rows[:]=[c];table.setRowCount(1)
+                for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),'Somente PDFs']):
+                    table.setItem(0,col,QTableWidgetItem(value))
+                update()
+                QMessageBox.information(self,'Documentos','Busca iniciada na tela de transmissão concluída do e-CAC. Acompanhe em PGDAS-D Beta.')
+            except Exception as exc:QMessageBox.warning(self,'Documentos',str(exc))
+        self.resume_documents=resume_documents
         def send_job():
             c=selected()
             if not c:return
@@ -324,17 +348,19 @@ class Window(QMainWindow):
                 from bridge_archive import destination
                 if not bridge_root.text():raise ValueError('Superpasta não localizada')
                 destination(c,bridge_root.text(),self.get_config()['folders'])
-                testing=self.das_test.isChecked()
+                testing=self.das_test.isChecked() or self.das_override.get(c['report'])==jobs.AVAILABLE
                 repeat=False
                 if testing:
                     try:jobs.eligible(c['report'])
                     except ValueError as exc:
                         if str(exc)!='Envio já registrado ou aguardando confirmação':raise
-                        repeat=QMessageBox.question(self,'Confirmar reenvio de teste',
+                        repeat=QMessageBox.question(self,'Confirmar reenvio',
                             'Esta empresa já tem uma tentativa registrada. Confira o e-CAC. O novo envio pode transmitir uma retificadora real. Deseja liberar esta tentativa?',
                             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
                         if not repeat:return
                 jobs.dispatch(c['report'],test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                self.das_override.pop(c['report'],None)
+                self.reclassify_das_tests(False)
                 table.item(table.currentRow(),5).setText('Enviado ao Bridge')
                 update()
             except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
@@ -346,11 +372,13 @@ class Window(QMainWindow):
                 if index is None:
                     queue_ids.clear();summary.setText('Lote interrompido. Empresa removida da conferência.');return
                 try:
+                    if (rows[index]['report'],jobs.AVAILABLE) not in self.das_rows or key[1]!=self.das_month.currentText()+'/'+str(self.das_year.value()):raise ValueError('Conferência alterada')
                     c=jobs.eligible(rows[index]['report'])
                     from bridge_archive import destination
                     destination(c,bridge_root.text(),self.get_config()['folders'])
                     table.selectRow(index)
                     job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                    self.das_override.pop(c['report'],None)
                     batch_current[0]=job['id']
                     table.item(index,5).setText('Enviado ao Bridge')
                     summary.setText(f'Lote em andamento · {len(queue_ids)} restante(s).')
@@ -480,6 +508,9 @@ class Window(QMainWindow):
         button=QPushButton('Importar SN (PDF)'); button.setObjectName('primary'); tools.addWidget(button)
         folder=QPushButton('Localizar na superpasta'); tools.addWidget(folder); folder.clicked.connect(self.audit_das_folder)
         export=QPushButton('Exportar TXT'); tools.addWidget(export); export.clicked.connect(self.export_das)
+        self.das_override={}
+        change=QPushButton('Alterar situação'); tools.addWidget(change); change.clicked.connect(self.change_das)
+        pdf=QPushButton('Somente baixar PDFs'); tools.addWidget(pdf); pdf.clicked.connect(lambda:self.resume_documents())
         remove=QPushButton('Excluir selecionadas'); tools.addWidget(remove); remove.clicked.connect(self.remove_das_rows)
         tools.addStretch()
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); self.das_output.hide()
@@ -521,6 +552,26 @@ class Window(QMainWindow):
         self.das_table.setRowCount(0)
         for report,name in entries:self.add_das_row(report,name)
 
+    def change_das(self):
+        import bridge_job as jobs
+        if jobs.active() or not self.das_button.isEnabled():
+            QMessageBox.warning(self,'Situação','Finalize o processo atual primeiro.');return
+        selected={i.row() for i in self.das_table.selectedIndexes()}
+        if not selected:return
+        choice,ok=QInputDialog.getItem(self,'Alterar situação','Aplicar às empresas selecionadas',['Disponível para envio de DAS','Pendente','Bloqueado','Automática'],0,False)
+        if not ok:return
+        errors=[]
+        for i in selected:
+            report=self.das_rows[i][0].split('\nPendência: ',1)[0]
+            if choice==jobs.AVAILABLE:
+                try:jobs.eligible(report,test_mode=True)
+                except ValueError as exc:
+                    errors.append(self.das_table.item(i,0).text()+' — '+str(exc));continue
+            if choice=='Automática':self.das_override.pop(report,None)
+            else:self.das_override[report]=choice
+        self.reclassify_das_tests(False)
+        if errors:QMessageBox.warning(self,'Conferências não liberadas','\n'.join(errors))
+
     def remove_das_rows(self):
         if not self.das_button.isEnabled() or self.busy:return
         indices=sorted({i.row() for i in self.das_table.selectedIndexes()},reverse=True)
@@ -528,6 +579,7 @@ class Window(QMainWindow):
         if QMessageBox.question(self,'Excluir da conferência',f'Remover {len(indices)} linha(s) da lista? Os PDFs originais serão preservados.',
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
         for i in indices:
+            self.das_override.pop(self.das_rows[i][0].split('\nPendência: ',1)[0],None)
             del self.das_rows[i]
             self.das_table.removeRow(i)
         self.das_output.setPlainText('\n\n'.join(r for r,_ in self.das_rows))
@@ -547,10 +599,12 @@ class Window(QMainWindow):
         keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
         values=[fields.get(k) for k in keys]
         status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
-        if status=='Pendente':
+        override=self.das_override.get(report)
+        if override in ('Pendente','Bloqueado'):status=override
+        if status=='Pendente' and not override=='Pendente':
             from bridge_job import eligible, AVAILABLE
             try:
-                c=eligible(report,test_mode=self.das_test.isChecked())
+                c=eligible(report,test_mode=self.das_test.isChecked() or override==AVAILABLE)
                 if not valid_cnpj(c['cnpj']):raise ValueError('CNPJ inválido')
                 status=AVAILABLE
             except Exception as exc:
@@ -563,6 +617,9 @@ class Window(QMainWindow):
             if col in (4,5) and values[3] is not None and values[4] is not None and Decimal(values[3])==Decimal(values[4]):
                 item.setBackground(QColor('#166534')); item.setForeground(QColor('#ffffff'))
                 item.setToolTip(value+' — '+status)
+            if col in (3,6) and values[col-1] is not None and Decimal(values[col-1])!=0:
+                item.setData(Qt.ItemDataRole.UserRole,'diff')
+                item.setBackground(QColor('#b4232d'));item.setForeground(QColor('#ffffff'))
             self.das_table.setItem(row,col,item)
         self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Disponível para envio de DAS','Divergência','Pendente','Bloqueado']]))
         for label,tile in self.das_metrics.items():tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
@@ -1224,3 +1281,4 @@ if __name__=='__main__':
     if not lock.tryLock(0):
         QMessageBox.information(None,'CCP Fiscal','O aplicativo já está aberto.'); sys.exit(0)
     w=Window(); w.show(); sys.exit(app.exec())
+

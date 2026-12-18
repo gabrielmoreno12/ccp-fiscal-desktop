@@ -353,7 +353,8 @@ function portalStep(j, phase, execute=false, expected=null) {
         if(u.origin===location.origin&&route.test(u.pathname)&&!u.username&&!u.password)urls.add(u.href);
       }catch{}
     }
-    if(urls.size!==1)return block('blocked');
+    if(urls.size>1)return block();
+    if(execute||!urls.size)return click(element,next,stage);
     return {captureUrl:[...urls][0],kind,next,stage};
   };
   const amended=header.declaracao==='retificadora'||/declaracao\s*:?\s*retificadora\b/.test(body);
@@ -371,7 +372,7 @@ function portalStep(j, phase, execute=false, expected=null) {
   const directAmendment=amended&&j.allowRectification===true&&
     ['rpa','amending'].includes(phase)&&periods.length>0&&competence&&
     /receita bruta total do periodo|receita bruta total|receitas no mercado interno/.test(body);
-  if(/retificadora/.test(body)&&(!amended||!j.allowRectification||(!j.rectifying&&!directAmendment)))return block('existing');
+  if(j.mode!=='documents-only'&&/retificadora/.test(body)&&(!amended||!j.allowRectification||(!j.rectifying&&!directAmendment)))return block('existing');
   if(phase==='success'){
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
     return documentLink(button(/^imprimir recibo$/),'receipt','files','confirmed');
@@ -554,11 +555,11 @@ async function runJob(){
   const initial=await native({action:'job-poll'});
   const j=initial.job;
   if(!j){await chrome.storage.local.remove('pilot');return false;}
-  if(j.mode!=='pgdas-v2'||j.annex!=='III'||j.regime!=='competencia'||j.factor!==false||
+  if(!['pgdas-v2','documents-only'].includes(j.mode)||j.annex!=='III'||j.regime!=='competencia'||j.factor!==false||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
      ![j.revenue,j.das].every(v=>/^\d+\.\d\d$/.test(v)&&v!=='0.00'))return true;
   const {pilot}=await chrome.storage.local.get('pilot');
-  let state=pilot?.id===j.id?pilot:{...j,phase:'start',tabId:null};
+  let state=pilot?.id===j.id?pilot:{...j,phase:j.mode==='documents-only'?'success':'start',rectifying:j.mode==='documents-only',tabId:null};
   const report=async(stage,extra={})=>{
     state={...state,...extra,stage};
     await chrome.storage.local.set({pilot:state});
@@ -605,6 +606,7 @@ async function runJob(){
     }
     const tab=await chrome.tabs.get(state.tabId).catch(()=>null);
     if(!tab||!tab.url?.startsWith('https://cav.receita.fazenda.gov.br/'))return report('identity');
+    if(j.mode==='documents-only'&&!['success','guide','guideSummary'].includes(state.phase))return report('blocked');
     const profile=['start','switch','verify'].includes(state.phase);
     if(tab.status==='complete'){
       if(!profile&&!await guard())return report('identity');
@@ -621,8 +623,16 @@ async function runJob(){
             await capturePdf(tab.id,documentId,r.captureUrl,r.kind,j.id);
             await report(r.stage,{phase:r.next,actionTime:Date.now()});
           }catch(e){
-            await chrome.storage.local.set({status:'Captura silenciosa indisponível. Confira o documento no e-CAC.'});
-            return report('unknown');
+            const phase=state.phase;
+            if(!['success','guideSummary'].includes(phase)||!await allowed()||!await guard())return report('unknown');
+            const active=await native({action:'job-poll'});
+            if(active.job?.id!==j.id)return true;
+            await report(r.stage,{phase:r.next,actionTime:Date.now()});
+            if(!active.docs?.includes(r.kind)){
+              await chrome.storage.local.set({status:'Captura direta indisponível. Usando botão oficial do portal.'});
+              const [fallback]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next).catch(()=>[]);
+              if(fallback&&fallback.result?.next!==r.next)return report('blocked');
+            }
           }
         }else if(r.navigate){
           await report(r.stage,{phase:r.next});
