@@ -73,7 +73,7 @@ STAGES = {'received','profile','period','revenue','activity','allocation','summa
 def lock_path(c):
     return root() / ('envio-'+c['cnpj']+'-'+c['period'].replace('/','-')+'.json')
 
-def eligible(report):
+def eligible(report, test_mode=False):
     from pgdas_assisted import candidate, History
     c = candidate(report)
     automatic_review(c)
@@ -81,14 +81,28 @@ def eligible(report):
     if 'Atividade mista:' in report or 'REVISÃO MANUAL OBRIGATÓRIA' in report or c['das']<=0:
         raise ValueError('Segregação ou DAS fora do escopo')
     old = History(root().parent/'pgdas_assisted.sqlite3').get(c)
-    if lock_path(c).exists() or old and old[2]:
+    if not test_mode and (lock_path(c).exists() or old and old[2]):
         raise ValueError('Envio já registrado ou aguardando confirmação')
     return c
 
-def dispatch(report):
-    c = eligible(report)
+def dispatch(report, test_mode=False, confirm_repeat=False):
+    c = eligible(report, test_mode=test_mode)
     if active():
         raise ValueError('Já existe um envio em andamento')
+    if test_mode:
+        # Recheck production eligibility. Releasing a previous attempt needs
+        # explicit confirmation for this company and competence.
+        try:
+            eligible(report)
+        except ValueError as exc:
+            if str(exc) != 'Envio já registrado ou aguardando confirmação':
+                raise
+            if not confirm_repeat:
+                raise ValueError('Confirme a repetição desta empresa antes de enviar')
+            previous=lock_path(c)
+            if previous.exists():
+                backup=previous.with_name(previous.stem+'-historico-'+uuid.uuid4().hex+'.json')
+                previous.rename(backup)
     job = dict(id=uuid.uuid4().hex, mode='pgdas-v2', cnpj=c['cnpj'], period=c['period'],
                regime='competencia', annex='III', factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),

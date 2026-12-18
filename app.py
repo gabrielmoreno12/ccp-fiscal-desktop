@@ -221,6 +221,11 @@ class Window(QMainWindow):
         heading.setObjectName('heading')
         layout.addWidget(heading)
         layout.addWidget(QLabel('Se já houver declaração, a Bridge fará uma retificação. A Bridge compara o DAS proposto com o total do e-CAC antes da transmissão automática.'))
+        test_notice=QLabel('Modo de testes ativo. Reenvios exigem confirmação individual.')
+        test_notice.setStyleSheet('color:#d97706;font-weight:bold')
+        test_notice.setVisible(self.das_test.isChecked())
+        layout.addWidget(test_notice)
+        self.das_test.toggled.connect(test_notice.setVisible)
         actions=QHBoxLayout()
         layout.addLayout(actions)
         refresh=QPushButton('Importar empresas disponíveis')
@@ -283,7 +288,8 @@ class Window(QMainWindow):
             for report,status in self.das_rows:
                 if status!=jobs.AVAILABLE:continue
                 c=candidate(report)
-                if not c or jobs.lock_path(c).exists():continue
+                if not c:continue
+                if not self.das_test.isChecked() and jobs.lock_path(c).exists():continue
                 if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):continue
                 i=len(rows)
                 rows.append(c)
@@ -302,7 +308,17 @@ class Window(QMainWindow):
                 from bridge_archive import destination
                 if not bridge_root.text():raise ValueError('Superpasta não localizada')
                 destination(c,bridge_root.text(),self.get_config()['folders'])
-                jobs.dispatch(c['report'])
+                testing=self.das_test.isChecked()
+                repeat=False
+                if testing:
+                    try:jobs.eligible(c['report'])
+                    except ValueError as exc:
+                        if str(exc)!='Envio já registrado ou aguardando confirmação':raise
+                        repeat=QMessageBox.question(self,'Confirmar reenvio de teste',
+                            'Esta empresa já tem uma tentativa registrada. Confira o e-CAC. O novo envio pode transmitir uma retificadora real. Deseja liberar esta tentativa?',
+                            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
+                        if not repeat:return
+                jobs.dispatch(c['report'],test_mode=testing,confirm_repeat=repeat)
                 table.item(table.currentRow(),5).setText('Enviado ao Bridge')
                 update()
             except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
@@ -413,10 +429,22 @@ class Window(QMainWindow):
         button.clicked.connect(self.audit_das)
         bottom=QHBoxLayout(); layout.addLayout(bottom)
         self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); self.das_online.setChecked(True); bottom.addWidget(self.das_online); bottom.addStretch()
+        self.das_test=QCheckBox('Modo de testes — permitir reimportar envios registrados')
+        self.das_test.setToolTip('Somente nesta sessão. Reenvios reais exigem confirmação individual.')
+        bottom.insertWidget(1,self.das_test)
+        self.das_test.toggled.connect(self.reclassify_das_tests)
         self.das_cancel=QPushButton('Cancelar'); self.das_cancel.setEnabled(False); bottom.addWidget(self.das_cancel); self.das_cancel.clicked.connect(lambda:self.das_control.cancel())
         status=QHBoxLayout(); layout.addLayout(status); status.addWidget(self.das_summary,1)
         self.das_progress=QProgressBar(); self.das_progress.setMaximumWidth(240); status.addWidget(self.das_progress)
         self.das_button=button; self.das_queue=queue.Queue(); self.das_timer=QTimer(self); self.das_timer.timeout.connect(self.poll_das); self.das_timer.start(150)
+    def reclassify_das_tests(self,enabled):
+        if not hasattr(self,'das_rows'):return
+        entries=[(report.split('\nPendência: ',1)[0],self.das_table.item(i,0).text())
+                 for i,(report,_) in enumerate(self.das_rows)]
+        self.das_rows.clear()
+        self.das_table.setRowCount(0)
+        for report,name in entries:self.add_das_row(report,name)
+
     def add_das_row(self,report,name):
         from decimal import Decimal
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
@@ -426,7 +454,7 @@ class Window(QMainWindow):
         if status=='Pendente':
             from bridge_job import eligible, AVAILABLE
             try:
-                c=eligible(report)
+                c=eligible(report,test_mode=self.das_test.isChecked())
                 if not valid_cnpj(c['cnpj']):raise ValueError('CNPJ inválido')
                 status=AVAILABLE
             except Exception as exc:

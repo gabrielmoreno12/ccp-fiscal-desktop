@@ -50,3 +50,23 @@ class JobTests(unittest.TestCase):
             self.assertNotEqual(next_job['id'],token)
             b.cancel()
             self.assertFalse(b.reserve(next_job['id'],'6.00'))
+
+    def test_test_mode_requires_individual_confirmation_and_preserves_history(self):
+        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'LOCALAPPDATA':d}):
+            report=self.report()
+            job=b.dispatch(report)
+            b.progress(job['id'],'summary','6.00')
+            self.assertTrue(b.reserve(job['id'],'6.00'))
+            b.cancel()
+            c=b.eligible(report,test_mode=True)
+            self.assertTrue(b.lock_path(c).exists())
+            with self.assertRaises(ValueError):b.dispatch(report,test_mode=True)
+            again=b.dispatch(report,test_mode=True,confirm_repeat=True)
+            self.assertFalse(b.lock_path(c).exists())
+            self.assertEqual(len(list(b.root().glob('*-historico-*.json'))),1)
+            b.progress(again['id'],'summary','6.00')
+            self.assertTrue(b.reserve(again['id'],'6.00'))
+            b.cancel()
+            with self.assertRaises(ValueError):b.eligible(report)
+            with self.assertRaises(ValueError):
+                b.eligible(report.replace('Receita NFS-e: 100','Receita NFS-e: 90'),test_mode=True)
