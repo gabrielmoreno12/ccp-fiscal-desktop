@@ -234,7 +234,8 @@ class Window(QMainWindow):
         send.setObjectName('primary')
         stop=QPushButton('Encerrar processo')
         recover=QPushButton('Recuperar documentos arquivados')
-        for button in (refresh,send,batch,stop,recover):actions.addWidget(button)
+        labels_button=QPushButton('Etiquetas e situações')
+        for button in (refresh,send,batch,stop,recover,labels_button):actions.addWidget(button)
         actions.addStretch()
         table=QTableWidget(0,6)
         table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
@@ -392,6 +393,10 @@ class Window(QMainWindow):
                     if recover_documents(c,bridge_root.text(),self.get_config()['folders']):count+=1
                 except (ValueError,OSError):errors+=1
             summary.setText(f'{count} par(es) de documentos recuperado(s); {errors} divergência(s). Nenhum envio realizado.')
+        def edit_labels():
+            from annotations_ui import edit_annotations
+            edit_annotations(self,self.das_rows)
+        labels_button.clicked.connect(edit_labels)
         recover.clicked.connect(recover_archives)
         send.clicked.connect(send_job)
         batch.clicked.connect(start_batch)

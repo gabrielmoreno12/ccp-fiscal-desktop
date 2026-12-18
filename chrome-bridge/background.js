@@ -339,6 +339,23 @@ function portalStep(j, phase, execute=false, expected=null) {
     const options=controls(re).filter(e=>!e.closest('nav,aside,.sidebar,.list-group'));
     return one(options)||one(options.filter(e=>e.matches?.('button,.btn,input[type=submit]')));
   };
+  const documentLink=(element,kind,next,stage)=>{
+    if(!element)return null;
+    const candidates=[element.getAttribute('href')||''];
+    const handler=element.getAttribute('onclick')||'';
+    for(const match of handler.matchAll(/['"]([^'"]+)['"]/g))candidates.push(match[1]);
+    const urls=new Set();
+    for(const raw of candidates){
+      if(!raw||/^(javascript:|#)/i.test(raw))continue;
+      try{
+        const u=new URL(raw,location.href);
+        const route=kind==='receipt'?/\/(?:recibo|imprimirrecibo)$/i:/\/(?:imprimirdas|visualizardas|das\/imprimir|das\/visualizar)$/i;
+        if(u.origin===location.origin&&route.test(u.pathname)&&!u.username&&!u.password)urls.add(u.href);
+      }catch{}
+    }
+    if(urls.size!==1)return block('blocked');
+    return {captureUrl:[...urls][0],kind,next,stage};
+  };
   const amended=header.declaracao==='retificadora'||/declaracao\s*:?\s*retificadora\b/.test(body);
   const original=header.declaracao==='original'||/declaracao\s*:?\s*original\b/.test(body);
   const competence=header.regime==='competencia'||/regime( de apuracao)?\s*:?\s*(de )?competencia\b/.test(body);
@@ -357,7 +374,7 @@ function portalStep(j, phase, execute=false, expected=null) {
   if(/retificadora/.test(body)&&(!amended||!j.allowRectification||(!j.rectifying&&!directAmendment)))return block('existing');
   if(phase==='success'){
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
-    return click(button(/^imprimir recibo$/),'files','confirmed');
+    return documentLink(button(/^imprimir recibo$/),'receipt','files','confirmed');
   }
   if(phase==='guide'){
     if(/declaracao transmitida com sucesso/.test(body)&&periods.length)
@@ -368,7 +385,7 @@ function portalStep(j, phase, execute=false, expected=null) {
     if(!/geracao de das/.test(body))return null;
     const principal=body.match(/principal:\s*([\d.,]+)/);
     if(!principal||cash(principal[1])!==j.das)return block('divergent');
-    return click(button(/^gerar das$/),'downloadGuide','documents');
+    return documentLink(button(/^gerar das$/),'guide','downloadGuide','documents');
   }
   if(phase==='downloadGuide')return null;
   if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
@@ -499,6 +516,40 @@ async function openMonitor(){
     await chrome.windows.update(existing.windowId,{focused:true});
   }else await chrome.windows.create({url,type:'popup',width:1250,height:800});
 }
+// Fetch within the authenticated portal tab. No navigation, print dialog or
+// browser download is initiated. The native host stages bounded chunks locally.
+async function capturePdf(tabId,documentId,url,kind,jobId){
+  const [result]=await chrome.scripting.executeScript({
+    target:{tabId,documentIds:[documentId]},world:'MAIN',
+    func:async (url)=>{
+      const u=new URL(url);
+      if(u.origin!==location.origin)return null;
+      const response=await fetch(u.href,{credentials:'include',redirect:'error',cache:'no-store'});
+      if(!response.ok||new URL(response.url).origin!==location.origin)return null;
+      const reader=response.body.getReader(),parts=[];let size=0;
+      while(true){
+        const {done,value}=await reader.read();if(done)break;
+        size+=value.length;if(size>30*1024*1024){await reader.cancel();return null;}parts.push(value);
+      }
+      const bytes=new Uint8Array(size);let offset=0;
+      for(const part of parts){bytes.set(part,offset);offset+=part.length;}
+      if(String.fromCharCode(...bytes.slice(0,5))!=='%PDF-')return null;
+      let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      return btoa(binary);
+    },args:[url]
+  });
+  const encoded=result?.result;
+  if(typeof encoded!=='string'||!encoded.length)throw Error('Portal não retornou PDF autenticado');
+  const bytes=atob(encoded);
+  await native({action:'pdf-abort',id:jobId,kind});
+  try{
+    for(let offset=0;offset<bytes.length;offset+=24576){
+      const reply=await native({action:'pdf-chunk',id:jobId,kind,offset,data:btoa(bytes.slice(offset,offset+24576))});
+      if(!reply?.ok)throw Error('Falha ao gravar bloco local');
+    }
+    if(!(await native({action:'pdf-finish',id:jobId,kind}))?.ok)throw Error('Falha ao finalizar PDF');
+  }catch(e){await native({action:'pdf-abort',id:jobId,kind}).catch(()=>{});throw e;}
+}
 async function runJob(){
   const initial=await native({action:'job-poll'});
   const j=initial.job;
@@ -564,7 +615,16 @@ async function runJob(){
         const {result:r,documentId}=found[0];
         if(r.error)return report(r.error,{total:r.total});
         if(!await allowed())return true;
-        if(r.navigate){
+        if(r.captureUrl){
+          try{
+            if(!await allowed()||!await guard())return report('identity');
+            await capturePdf(tab.id,documentId,r.captureUrl,r.kind,j.id);
+            await report(r.stage,{phase:r.next,actionTime:Date.now()});
+          }catch(e){
+            await chrome.storage.local.set({status:'Captura silenciosa indisponível. Confira o documento no e-CAC.'});
+            return report('unknown');
+          }
+        }else if(r.navigate){
           await report(r.stage,{phase:r.next});
           await chrome.tabs.update(tab.id,{url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx?id=10009&origem=menu'});
         }else{

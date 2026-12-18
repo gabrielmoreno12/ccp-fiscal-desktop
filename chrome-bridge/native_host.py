@@ -6,6 +6,35 @@ import bridge_job
 import bridge_monitor
 
 def handle(msg):
+    if isinstance(msg,dict) and msg.get('action') in ('pdf-chunk','pdf-finish','pdf-abort'):
+        import base64, re
+        job=bridge_job.active()
+        kind=msg.get('kind')
+        if not job or msg.get('id')!=job['id'] or not re.fullmatch(r'[a-f0-9]{32}',job['id']) or kind not in ('receipt','guide') or not bridge_job.lock_path(job).exists():
+            raise ValueError('Pacote inválido')
+        folder=bridge_control.root().parent/'bridge-staging'
+        folder.mkdir(parents=True,exist_ok=True)
+        path=folder/(job['id']+'-'+kind+'.pdf')
+        if msg['action']=='pdf-abort':
+            path.unlink(missing_ok=True);return {'ok':True}
+        if msg['action']=='pdf-chunk':
+            chunk=base64.b64decode(msg['data'],validate=True)
+            offset=msg['offset']
+            size=path.stat().st_size if path.exists() else 0
+            if not chunk or len(chunk)>24576 or offset!=size or size+len(chunk)>30*1024*1024:raise ValueError('Bloco inválido')
+            with path.open('ab') as f:f.write(chunk)
+            return {'ok':True}
+        if not path.is_file() or not path.read_bytes()[:5]==b'%PDF-':raise ValueError('PDF inválido')
+        inbox=bridge_control.root().parent/'bridge-inbox'
+        inbox.mkdir(parents=True,exist_ok=True)
+        target=inbox/(uuid.uuid4().hex+'.json')
+        tmp=target.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'path':str(path),'job':job['id']}),encoding='utf-8')
+        tmp.replace(target)
+        return {'ok':True}
+    if isinstance(msg,dict) and msg.get('action')=='annotate':
+        bridge_monitor.annotate(msg.get('id'),msg.get('label',''),msg.get('state'))
+        return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='verify-copy':
         import hashlib
         p=Path(msg.get('path',''))
@@ -29,7 +58,7 @@ def handle(msg):
         return {'ok':bridge_job.reserve(msg.get('id'),msg.get('total'))}
     if isinstance(msg,dict) and msg.get('action')=='monitor':
         j=bridge_job.active()
-        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':bridge_monitor.documents()}
+        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':bridge_monitor.documents(),'annotations':bridge_monitor.annotations()}
     if isinstance(msg,dict) and msg.get('action')=='job-poll':
         j=bridge_job.active()
         docs=[]

@@ -1,11 +1,11 @@
 const el=id=>document.getElementById(id);
 const labels={received:'Recebido',waiting:'Aguardando aba do e-CAC',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação',confirmed:'Transmissão confirmada',documents:'Aguardando PDFs',complete:'Guia e recibo arquivados',blocked:'Tela não reconhecida',existing:'Tentativa anterior',identity:'Dados incompatíveis',payroll:'Folha inesperada',divergent:'DAS divergente',unknown:'Resultado incerto',paused:'Pausado',cancelled:'Encerrado'};
 let snapshot=null,busy=false,view='Visão geral',selected=null,annotations={};
-chrome.storage.local.get('annotations').then(v=>{annotations=v.annotations||{};if(snapshot)render();});
 const views=['Visão geral','Empresas','Processamento','Concluídas','Pendências','Diagnóstico','Configurações'];
 const stamp=t=>t?new Date(t*1000).toLocaleString('pt-BR'):'—';
 const money=s=>Number(s).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;}
+const annotationKey=d=>d.cnpj+'|'+d.period;
 function nav(){
  el('nav').replaceChildren(...views.map(v=>{const b=node('button',v,view===v?'active':'');b.onclick=()=>{view=v;el('filter').value='';el('search').value='';render();};return b;}));
 }
@@ -46,7 +46,7 @@ function rows(list){
    const company=node('td',d.companyName||d.cnpj);if(d.companyName)company.append(node('small',d.cnpj));
    tr.append(company,node('td',d.period),node('td',money(d.das)),docCell(d,'receipt'),docCell(d,'guide'));
    let td=node('td');td.append(node('span',d.status,'pill '+(d.status==='Concluído'?'good':'warn')));
-   const note=annotations[d.id];if(note?.state&&note.state!=='Automática')td.append(node('small',note.state));
+   const note=annotations[annotationKey(d)]||annotations[d.id];if(note?.state&&note.state!=='Automática')td.append(node('small',note.state));
    if(note?.label)td.append(node('small',note.label));tr.append(td);
    tr.onclick=()=>{selected=d.id;render();};return tr;
  }));
@@ -61,12 +61,17 @@ function details(list){
  const tag=node('input');tag.placeholder='Etiqueta ou observação';tag.value=d.tag||'';
  const state=node('select');
  for(const value of ['Automática','Em revisão','Refazer','Arquivado']){const o=node('option',value);state.append(o);}
- state.value=annotations[d.id]?.state||'Automática';
- tag.value=annotations[d.id]?.label||'';
+ const note=annotations[annotationKey(d)]||annotations[d.id];
+ state.value=note?.state||'Automática';
+ tag.value=note?.label||'';
  const save=node('button','Salvar etiqueta e situação');
- save.onclick=async()=>{annotations[d.id]={label:tag.value.slice(0,120),state:state.value};await chrome.storage.local.set({annotations});render();};
+ save.onclick=async()=>{try{
+   const r=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'annotate',id:annotationKey(d),label:tag.value,state:state.value});
+   if(!r?.ok)throw Error('Não foi possível salvar. Atualize o Desktop.');
+   annotations[annotationKey(d)]={label:tag.value,state:state.value};render();
+ }catch(e){el('connection').textContent=e.message;}};
  box.append(node('p','Organização local'),tag,state,save);
- if(annotations[d.id])box.append(node('p','Etiqueta: '+(annotations[d.id].label||'—')+' · '+annotations[d.id].state));
+ if(note)box.append(node('p','Etiqueta: '+(note.label||'—')+' · '+note.state));
  for(const [kind,label] of [['receipt','Recibo PGDAS'],['guide','Guia DAS']]){
    const f=d.files?.[kind];box.append(node('p',label+' · '+(f?.available?'Arquivado':f?'Arquivo ausente':'Aguardando')));
    if(f)box.append(node('small',f.path));
@@ -98,7 +103,7 @@ async function refresh(){
  try{
  const v=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'monitor'});
  if(!Array.isArray(v?.events)||!Array.isArray(v?.pending))throw Error('Atualize o Desktop para a versão compatível');
- snapshot=v;el('connection').textContent=Array.isArray(v.documents)?'Receptor conectado · '+new Date().toLocaleTimeString('pt-BR'):'Atualize o Desktop para listar documentos arquivados';
+ snapshot=v;annotations=v.annotations||{};el('connection').textContent=Array.isArray(v.documents)?'Receptor conectado · '+new Date().toLocaleTimeString('pt-BR'):'Atualize o Desktop para listar documentos arquivados';
  await render();
  }catch(e){el('connection').textContent='Falha de consulta · '+String(e.message||e)+' · Dados podem estar desatualizados';el('pause').disabled=el('resume').disabled=el('stop').disabled=true;}
  finally{busy=false;}

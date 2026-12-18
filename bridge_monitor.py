@@ -8,9 +8,22 @@ def connect():
     db=sqlite3.connect(root()/'monitor.sqlite3',timeout=3)
     db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
+    db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
     if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
         db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
     return db
+
+def annotations():
+    with closing(connect()) as db:
+        return {job:dict(label=label,state=state) for job,label,state in db.execute('SELECT job,label,state FROM annotations')}
+
+def annotate(job,label,state):
+    import re
+    if not isinstance(job,str) or not (re.fullmatch(r'[a-f0-9]{32}',job) or re.fullmatch(r'\d{14}\|(?:0[1-9]|1[0-2])/\d{4}',job)):
+        raise ValueError('Registro inválido')
+    if state not in ('Automática','Em revisão','Refazer','Arquivado'):raise ValueError('Situação inválida')
+    with closing(connect()) as db, db:
+        db.execute('INSERT OR REPLACE INTO annotations VALUES (?,?,?)',(job,str(label)[:120],state))
 
 def record_document(job,kind,path):
     if kind not in ('receipt','guide'):raise ValueError('Tipo inválido')
