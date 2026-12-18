@@ -28,3 +28,13 @@ class AssistedTests(unittest.TestCase):
             with self.assertRaises(ValueError):h.save(c,Decimal('505.00'),True)
             h.save(c,Decimal('504.00'),True)
             with self.assertRaises(ValueError):h.save(c,Decimal('504.00'))
+
+    def test_database_released_after_exception(self):
+        with TemporaryDirectory() as d:
+            path=Path(d)/'test.sqlite'
+            h=History(path); c=candidate(REPORT)
+            h.save(c,Decimal('504.00'),True)
+            with self.assertRaises(ValueError):h.save(c,Decimal('504.00'))
+            self.assertEqual(h.get(c)[2],1)
+            path.unlink()
+            self.assertFalse(path.exists())
