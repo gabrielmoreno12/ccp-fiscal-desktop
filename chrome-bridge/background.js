@@ -1,12 +1,34 @@
+const revenueOrigin=s=>{try {
+  const u=new URL(s);
+  return u.protocol==='https:'&&/(^|\.)receita\.(fazenda|economia|federal)\.gov\.br$/.test(u.hostname);
+}catch{return false;}};
+const fiscalPdf=item=>item&&[item.url,item.finalUrl,item.referrer].some(revenueOrigin)&&
+  (/\.pdf$/i.test(item.filename)||/^application\/pdf(?:;|$)/i.test(item.mime||''));
+const downloadFor=(p,item)=>p&&['downloadGuide','files'].includes(p.phase)&&!stopped.has(p.stage)&&
+  Number.isFinite(Date.parse(item.startTime))&&Date.parse(item.startTime)>=p.actionTime&&
+  Date.parse(item.startTime)<p.expires*1000;
+// Some responses provide a PDF MIME type without a .pdf suffix. Preserve
+// the server's ordinary filename whenever possible, and let the Desktop
+// validate and name the final document from its contents.
+chrome.downloads.onDeterminingFilename.addListener((item,suggest)=>{
+  if(!fiscalPdf(item)||/\.pdf$/i.test(item.filename)){suggest();return;}
+  chrome.storage.local.get(['enabled','pilot','pilotCancelled']).then(({enabled=true,pilot,pilotCancelled})=>{
+    if(enabled&&downloadFor(pilot,item)&&pilot.id!==pilotCancelled)
+      suggest({filename:'CCP_PGDAS_'+pilot.id+'_'+(pilot.phase==='downloadGuide'?'DAS':'RECIBO')+'.pdf',conflictAction:'uniquify'});
+    else suggest();
+  }).catch(()=>suggest());
+  return true;
+});
 chrome.downloads.onChanged.addListener(async delta => {
   if(delta.state?.current !== 'complete') return;
   const [item] = await chrome.downloads.search({id:delta.id});
   if(!item || !/\.pdf$/i.test(item.filename)) return;
-  const trusted = [item.url,item.finalUrl,item.referrer].some(s=>{try {const u=new URL(s);return u.protocol==='https:' && /(^|\.)receita\.fazenda\.gov\.br$|(^|\.)receita\.economia\.gov\.br$|(^|\.)receita\.federal\.gov\.br$/.test(u.hostname)}catch{return false}});
-  if(!trusted) return;
-  const {enabled=true,pilot}=await chrome.storage.local.get(['enabled','pilot']); if(!enabled)return;
-  const id=pilot&&['downloadGuide','files'].includes(pilot.phase)&&
-    Date.parse(item.startTime)>=pilot.actionTime?pilot.id:null;
+  if(!fiscalPdf(item))return;
+  const {enabled=true,pilot,pilotCancelled}=await chrome.storage.local.get(['enabled','pilot','pilotCancelled']); if(!enabled)return;
+  // Do not link downloads from a previous company or an abandoned attempt
+  // to a new job. Manual capture remains available with no active job.
+  const id=downloadFor(pilot,item)&&pilot.id!==pilotCancelled?pilot.id:null;
+  if(pilot&&!id)return;
   chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'download',id,path:item.filename},async response=>{
     const error=chrome.runtime.lastError?.message;
     await chrome.storage.local.set({status:error||response?.message||'Sem resposta do componente local'});
@@ -270,13 +292,21 @@ function portalStep(j, phase, execute=false, expected=null) {
     return one(options)||one(options.filter(e=>e.matches?.('button,.btn,input[type=submit]')));
   };
   const amended=header.declaracao==='retificadora'||/declaracao\s*:?\s*retificadora\b/.test(body);
+  const original=header.declaracao==='original'||/declaracao\s*:?\s*original\b/.test(body);
+  const competence=header.regime==='competencia'||/regime( de apuracao)?\s*:?\s*(de )?competencia\b/.test(body);
   if(/deseja retificar a declaracao anterior/.test(body)){
     if(phase==='amending')return null;
-    if(phase!=='rpa'||!j.allowRectification||
+    if(phase!=='rpa'||!j.allowRectification||!periods.length||!competence||
        !body.includes('ja existe uma declaracao transmitida para este pa'))return block('existing');
     return click(button(/^sim$/),'amending','period');
   }
-  if(/retificadora/.test(body)&&(!amended||!j.rectifying))return block('existing');
+  // A previously authorized retification can open RPA directly, with no visible
+  // confirmation (or after the operator has already clicked Sim). Require
+  // the verified matrix, exact PA and regime before adopting that state.
+  const directAmendment=amended&&j.allowRectification===true&&
+    ['rpa','amending'].includes(phase)&&periods.length>0&&competence&&
+    /receita bruta total do periodo|receita bruta total|receitas no mercado interno/.test(body);
+  if(/retificadora/.test(body)&&(!amended||!j.allowRectification||(!j.rectifying&&!directAmendment)))return block('existing');
   if(phase==='success'){
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
     return click(button(/^gerar das$/),'guide','confirmed');
@@ -298,9 +328,7 @@ function portalStep(j, phase, execute=false, expected=null) {
     return {next:'receipt',stage:'documents'};
   }
   if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
-  const original=header.declaracao==='original'||/declaracao\s*:?\s*original\b/.test(body);
-  const competence=header.regime==='competencia'||/regime( de apuracao)?\s*:?\s*(de )?competencia\b/.test(body);
-  if(!periods.length||!competence||!(j.rectifying?amended:original))return null;
+  if(!periods.length||!competence||!((j.rectifying||directAmendment)?amended:original))return null;
   if(j.factor!==false)return block();
   const canFill=e=>empty(e)||cash(e.value)===j.revenue||(amended&&cash(e.value)!==null);
   const save=one(controls(/^salvar$/));
@@ -309,35 +337,52 @@ function portalStep(j, phase, execute=false, expected=null) {
     const named=re=>one(fields.filter(e=>re.test(label(e))||container(e,re)));
     const domestic=named(/mercado interno/),foreign=named(/mercado externo/);
     if(fields.length!==2||!domestic||!foreign||domestic===foreign||!canFill(domestic)||!empty(foreign))return null;
-    return click(save,'activities','revenue',()=>putRevenue(domestic)&&put(foreign,'0,00',v=>cash(v)==='0.00')&&cash(domestic.value)===j.revenue);
+    const result=click(save,'activities','revenue',()=>putRevenue(domestic)&&put(foreign,'0,00',v=>cash(v)==='0.00')&&cash(domestic.value)===j.revenue);
+    return result&&amended&&!result.error?{...result,rectifying:true}:result;
   }
   const activity=/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
   const matchesActivity=s=>activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
   if(['activities','expand','selected'].includes(phase)){
     // PGDAS renders activity checkboxes as hidden inputs or icon links.
-    const rows=list('a,label,[role=checkbox],tr,li,div').filter(e=>{
+    const rows=list('a,label,[role=checkbox],tr,li,div,span').filter(e=>{
       const s=norm(e.innerText);
-      return s.length<230&&matchesActivity(s)&&!Array.from(e.children||[]).some(c=>norm(c.innerText)===s);
+      return s.length<270&&matchesActivity(s);
     });
-    const target=one(rows);
+    // Bootstrap can render the same activity as a DIV > A > SPAN and a
+    // hidden checkbox. Collapse nested candidates, not distinct activities.
+    const target=one(rows.filter(e=>!rows.some(child=>child!==e&&e.contains?.(child))));
     if(target){
       let row=target;
       for(let p=target.parentElement;p&&p!==document.body;p=p.parentElement){
-        if(!matchesActivity(norm(p.innerText))||norm(p.innerText).length>240)break;
-        if(p.querySelector('input[type=checkbox]')||p.getAttribute('aria-checked')!==null||/list-group-item|activity-row/.test(p.className||'')){row=p;break;}
+        if(norm(p.innerText)!==norm(target.innerText))break;
+        row=p;
       }
       const input=row.querySelector('input[type=checkbox]');
-      const checked=!!input?.checked||row.getAttribute('aria-checked')==='true'||
-        !!row.querySelector('.glyphicon-check,.fa-check-square,.fa-check-square-o')||
+      const marked='.glyphicon-check,.fa-check-square,.fa-check-square-o,[aria-checked=true]';
+      const unmarked='.glyphicon-unchecked,.fa-square,.fa-square-o,[aria-checked=false]';
+      const checked=input?input.checked:row.getAttribute('aria-checked')==='true'||row.matches(marked)||!!row.querySelector(marked)||
         /(?:^|\s)(?:list-group-item-success|active|selected|checked)(?:\s|$)/.test(String(row.className));
-      const other=[...document.querySelectorAll('input[type=checkbox]:checked')].filter(e=>!row.contains(e)&&e!==input);
-      if(other.some(e=>e.getClientRects().length))return block();
-      if(checked){
+      const unchecked=input?!input.checked:row.getAttribute('aria-checked')==='false'||row.matches(unmarked)||!!row.querySelector(unmarked);
+      if([...document.querySelectorAll('input[type=checkbox]:checked')].some(e=>!row.contains(e)&&e!==input))return block();
+      // Custom checkbox icons are also used by PGDAS. Ignore decorative
+      // sidebar icons, but stop on any other selected economic activity.
+      for(const icon of list(marked)){
+        if(row.contains(icon)||icon.contains(row)||icon.closest('nav,aside,.sidebar'))continue;
+        for(let p=icon.parentElement;p&&p!==document.body;p=p.parentElement){
+          const s=norm(p.innerText);
+          if(!s)continue;
+          if(s.length>270)break;
+          if(/^(revenda|venda|locacao|prestacao|servicos|atividades|sujeitos|nao sujeitos|escritorios)\b/.test(s))return block();
+          break;
+        }
+      }
+      if(checked&&!unchecked){
         const saveButton=one(controls(/^salvar$/).filter(e=>!e.closest('nav,aside,.sidebar,.list-group')));
         return click(saveButton,'allocation','activity');
       }
+      if(!unchecked||checked)return null;
       if(phase==='selected')return null;
-      const action=target.closest('a,button,label,[role=checkbox]')||row.querySelector('a,[role=checkbox]')||target;
+      const action=target.closest('a,button,label,[role=checkbox]')||row.querySelector('a,button,label,[role=checkbox]')||(input&&visible(input)?input:null)||row;
       return click(action,'selected','activity');
     }
     const boxes=list('input[type=checkbox]');
@@ -484,7 +529,7 @@ async function runJob(){
             if(!(await native({action:'reserve',id:j.id,total:r.total}))?.ok)return report('existing');
           }
           // Persist the next step before a navigation can interrupt the script.
-          await report(r.stage,{phase:r.next,actionTime:Date.now()});
+          await report(r.stage,{phase:r.next,actionTime:Date.now(),rectifying:state.rectifying===true||r.rectifying===true||r.next==='amending'});
           if(!await allowed())return true;
           if(!profile&&!await guard())return report('identity');
           if((await native({action:'job-poll'})).job?.id!==j.id)return true;
@@ -492,7 +537,6 @@ async function runJob(){
           const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next).catch(()=>[]);
           if(done?.result?.error)return report(done.result.error);
           if(done&&done.result?.next!==r.next)return report('blocked');
-          if(r.next==='amending')await report('period',{rectifying:true});
         }
         tries=0;
       }
@@ -504,16 +548,29 @@ async function runJob(){
 }
 
 // Some portal buttons open a PDF viewer instead of starting a download.
-chrome.tabs.onUpdated.addListener(async(id,change,tab)=>{
-  if(!change.url||!tab.openerTabId)return;
+// Only newly opened, official document-view routes may be downloaded,
+// never payment links or arbitrary pages. Deduplicate creation/update events.
+const capturedViewers=new Set();
+async function captureViewer(tab,url){
+  if(!url||!tab.openerTabId)return;
   const {pilot:p,enabled=true,pilotCancelled}=await chrome.storage.local.get(['pilot','enabled','pilotCancelled']);
   if(!enabled||!p||p.tabId!==tab.openerTabId||p.id===pilotCancelled||stopped.has(p.stage)||
-     Date.now()-p.actionTime>30000||!['receipt','guide','downloadGuide','files'].includes(p.phase))return;
-  const u=new URL(change.url);
-  if(u.protocol!=='https:'||!u.hostname.endsWith('.receita.fazenda.gov.br')||
-     !/recibo|\.pdf$|imprimirDas|visualizarDas/i.test(u.pathname))return;
+     Date.now()-p.actionTime>60000||!['downloadGuide','files'].includes(p.phase))return;
+  let u;try{u=new URL(url);}catch{return;}
+  if(!revenueOrigin(u.href)||/pagar|pagamento|pix|transmitir/i.test(u.pathname))return;
+  const path=u.pathname.toLowerCase();
+  if(!(/\.pdf$/.test(path)||(/pgdasd2018/.test(path)&&
+    (p.phase==='files'?/recibo|imprimirrecibo/.test(path):/imprimirdas|visualizardas|\/das\/imprimir|\/das\/visualizar/.test(path)))))return;
+  const key=p.id+':'+p.phase+':'+tab.id+':'+u.href;
+  if(capturedViewers.has(key))return;
+  capturedViewers.add(key);
   if((await native({action:'job-poll'})).job?.id!==p.id)return;
-  await chrome.downloads.download({url:u.href,saveAs:false,conflictAction:'uniquify'});
+  const extension='CCP_PGDAS_'+p.id+'_'+(p.phase==='files'?'RECIBO':'DAS')+'.pdf';
+  await chrome.downloads.download({url:u.href,filename:extension,saveAs:false,conflictAction:'uniquify'});
+}
+chrome.tabs.onCreated.addListener(tab=>captureViewer(tab,tab.url||tab.pendingUrl).catch(()=>{}));
+chrome.tabs.onUpdated.addListener((id,change,tab)=>{
+  if(change.url||change.status==='complete')captureViewer(tab,change.url||tab.url).catch(()=>{});
 });
 
 // Keep a single native channel while enabled. Alarms still recover a disconnected host.

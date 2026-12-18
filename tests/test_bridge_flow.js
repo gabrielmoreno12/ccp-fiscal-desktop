@@ -26,14 +26,17 @@ function fixture(){
     if(s.startsWith('a,button'))return this.buttons;
     if(s.startsWith('input:not'))return this.inputs;
     if(s==='input[type=checkbox]')return this.boxes;
+    if(s==='input[type=checkbox]:checked')return this.boxes.filter(b=>b.checked);
+    if(s==='a,label,[role=checkbox],tr,li,div,span')return this.activities||[];
+    if(s==='.glyphicon-check,.fa-check-square,.fa-check-square-o,[aria-checked=true]')return this.icons||[];
     return [];
   }};
   const page=(body,buttons=[],inputs=[],boxes=[],tables=[tax,revenue])=>Object.assign(document,{
-    body:element(body),buttons:buttons.map(x=>element(x)),inputs,boxes,tables});
+    body:element(body),buttons:buttons.map(x=>typeof x==='string'?element(x):x),inputs,boxes,tables,activities:[],icons:[]});
   const context={document,Event,HTMLInputElement:Input,getComputedStyle:()=>({visibility:'visible'}),
     location:new URL('https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx'),window:1,top:1};
   const step=vm.runInNewContext('('+code.slice(code.indexOf('function portalStep'),code.indexOf('const hostName'))+')',context);
-  return {page,step,clicks,tax,revenue,Input,element};
+  return {page,step,clicks,tax,revenue,Input,element,table,document};
 }
 test('Procurador, competência, receita nacional sem ISS retido, transmissão e documentos',()=>{
   const {page,step,clicks,Input,element}=fixture();
@@ -83,7 +86,9 @@ test('Retificação explícita, receita anterior, folha opcional e valores fixos
   const a=new Input('Receitas no mercado interno'),b=new Input('Receitas no mercado externo');
   a.value='900,00'; b.value='0,00';
   page(h+'Receita bruta total',['Salvar'],[a,b]);
-  assert.equal(step(j,'amending',true).error,'existing');
+  // RPA may already be marked Retificadora without the Bridge seeing the
+  // prompt. This is allowed only after the verified period and profile.
+  assert.equal(step(j,'amending').rectifying,true);
   j.rectifying=true;
   assert.equal(step(j,'amending',true).next,'activities');
   assert.equal(a.value,'1000,00');
@@ -101,6 +106,63 @@ test('Retificação explícita, receita anterior, folha opcional e valores fixos
   assert.equal(step(j,'calculated',true).next,'success');
   assert.deepEqual(clicks,['Sim','Salvar','Calcular','Calcular','Transmitir']);
 });
+test('Diagnóstico RPA: cabeçalho horizontal Retificadora, sem modal e com campos preenchidos',()=>{
+  const {page,step,Input,table,clicks}=fixture();
+  const labels=['CNPJ da Matriz','Nome Empresarial','Início de Atividade','Declaração','Período de Apuração','Regime'];
+  const data=['12.345.678/0001-99','Empresa Fictícia','01/01/2020','Retificadora','11/2026','Competência'];
+  const body=labels.join(' ')+' '+data.join(' ')+' Receita Bruta Total do Período de Apuração Receitas no mercado interno Receitas no mercado externo';
+  const a=new Input('Receitas no mercado interno'),b=new Input('Receitas no mercado externo');
+  a.value='900,00';b.value='0,00';
+  const j={...job,allowRectification:true};
+  page(body,['Salvar'],[a,b],[],[table('Identificação',labels,data)]);
+  assert.equal(step(job,'rpa',true).error,'existing');
+  assert.equal(step(j,'rpa',false).rectifying,true);
+  assert.equal(clicks.length,0);
+  const result=step(j,'rpa',true,'activities');
+  assert.equal(result.next,'activities');assert.equal(result.rectifying,true);
+  assert.equal(a.value,'1000,00');assert.equal(b.value,'0,00');
+  for(const wrong of [{cnpj:'99999999000199'},{period:'10/2026'}]){
+    assert.equal(step({...j,...wrong},'rpa',true).error,'identity');
+  }
+  assert.equal(step(j,'summary',true).error,'existing');
+  assert.deepEqual(clicks,['Salvar']);
+});
+test('Atividade em DIV, A e SPAN, pré-selecionada na retificadora, não é desmarcada',()=>{
+  const {page,step,element,document,clicks}=fixture();
+  const j={...job,allowRectification:true,rectifying:true};
+  const h=header.replace('Original','Retificadora');
+  const text=activity+' do estabelecimento';
+  const icon=element('',{matches:()=>true});
+  let selected=true;
+  const span=element(text,{contains:e=>e===span});
+  const anchor=element(text,{contains:e=>[anchor,span,icon].includes(e),click(){clicks.push('atividade');selected=!selected;}});
+  const row=element(text,{
+    className:'list-group-item',
+    contains:e=>[row,anchor,span,icon].includes(e),
+    matches:()=>false,
+    querySelector:s=>s==='input[type=checkbox]'?null:s.includes('glyphicon-check')&&selected?icon:s.includes('glyphicon-unchecked')&&!selected?icon:s.includes('a,button')?anchor:null
+  });
+  span.parentElement=anchor;anchor.parentElement=row;span.closest=()=>anchor;
+  icon.parentElement=anchor;
+  page(h+'Atividades Econômicas com Receita no Período de Apuração',['Salvar']);
+  document.activities=[row,anchor,span];
+  assert.equal(step(j,'activities',true).next,'allocation');
+  assert.deepEqual(clicks,['Salvar']);assert.ok(selected);
+  selected=false;
+  assert.equal(step(j,'activities',true).next,'selected');
+  assert.equal(step(j,'selected',true).next,'allocation');
+  assert.deepEqual(clicks,['Salvar','atividade','Salvar']);
+});
+test('Gerar DAS do conteúdo tem prioridade sobre a opção homônima do menu',()=>{
+  const {page,step,element,clicks}=fixture();
+  const menu=element('Gerar DAS',{matches:()=>false});
+  const action=element('Gerar DAS',{matches:()=>true});
+  page(header+'Declaração transmitida com sucesso!',[menu,action]);
+  assert.equal(step(job,'success',true).next,'guide');
+  page(header+'Geração de DAS Principal: 60,00',[menu,action,'Pagar Online']);
+  assert.equal(step(job,'guide',true).next,'downloadGuide');
+  assert.deepEqual(clicks,['Gerar DAS','Gerar DAS']);
+});
 test('Guia de outro CNPJ não é gerada',()=>{
   const {page,step,clicks}=fixture();
   page(header.replace('12.345','99.999')+'Geração de DAS Principal: 60,00',['Gerar DAS']);
@@ -112,4 +174,118 @@ test('Mudança da página entre leitura e ação não dispensa a reserva',()=>{
   page(summary,['Transmitir']);
   assert.equal(step(job,'summary',true,'salary').error,'blocked');
   assert.deepEqual(clicks,[]);
+});
+
+function runtimeFixture({divergent=false}={}){
+  const j={...job,allowRectification:true};
+  const f=fixture(),{page,step,Input,element}=f;
+  const h=header.replace('Original','Retificadora');
+  const stored={enabled:true,pilot:{...j,phase:'rpa',stage:'period',tabId:1}};
+  const docs=[],events=[],downloads=[],listeners={};
+  const event=name=>({addListener(fn){(listeners[name]??=[]).push(fn);}});
+  const status={stage:'period'};
+  let reserved=false;
+  function select(phase){
+    const a=new Input('Receitas no mercado interno'),b=new Input('Receitas no mercado externo');
+    a.value='900,00';b.value='0,00';
+    switch(phase){
+      case 'rpa':page(h+'Receita Bruta Total do Período de Apuração',['Salvar'],[a,b]);break;
+      case 'activities':{const box=new Input(activity);box.checked=true;page(h+activity,['Salvar'],[],[box]);break;}
+      case 'allocation':page(h+'Prestação de Serviços, exceto para o exterior > '+activity+' Receita (R$)',['Salvar'],[new Input('')]);break;
+      case 'summary':
+        if(divergent)f.tax.rows[1].cells[2].innerText='60,01';
+        page(h+'Resumo da declaração no Simples Nacional',['Transmitir']);break;
+      case 'success':case 'receipt':page(h+'Declaração transmitida com sucesso!',['Gerar DAS','Imprimir Recibo']);break;
+      case 'guide':page(h+'Geração de DAS Principal: 60,00',['Gerar DAS']);break;
+      case 'downloadGuide':page(h+'Declaração transmitida com sucesso!',['Imprimir Recibo']);break;
+    }
+  }
+  select('rpa');
+  const chrome={
+    storage:{local:{
+      async get(keys){return Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,stored[k]]));},
+      async set(obj){Object.assign(stored,obj);},
+      async remove(k){delete stored[k];}
+    },onChanged:event('storage')},
+    runtime:{onInstalled:event('install'),onStartup:event('startup'),onMessage:event('message'),
+      getURL:s=>'chrome-extension://fixture/'+s,
+      async sendNativeMessage(name,msg,cb){
+        switch(msg.action){
+          case 'job-poll':return {job:j,status,docs:[...docs]};
+          case 'job-progress':status.stage=msg.stage;events.push(msg.stage);return {ok:true};
+          case 'reserve':
+            events.push('reserve');assert.equal(status.stage,'summary');assert.equal(msg.total,j.das);
+            assert.ok(!reserved);reserved=true;return {ok:true};
+          case 'download':downloads.push(msg);if(cb)await cb({message:'recebido'});return {ok:true};
+        }
+      }
+    },
+    downloads:{onChanged:event('downloadChanged'),onDeterminingFilename:event('filename'),
+      async search(){return [stored.downloadItem];},
+      async download(item){downloads.push(item);return 1;}
+    },
+    tabs:{onUpdated:event('tabUpdated'),onCreated:event('tabCreated'),async get(){return {id:1,status:'complete',url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx'};}},
+    alarms:{onAlarm:event('alarm'),async get(){return true;}},
+    scripting:{async executeScript({target,args:[data,phase,execute,expected]}){
+      if(phase==='guard')return [{result:{ok:true}}];
+      if(execute&&phase==='rpa')assert.equal(stored.pilot.rectifying,true,'persistir retificação antes de Salvar');
+      if(execute&&expected==='success')assert.ok(reserved,'não transmitir sem reserva');
+      const result=step(data,phase,execute,expected);
+      if(execute&&result?.next){
+        if(result.next==='downloadGuide')docs.push('guide');
+        if(result.next==='files')docs.push('receipt');
+        select(result.next);
+      }
+      return [{result,documentId:'frame'}];
+    }}
+  };
+  const context={chrome,URL,Date,console,setTimeout:fn=>fn()};
+  vm.createContext(context);
+  vm.runInContext(code,context);
+  return {j,stored,docs,events,downloads,listeners,context,clicks:f.clicks};
+}
+test('Orquestração completa: retificação direta, reserva única, guia, recibo e conclusão',async()=>{
+  const x=runtimeFixture();
+  await vm.runInContext('runJob()',x.context);
+  assert.deepEqual(x.events,['revenue','activity','allocation','summary','reserve','submitting','confirmed','documents','documents','documents','complete']);
+  assert.deepEqual(x.docs,['guide','receipt']);
+  assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
+  await vm.runInContext('runJob()',x.context);
+  assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
+});
+test('Orquestração divergente em um centavo não reserva nem transmite',async()=>{
+  const x=runtimeFixture({divergent:true});
+  await vm.runInContext('runJob()',x.context);
+  assert.equal(x.events.at(-1),'divergent');
+  assert.ok(!x.events.includes('reserve'));assert.ok(!x.clicks.includes('Transmitir'));
+});
+test('Captura de downloads vincula apenas PDF oficial, recente e do pacote atual',async()=>{
+  const x=runtimeFixture();
+  x.stored.pilot={...x.j,phase:'downloadGuide',stage:'documents',actionTime:Date.now()-1000};
+  x.stored.downloadItem={url:'https://sinac.cav.receita.fazenda.gov.br/pgdasd2018.app/Das/Imprimir',
+    filename:'C:/Downloads/guia.pdf',mime:'application/pdf',startTime:new Date().toISOString()};
+  const handler=x.listeners.downloadChanged[0];
+  await handler({id:1,state:{current:'complete'}});
+  assert.equal(x.downloads[0].id,x.j.id);
+  x.stored.downloadItem.startTime=new Date(Date.now()-90000).toISOString();
+  await handler({id:2,state:{current:'complete'}});assert.equal(x.downloads.length,1);
+  x.stored.downloadItem.startTime=new Date().toISOString();
+  x.stored.downloadItem.url='https://example.com/test.pdf';
+  await handler({id:3,state:{current:'complete'}});assert.equal(x.downloads.length,1);
+  x.stored.downloadItem.url='https://sinac.cav.receita.fazenda.gov.br/document';
+  x.stored.downloadItem.filename='C:/Downloads/document';
+  const name=await new Promise(resolve=>x.listeners.filename[0](x.stored.downloadItem,resolve));
+  assert.equal(name.filename,'CCP_PGDAS_fixture_DAS.pdf');
+});
+test('Visualizador em outra aba: apenas documento oficial, sem duplicar ou abrir pagamento',async()=>{
+  const x=runtimeFixture();
+  x.stored.pilot={...x.j,phase:'files',stage:'documents',tabId:1,actionTime:Date.now()-1000};
+  const url='https://sinac.cav.receita.fazenda.gov.br/pgdasd2018.app/Recibo/Imprimir';
+  const tab={id:2,openerTabId:1,url};
+  const capture=(t,u)=>{x.context.viewerTab=t;x.context.viewerUrl=u;return vm.runInContext('captureViewer(viewerTab,viewerUrl)',x.context);};
+  await capture(tab,url);await capture(tab,url);
+  await capture({...tab,id:3},url.replace('Recibo/Imprimir','Recibo/Pagar'));
+  await capture({...tab,id:4,openerTabId:42},url);
+  assert.equal(x.downloads.length,1);
+  assert.equal(x.downloads[0].filename,'CCP_PGDAS_fixture_RECIBO.pdf');
 });
