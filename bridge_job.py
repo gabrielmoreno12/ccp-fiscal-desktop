@@ -3,6 +3,7 @@ import re, time, uuid, json
 from decimal import Decimal
 from bridge_control import root, write
 from pgdas_assisted import tax_shares
+from bridge_monitor import safe_event
 
 def create(c,regime):
     shares=tax_shares(c)
@@ -13,6 +14,7 @@ def create(c,regime):
     if active():raise ValueError('Já existe pacote ativo; encerre antes de criar outro')
     job={'id':uuid.uuid4().hex,'cnpj':c['cnpj'],'period':c['period'],'regime':regime,'regime_verified':False,'annex':'III','revenue':str(c['revenue']),'das':str(c['das']),'shares':{k:str(v[1]) for k,v in shares.items()},'expires':time.time()+900,'mode':'pilot'}
     write(root()/'job.json',job)
+    safe_event('Pacote criado',job['cnpj']+' | '+job['period'],job['id'])
     return job
 
 def active():
@@ -23,11 +25,15 @@ def active():
     except (OSError,ValueError,KeyError,TypeError):return None
 
 def cancel():
+    j=active()
     (root()/'job.json').unlink(missing_ok=True)
+    if j:safe_event('Pacote encerrado','Encerrado no Desktop',j['id'])
 
 def progress(token,stage):
     j=active()
     if not j or token!=j['id'] or stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
+    previous=status(token)
+    if not previous or previous.get('stage')!=stage:safe_event(stage,j['cnpj']+' | '+j['period'],token)
     write(root()/'job-status.json',{'id':token,'stage':stage,'time':time.time()})
     return True
 
