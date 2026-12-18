@@ -2,6 +2,7 @@
 import hashlib
 import re
 import sqlite3
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
@@ -34,14 +35,14 @@ def candidate(report):
 class History:
     def __init__(self,path):
         self.path=Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS assisted (cnpj TEXT, period TEXT, fingerprint TEXT, official TEXT, transmitted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(cnpj,period))')
     def get(self,c):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute('SELECT fingerprint,official,transmitted FROM assisted WHERE cnpj=? AND period=?',(c['cnpj'],c['period'])).fetchone()
     def save(self,c,official,transmitted=False):
         if not official.is_finite() or official<0 or (transmitted and official!=c['das']):raise ValueError("Valor inválido ou divergente")
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             old=db.execute('SELECT transmitted FROM assisted WHERE cnpj=? AND period=?',(c['cnpj'],c['period'])).fetchone()
             if old and old[0]:raise ValueError("Transmissão já registrada; revisão manual necessária")
             db.execute('INSERT OR REPLACE INTO assisted VALUES (?,?,?,?,?)',(c['cnpj'],c['period'],c['fingerprint'],str(official),int(transmitted)))
