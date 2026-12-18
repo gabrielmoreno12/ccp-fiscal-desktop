@@ -21,3 +21,12 @@ class BridgeControlTests(unittest.TestCase):
             with patch.object(b.time,'time',return_value=221):
                 self.assertIsNone(b.poll()['command'])
                 self.assertFalse(b.acknowledge(token))
+
+    def test_inspect(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {'LOCALAPPDATA':d}):
+            token=b.request('inspect')
+            self.assertEqual(b.poll()['command'],'inspect')
+            self.assertFalse(b.acknowledge(token,'invalid'))
+            self.assertTrue(b.acknowledge(token,'pgdas'))
+            self.assertEqual(b.response(token)['screen'],'pgdas')
+            with self.assertRaises(ValueError):b.request('submit')
