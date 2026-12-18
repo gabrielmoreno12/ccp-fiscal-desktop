@@ -38,3 +38,20 @@ class AssistedTests(unittest.TestCase):
             self.assertEqual(h.get(c)[2],1)
             path.unlink()
             self.assertFalse(path.exists())
+
+    def test_tax_shares(self):
+        from pgdas_assisted import tax_shares, shares_match
+        report=REPORT+'\n'+ '\n'.join(f'{name}: CCP 84.00 | Domínio 84.00 | Diferença 0.00' for name in ('IRPJ','CSLL','COFINS','PIS','CPP','ISS'))
+        c=candidate(report)
+        expected=tax_shares(c)
+        self.assertEqual(len(expected),6)
+        official={k:v[1] for k,v in expected.items()}
+        self.assertTrue(shares_match(c,official))
+        official['ISS']+=Decimal('0.01')
+        official['CPP']-=Decimal('0.01')
+        self.assertFalse(shares_match(c,official))
+        with TemporaryDirectory() as d:
+            h=History(Path(d)/'test.sqlite')
+            with self.assertRaises(ValueError):h.save(c,Decimal('504.00'),True,official)
+            h.save(c,Decimal('504.00'),False,official)
+            self.assertIn('ISS',h.get(c)[3])
