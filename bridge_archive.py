@@ -1,0 +1,40 @@
+"""Archive validated PGDAS documents without overwriting originals."""
+import json, hashlib, os, re, tempfile
+from pathlib import Path
+from pgdas_documents import read_text, guide, receipt
+from pgdas_assisted import shares_match
+from das_scan import company_code
+
+def archive(source,c,root,folders):
+    if c['annex']!='III' or c['retained']!=0:
+        raise ValueError('Fora do escopo')
+    source=Path(source)
+    if not source.is_file() or source.stat().st_size>30*1024*1024:
+        raise ValueError('PDF indisponível ou muito grande')
+    payload=source.read_bytes()
+    if not payload.startswith(b'%PDF-'):raise ValueError('PDF inválido')
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot=Path(tmp)/'document.pdf'; snapshot.write_bytes(payload)
+        text=read_text(snapshot)
+    if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' in text:
+        kind='receipt'; data=receipt(text,c)
+        if data['revenue']!=c['revenue'] or data['debt']!=c['das']:raise ValueError('Recibo divergente')
+    else:
+        kind='guide'; data=guide(text,c)
+        if data['principal']!=c['das'] or not shares_match(c,data['shares']):raise ValueError('Guia divergente')
+    code=company_code(folders.get(c['cnpj'],''))
+    if code is None:raise ValueError('Empresa sem código')
+    root=Path(root).resolve(strict=True)
+    matches=[p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and company_code(p.name)==code]
+    if len(matches)!=1:raise ValueError('Pasta da empresa ausente ou duplicada')
+    month,year=c['period'].split('/')
+    annual=matches[0]/year; dest=annual/(month+'-'+year)
+    if not dest.is_dir() or annual.is_symlink() or dest.is_symlink() or not dest.resolve().is_relative_to(root):raise ValueError('Pasta da competência inválida')
+    name=re.sub(r'^\s*\d+\s*[-–—]\s*','',matches[0].name)
+    target=dest/(('GUIA DAS ' if kind=='guide' else 'RECIBO PGDAS ')+name+' '+month+'-'+year[-2:]+'.pdf')
+    if target.is_symlink():raise ValueError('Destino inválido')
+    if target.exists():
+        if target.read_bytes()!=payload:raise ValueError('Já existe documento diferente — revisão manual')
+    else:
+        with target.open('xb') as f:f.write(payload)
+    return kind,data,target
