@@ -30,3 +30,11 @@ class BridgeControlTests(unittest.TestCase):
             self.assertTrue(b.acknowledge(token,'pgdas'))
             self.assertEqual(b.response(token)['screen'],'pgdas')
             with self.assertRaises(ValueError):b.request('submit')
+
+    def test_profile_controls(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {'LOCALAPPDATA':d}):
+            token=b.request('controls')
+            self.assertEqual(b.poll()['command'],'controls')
+            self.assertFalse(b.acknowledge(token,'pgdas'))
+            self.assertTrue(b.acknowledge(token,'profile-found'))
+            self.assertEqual(b.response(token)['screen'],'profile-found')
