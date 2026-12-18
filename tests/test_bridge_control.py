@@ -48,5 +48,18 @@ class BridgeControlTests(unittest.TestCase):
                 self.assertTrue(b.acknowledge(token,screen))
                 self.assertEqual(b.response(token)['screen'],screen)
                 self.assertIsNone(b.poll()['command'])
-            for command in ('submit','pay','fill-cnpj'):
+            for command in ('submit','pay'):
                 with self.assertRaises(ValueError):b.request(command)
+
+    def test_profile_inputs_and_official(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {'LOCALAPPDATA':d}):
+            with self.assertRaises(ValueError):b.request('fill-cnpj')
+            with self.assertRaises(ValueError):b.request('fill-period','12345678000199','13/2026')
+            token=b.request('fill-cnpj','12345678000199')
+            self.assertEqual(b.poll()['cnpj'],'12345678000199')
+            self.assertTrue(b.acknowledge(token,'cnpj-filled'))
+            token=b.request('official-table','12345678000199','11/2026')
+            self.assertFalse(b.acknowledge(token,'official-found',{}))
+            values={k:'0,00' for k in ('IRPJ','CSLL','COFINS','PIS','CPP','IPI','ICMS','ISS','TOTAL')}
+            self.assertTrue(b.acknowledge(token,'official-found',values))
+            self.assertEqual(b.response(token)['values'],values)
