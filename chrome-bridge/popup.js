@@ -18,3 +18,6 @@ document.getElementById('resume').onclick=()=>chrome.storage.local.remove('pilot
 document.getElementById('stop').onclick=()=>current&&chrome.storage.local.set({pilotCancelled:current.id});
 chrome.storage.onChanged.addListener(render);render();
 document.getElementById('monitor').onclick=()=>chrome.windows.create({url:chrome.runtime.getURL('monitor.html'),type:'popup',width:1060,height:800});
+function theme(dark){document.documentElement.classList.toggle('dark',dark);document.getElementById('theme').textContent=dark?'Tema claro':'Tema escuro';}
+chrome.storage.local.get('monitorDark').then(v=>theme(v.monitorDark===true));
+document.getElementById('theme').onclick=async()=>{const dark=!document.documentElement.classList.contains('dark');theme(dark);await chrome.storage.local.set({monitorDark:dark});};

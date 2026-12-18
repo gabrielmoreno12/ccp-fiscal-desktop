@@ -6,6 +6,18 @@ import bridge_job
 import bridge_monitor
 
 def handle(msg):
+    if isinstance(msg,dict) and msg.get('action')=='verify-copy':
+        import hashlib
+        p=Path(msg.get('path',''))
+        import re
+        if not p.is_absolute() or not re.fullmatch(r'(?:PGDASD-(?:DAS|RECIBO)-[0-9]+(?: \(\d+\))?|CCP_PGDAS_[a-f0-9]+_(?:DAS|RECIBO))\.pdf',p.name,re.I) or not p.is_file() or p.stat().st_size>30*1024*1024:return {'ok':False}
+        kind='receipt' if 'RECIBO' in p.name.upper() else 'guide'
+        digest=hashlib.sha256(p.read_bytes()).digest()
+        for d in bridge_monitor.documents():
+            f=d['files'].get(kind)
+            if f and f['available'] and Path(f['path']).resolve()!=p.resolve() and hashlib.sha256(Path(f['path']).read_bytes()).digest()==digest:
+                return {'ok':True}
+        return {'ok':False}
     if isinstance(msg,dict) and msg.get('action')=='open-document':
         if msg.get('kind') not in ('receipt','guide'):raise ValueError('Tipo inválido')
         entry=next((d for d in bridge_monitor.documents() if d['id']==msg.get('id')),None)

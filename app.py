@@ -233,7 +233,8 @@ class Window(QMainWindow):
         batch=QPushButton('Transmitir lote')
         send.setObjectName('primary')
         stop=QPushButton('Encerrar processo')
-        for button in (refresh,send,batch,stop):actions.addWidget(button)
+        recover=QPushButton('Recuperar documentos arquivados')
+        for button in (refresh,send,batch,stop,recover):actions.addWidget(button)
         actions.addStretch()
         table=QTableWidget(0,6)
         table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
@@ -377,6 +378,21 @@ class Window(QMainWindow):
             jobs.cancel()
             summary.setText('Processo encerrado. Uma transmissão já iniciada não pode ser desfeita.')
             update()
+        def recover_archives():
+            if jobs.active():
+                summary.setText('Encerre o processo ativo antes de recuperar documentos.');return
+            if not bridge_root.text():
+                summary.setText('Selecione a superpasta.');return
+            from bridge_archive import recover_documents
+            count=0;errors=0
+            for report,_ in self.das_rows:
+                c=candidate(report)
+                if not c or c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):continue
+                try:
+                    if recover_documents(c,bridge_root.text(),self.get_config()['folders']):count+=1
+                except (ValueError,OSError):errors+=1
+            summary.setText(f'{count} par(es) de documentos recuperado(s); {errors} divergência(s). Nenhum envio realizado.')
+        recover.clicked.connect(recover_archives)
         send.clicked.connect(send_job)
         batch.clicked.connect(start_batch)
         stop.clicked.connect(stop_job)

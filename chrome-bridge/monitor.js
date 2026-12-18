@@ -1,6 +1,7 @@
 const el=id=>document.getElementById(id);
 const labels={received:'Recebido',waiting:'Aguardando aba do e-CAC',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação',confirmed:'Transmissão confirmada',documents:'Aguardando PDFs',complete:'Guia e recibo arquivados',blocked:'Tela não reconhecida',existing:'Tentativa anterior',identity:'Dados incompatíveis',payroll:'Folha inesperada',divergent:'DAS divergente',unknown:'Resultado incerto',paused:'Pausado',cancelled:'Encerrado'};
-let snapshot=null,busy=false,view='Visão geral',selected=null;
+let snapshot=null,busy=false,view='Visão geral',selected=null,annotations={};
+chrome.storage.local.get('annotations').then(v=>{annotations=v.annotations||{};if(snapshot)render();});
 const views=['Visão geral','Empresas','Processamento','Concluídas','Pendências','Diagnóstico','Configurações'];
 const stamp=t=>t?new Date(t*1000).toLocaleString('pt-BR'):'—';
 const money=s=>Number(s).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -9,7 +10,7 @@ function nav(){
  el('nav').replaceChildren(...views.map(v=>{const b=node('button',v,view===v?'active':'');b.onclick=()=>{view=v;el('filter').value='';el('search').value='';render();};return b;}));
 }
 function records(){
- const list=(snapshot?.documents||[]).map(d=>({...d,status:d.files?.receipt?.available&&d.files?.guide?.available?'Concluído':'Pendente'}));
+ const list=(snapshot?.documents||[]).map(d=>({...d,status:d.files?.receipt?.available&&d.files?.guide?.available?'Concluído':'Pendente',tag:annotations[d.id]||''}));
  const j=snapshot?.job,s=snapshot?.status;
  if(j&&!list.some(d=>d.id===j.id)){
    const stopped=['blocked','existing','identity','payroll','divergent','unknown','cancelled'].includes(s?.stage);
@@ -44,7 +45,9 @@ function rows(list){
    const tr=node('tr');tr.dataset.id=d.id;if(d.id===selected)tr.className='selected';
    const company=node('td',d.companyName||d.cnpj);if(d.companyName)company.append(node('small',d.cnpj));
    tr.append(company,node('td',d.period),node('td',money(d.das)),docCell(d,'receipt'),docCell(d,'guide'));
-   let td=node('td');td.append(node('span',d.status,'pill '+(d.status==='Concluído'?'good':'warn')));tr.append(td);
+   let td=node('td');td.append(node('span',d.status,'pill '+(d.status==='Concluído'?'good':'warn')));
+   const note=annotations[d.id];if(note?.state&&note.state!=='Automática')td.append(node('small',note.state));
+   if(note?.label)td.append(node('small',note.label));tr.append(td);
    tr.onclick=()=>{selected=d.id;render();};return tr;
  }));
  el('count').textContent=filtered.length+' registro(s)';
@@ -52,8 +55,18 @@ function rows(list){
 function details(list){
  const d=list.find(x=>x.id===selected);el('detail').hidden=!d||!['Visão geral','Empresas','Concluídas','Pendências','Processamento'].includes(view);
  if(!d)return;
+ if(el('details').contains(document.activeElement)&&['INPUT','SELECT'].includes(document.activeElement.tagName))return;
  const box=el('details');box.replaceChildren(node('p',(d.companyName?d.companyName+' · ':'')+d.cnpj+' · '+d.period),node('p','DAS '+money(d.das)),node('p','Situação: '+d.status));
  if(d.stage)box.append(node('p','Etapa: '+(labels[d.stage]||d.stage)));
+ const tag=node('input');tag.placeholder='Etiqueta ou observação';tag.value=d.tag||'';
+ const state=node('select');
+ for(const value of ['Automática','Em revisão','Refazer','Arquivado']){const o=node('option',value);state.append(o);}
+ state.value=annotations[d.id]?.state||'Automática';
+ tag.value=annotations[d.id]?.label||'';
+ const save=node('button','Salvar etiqueta e situação');
+ save.onclick=async()=>{annotations[d.id]={label:tag.value.slice(0,120),state:state.value};await chrome.storage.local.set({annotations});render();};
+ box.append(node('p','Organização local'),tag,state,save);
+ if(annotations[d.id])box.append(node('p','Etiqueta: '+(annotations[d.id].label||'—')+' · '+annotations[d.id].state));
  for(const [kind,label] of [['receipt','Recibo PGDAS'],['guide','Guia DAS']]){
    const f=d.files?.[kind];box.append(node('p',label+' · '+(f?.available?'Arquivado':f?'Arquivo ausente':'Aguardando')));
    if(f)box.append(node('small',f.path));

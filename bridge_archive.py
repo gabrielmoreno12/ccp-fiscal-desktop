@@ -51,3 +51,29 @@ def destination(c,root,folders):
     if not dest.is_dir() or annual.is_symlink() or dest.is_symlink() or not dest.resolve().is_relative_to(root):raise ValueError('Pasta da competência inválida')
     name=re.sub(r'^\s*\d+\s*[-–—]\s*','',matches[0].name)
     return dest,name
+
+def recover_documents(c,root,folders):
+    """Index existing validated archives without submitting or moving files."""
+    import uuid
+    dest,name=destination(c,root,folders)
+    month,year=c['period'].split('/')
+    stem=name+' '+month+'-'+year[-2:]
+    found={}
+    for kind,prefix in [('receipt','RECIBO PGDAS '),('guide','GUIA DAS ')]:
+        base=dest/(prefix+stem+'.pdf')
+        matches=[base] if base.is_file() else []
+        if not matches:return False
+        path=matches[0]
+        text=read_text(path)
+        data=receipt(text,c) if kind=='receipt' else guide(text,c)
+        if (kind=='receipt' and (data['revenue']!=c['revenue'] or data['debt']!=c['das'])) or (kind=='guide' and data['principal']!=c['das']):
+            raise ValueError('Documento arquivado divergente')
+        found[kind]=path
+    from bridge_monitor import record_document
+    import bridge_job
+    lock=bridge_job.lock_path(c)
+    try: token=json.loads(lock.read_text(encoding='utf-8'))['id']
+    except (OSError,ValueError,KeyError):token=uuid.uuid5(uuid.NAMESPACE_OID,c['cnpj']+c['period']).hex
+    job=dict(id=token,cnpj=c['cnpj'],period=c['period'],das=str(c['das']),companyName=name)
+    for kind,path in found.items():record_document(job,kind,path)
+    return True
