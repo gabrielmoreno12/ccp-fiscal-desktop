@@ -212,52 +212,102 @@ class Window(QMainWindow):
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
         self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def build_pgdas(self):
-        from pgdas_browser import open_browser, portal_status
+        from pgdas_assisted import candidate, History, parse_money, ECAC
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); self.stack.addWidget(page)
-        heading=QLabel('PGDAS-D | Automação Beta'); heading.setObjectName('heading'); layout.addWidget(heading)
-        layout.addWidget(QLabel('Fase 1 — sessão assistida. Nenhum lançamento ou transmissão automática.'))
+        heading=QLabel('PGDAS-D | Assistido Beta'); heading.setObjectName('heading'); layout.addWidget(heading)
+        layout.addWidget(QLabel('Conferência tripla — acesso e lançamento manual no navegador padrão.'))
         bar=QHBoxLayout(); layout.addLayout(bar)
-        self.pg_browser=QComboBox(); self.pg_browser.addItems(['Chrome','Edge']); bar.addWidget(self.pg_browser)
-        self.pg_start=QPushButton('Abrir e-CAC'); self.pg_start.setObjectName('primary'); bar.addWidget(self.pg_start)
-        self.pg_check=QPushButton('Verificar página'); self.pg_check.setEnabled(False); bar.addWidget(self.pg_check)
-        self.pg_stop=QPushButton('Encerrar navegador'); self.pg_stop.setEnabled(False); bar.addWidget(self.pg_stop); bar.addStretch()
-        layout.addWidget(QLabel('Entre com seu certificado ou Gov.br no navegador, altere o perfil e acesse o PGDAS-D. Depois clique em Verificar página.'))
-        self.pg_log=QPlainTextEdit(); self.pg_log.setReadOnly(True); self.pg_log.setFont(QFont('Consolas',11)); layout.addWidget(self.pg_log,1)
-        self.pg_commands=queue.Queue(); self.pg_events=queue.Queue(); self.pg_active=False
-        def start():
-            if self.pg_active:return
-            self.pg_active=True; self.pg_start.setEnabled(False); self.pg_stop.setEnabled(True)
-            browser=self.pg_browser.currentText()
-            self.pg_log.appendPlainText('Iniciando navegador '+browser+'...')
-            def worker():
-                driver=None
-                try:
-                    driver=open_browser(browser)
-                    self.pg_events.put(('ready','Navegador aberto. Autenticação manual necessária.'))
-                    while True:
-                        command=self.pg_commands.get()
-                        if command=='stop':break
-                        if command=='check':
-                            self.pg_events.put(('log',portal_status(driver.current_url)))
-                except Exception as exc:
-                    self.pg_events.put(('log','Falha Selenium: '+type(exc).__name__+' — verifique navegador, driver e conexão.'))
-                finally:
-                    if driver:
-                        try:driver.quit()
-                        except Exception:pass
-                    self.pg_events.put(('done','Sessão encerrada.'))
-            threading.Thread(target=worker,daemon=True).start()
-        def poll():
-            while not self.pg_events.empty():
-                kind,msg=self.pg_events.get_nowait(); self.pg_log.appendPlainText(msg)
-                if kind=='ready':self.pg_check.setEnabled(True)
-                if kind=='done':
-                    self.pg_active=False; self.pg_start.setEnabled(True); self.pg_check.setEnabled(False); self.pg_stop.setEnabled(False)
-                    while not self.pg_commands.empty():self.pg_commands.get_nowait()
-        self.pg_start.clicked.connect(start)
-        self.pg_check.clicked.connect(lambda:self.pg_commands.put('check'))
-        self.pg_stop.clicked.connect(lambda:self.pg_commands.put('stop'))
-        self.pg_timer=QTimer(self); self.pg_timer.timeout.connect(poll); self.pg_timer.start(150)
+        refresh=QPushButton('Importar conferências DAS'); bar.addWidget(refresh)
+        portal=QPushButton('Abrir e-CAC'); portal.setObjectName('primary'); bar.addWidget(portal); bar.addStretch()
+        portal.clicked.connect(lambda:QDesktopServices.openUrl(QUrl(ECAC)))
+        summary=QLabel('Importe as conferências realizadas.'); layout.addWidget(summary)
+        split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1)
+        table=QTableWidget(0,5); table.setHorizontalHeaderLabels(['Empresa','Competência','DAS SN','DAS Proposto','Situação']); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.horizontalHeader().setStretchLastSection(True); split.addWidget(table)
+        panel=QWidget(); detail=QVBoxLayout(panel); split.addWidget(panel)
+        identity=QLabel('Selecione uma empresa'); identity.setWordWrap(True); detail.addWidget(identity)
+        report=QPlainTextEdit(); report.setReadOnly(True); detail.addWidget(report,1)
+        review=QCheckBox('Revisei CNPJ, competência, faturamento, segregações e declaração existente'); detail.addWidget(review)
+        copies=QHBoxLayout(); detail.addLayout(copies)
+        copy_cnpj=QPushButton('Copiar CNPJ'); copies.addWidget(copy_cnpj)
+        copy_normal=QPushButton('Copiar receita normal'); copies.addWidget(copy_normal)
+        copy_retained=QPushButton('Copiar receita retida'); copies.addWidget(copy_retained)
+        detail.addWidget(QLabel('DAS calculado no e-CAC (R$)'))
+        official=QLineEdit(); official.setPlaceholderText('504,00'); detail.addWidget(official)
+        result=QLabel('Aguardando conferência'); detail.addWidget(result)
+        save=QPushButton('Salvar conferência'); detail.addWidget(save)
+        transmitted=QPushButton('Registrar transmissão manual'); detail.addWidget(transmitted)
+        next_button=QPushButton('Próxima empresa'); detail.addWidget(next_button)
+        split.setSizes([650,500])
+        rows=[]
+        try:
+            history=History(Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'pgdas_assisted.sqlite3')
+        except Exception:
+            history=None
+            summary.setText('Histórico indisponível — operações bloqueadas.')
+        def selected():
+            i=table.currentRow()
+            return rows[i] if 0<=i<len(rows) else None
+        def update(*_):
+            c=selected(); allowed=bool(c and review.isChecked() and history)
+            old=history.get(c) if c and history else None
+            locked=bool(old and old[2])
+            for widget in (copy_cnpj,copy_normal,copy_retained,official,save):widget.setEnabled(allowed and not locked)
+            copy_retained.setEnabled(allowed and not locked and c['annex']=='III' and c['retained']>0 if c else False)
+            equal=False
+            try:
+                value=parse_money(official.text()); equal=bool(c and value==c['das'])
+                result.setText('Valores coincidem — confira os tributos antes de transmitir' if equal else 'Divergência — não transmitir')
+                result.setStyleSheet('color:#22c55e' if equal else 'color:#ef4444')
+            except ValueError:
+                result.setText('Aguardando cálculo oficial'); result.setStyleSheet('')
+            transmitted.setEnabled(allowed and not locked and equal)
+            if locked:result.setText('Transmissão manual já registrada — não repetir')
+        def load_row(*_):
+            c=selected(); review.setChecked(False); official.clear()
+            identity.setText(c['cnpj']+' | '+c['period']+' | Anexo '+c['annex'] if c else 'Selecione uma empresa')
+            report.setPlainText(c['report'] if c else '')
+            if c and history:
+                old=history.get(c)
+                if old and old[0]==c['fingerprint']:official.setText(old[1].replace('.',','))
+            update()
+        def refresh_rows():
+            rows.clear(); table.setRowCount(0); seen=set(); blocked=0
+            for i,(raw,status) in enumerate(self.das_rows):
+                c=candidate(raw)
+                if not c or (c['cnpj'],c['period']) in seen:blocked+=1; continue
+                seen.add((c['cnpj'],c['period'])); rows.append(c)
+                row=table.rowCount(); table.insertRow(row)
+                old=history.get(c) if history else None
+                state='Revisão fiscal'
+                if old:state='Transmitido (manual)' if old[2] else ('Conciliado' if old[0]==c['fingerprint'] and old[1]==str(c['das']) else 'Revisar histórico')
+                name=self.das_table.item(i,0).text()
+                for j,v in enumerate((name,c['period'],money(c['das']),money(c['das']),state)):table.setItem(row,j,QTableWidgetItem(v))
+            summary.setText(f'{len(rows)} candidatas à revisão | {blocked} bloqueadas ou duplicadas')
+            if rows:table.selectRow(0)
+            load_row()
+        def copy_value(key):
+            c=selected()
+            if not c or not review.isChecked():return
+            value=c['cnpj'] if key=='cnpj' else format(c['retained'] if key=='retained' else c['revenue']-c['retained'],'.2f').replace('.',',')
+            QApplication.clipboard().setText(value)
+        def persist(mark=False):
+            c=selected()
+            if not c or not review.isChecked() or not history:return
+            try:
+                value=parse_money(official.text())
+                if mark:
+                    if value!=c['das']:return
+                    if QMessageBox.question(self,'Registro manual','Confirma que já transmitiu manualmente esta declaração no portal?')!=QMessageBox.StandardButton.Yes:return
+                history.save(c,value,mark)
+                table.item(table.currentRow(),4).setText('Transmitido (manual)' if mark else 'Conciliado' if value==c['das'] else 'Divergência')
+                update()
+            except Exception as exc:QMessageBox.warning(self,'PGDAS-D',str(exc) if isinstance(exc,ValueError) else 'Falha ao salvar histórico.')
+        refresh.clicked.connect(refresh_rows); table.currentCellChanged.connect(load_row)
+        review.toggled.connect(update); official.textChanged.connect(update)
+        copy_cnpj.clicked.connect(lambda:copy_value('cnpj')); copy_normal.clicked.connect(lambda:copy_value('normal')); copy_retained.clicked.connect(lambda:copy_value('retained'))
+        save.clicked.connect(lambda:persist()); transmitted.clicked.connect(lambda:persist(True))
+        next_button.clicked.connect(lambda:table.selectRow(min(table.currentRow()+1,table.rowCount()-1)) if rows else None)
+        update()
     def build_das(self):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); layout.setSpacing(10); self.stack.addWidget(page)
         top=QHBoxLayout(); layout.addLayout(top)
@@ -961,8 +1011,6 @@ class Window(QMainWindow):
         try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size,channel=self.update_channel.currentText(),density=self.density.currentText())),encoding='utf-8')
         except OSError:pass
     def closeEvent(self,e):
-        if getattr(self,'pg_active',False):
-            self.pg_commands.put('stop'); e.ignore(); QMessageBox.information(self,'PGDAS-D','Aguarde o encerramento do navegador e feche novamente.'); return
         if self.busy:QMessageBox.information(self,'Consulta','Aguarde o término da consulta.'); e.ignore()
         else:e.accept()
 if __name__=='__main__':
