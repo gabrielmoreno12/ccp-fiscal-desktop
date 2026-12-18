@@ -223,6 +223,8 @@ class Window(QMainWindow):
         summary=QLabel('Importe as conferências realizadas.'); layout.addWidget(summary)
         split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1)
         table=QTableWidget(0,5); table.setHorizontalHeaderLabels(['Empresa','Competência','DAS SN','DAS Proposto','Situação']); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.horizontalHeader().setStretchLastSection(True); split.addWidget(table)
+        table.setMouseTracking(True); table.cellClicked.connect(lambda row,col:self.copy_cell(table,row,col,col) if col in (2,3) else None); table.cellEntered.connect(lambda row,col:table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col in (2,3) else Qt.CursorShape.ArrowCursor))
+        table.setColumnWidth(0,200); table.setColumnWidth(2,125); table.setColumnWidth(3,135)
         panel=QWidget(); detail=QVBoxLayout(panel); split.addWidget(panel)
         identity=QLabel('Selecione uma empresa'); identity.setWordWrap(True); detail.addWidget(identity)
         report=QPlainTextEdit(); report.setReadOnly(True); detail.addWidget(report,1)
@@ -231,6 +233,7 @@ class Window(QMainWindow):
         copy_cnpj=QPushButton('Copiar CNPJ'); copies.addWidget(copy_cnpj)
         copy_normal=QPushButton('Copiar receita normal'); copies.addWidget(copy_normal)
         copy_retained=QPushButton('Copiar receita retida'); copies.addWidget(copy_retained)
+        copy_status=QLabel(''); detail.addWidget(copy_status)
         detail.addWidget(QLabel('DAS calculado no e-CAC (R$)'))
         official=QLineEdit(); official.setPlaceholderText('504,00'); detail.addWidget(official)
         result=QLabel('Aguardando conferência'); detail.addWidget(result)
@@ -251,8 +254,11 @@ class Window(QMainWindow):
             c=selected(); allowed=bool(c and review.isChecked() and history)
             old=history.get(c) if c and history else None
             locked=bool(old and old[2])
-            for widget in (copy_cnpj,copy_normal,copy_retained,official,save):widget.setEnabled(allowed and not locked)
-            copy_retained.setEnabled(allowed and not locked and c['annex']=='III' and c['retained']>0 if c else False)
+            for widget in (copy_cnpj,copy_normal):widget.setEnabled(bool(c))
+            official.setEnabled(bool(c and not locked))
+            save.setEnabled(allowed and not locked)
+            copy_retained.setEnabled(bool(c and c['annex']=='III' and c['retained']>0))
+            copy_retained.setToolTip('Copiar receita com ISS retido' if c and c['retained']>0 else 'Não há receita com ISS retido nesta empresa')
             equal=False
             try:
                 value=parse_money(official.text()); equal=bool(c and value==c['das'])
@@ -263,7 +269,7 @@ class Window(QMainWindow):
             transmitted.setEnabled(allowed and not locked and equal)
             if locked:result.setText('Transmissão manual já registrada — não repetir')
         def load_row(*_):
-            c=selected(); review.setChecked(False); official.clear()
+            c=selected(); review.setChecked(False); official.clear(); copy_status.clear()
             identity.setText(c['cnpj']+' | '+c['period']+' | Anexo '+c['annex'] if c else 'Selecione uma empresa')
             report.setPlainText(c['report'] if c else '')
             if c and history:
@@ -287,9 +293,10 @@ class Window(QMainWindow):
             load_row()
         def copy_value(key):
             c=selected()
-            if not c or not review.isChecked():return
+            if not c:return
             value=c['cnpj'] if key=='cnpj' else format(c['retained'] if key=='retained' else c['revenue']-c['retained'],'.2f').replace('.',',')
             QApplication.clipboard().setText(value)
+            copy_status.setText('Copiado: '+value)
         def persist(mark=False):
             c=selected()
             if not c or not review.isChecked() or not history:return
