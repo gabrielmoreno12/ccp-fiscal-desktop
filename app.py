@@ -376,7 +376,7 @@ class Window(QMainWindow):
         bridge_status=QLabel('Bridge: aguardando configuração'); bridge_status.setWordWrap(True); layout.addWidget(bridge_status)
         from bridge_control import request, response
         commands=QComboBox()
-        for label,action in [('Testar Chrome','ping'),('Identificar portal','inspect'),('Localizar perfil','controls'),('Abrir alteração de perfil','open-profile'),('Localizar campo CNPJ','profile-form'),('Localizar PGDAS-D','pgdas-menu'),('Abrir PGDAS-D','open-pgdas'),('Localizar DAS / Recibo / Consulta','documents-menu')]:
+        for label,action in [('Testar Chrome','ping'),('Identificar portal','inspect'),('Localizar perfil','controls'),('Abrir alteração de perfil','open-profile'),('Localizar campo CNPJ','profile-form'),('Localizar PGDAS-D','pgdas-menu'),('Abrir PGDAS-D','open-pgdas'),('Localizar DAS / Recibo / Consulta','documents-menu'),('Preencher CNPJ (sem confirmar)','fill-cnpj'),('Validar perfil ativo','verify-profile'),('Abrir Simples Nacional','open-simples'),('Localizar competência','period-form'),('Preencher competência (sem salvar)','fill-period'),('Abrir Declaração Mensal','monthly-menu'),('Abrir Consultar Declarações','query-menu'),('Ler partilha oficial','official-table')]:
             commands.addItem(label,action)
         bridge_bar.addWidget(commands)
         bridge_test=QPushButton('Executar teste'); bridge_bar.addWidget(bridge_test)
@@ -384,21 +384,40 @@ class Window(QMainWindow):
         probe_state=[None,0]
         def start_probe():
             action=commands.currentData()
-            if action in ('open-profile','open-pgdas') and QMessageBox.question(self,'Navegação Chrome','Abrir o controle selecionado na aba ativa da Receita Federal?')!=QMessageBox.StandardButton.Yes:return
+            c=selected()
+            needs=action in ('fill-cnpj','verify-profile','period-form','fill-period','official-table','monthly-menu','query-menu')
+            if needs and (not c or c['annex']!='III' or c['retained']!=0):
+                bridge_status.setText('Selecione uma empresa Anexo III sem ISS retido'); return
+            if action in ('open-profile','open-pgdas','open-simples','fill-cnpj','fill-period','monthly-menu','query-menu') and QMessageBox.question(self,'Navegação Chrome','Executar '+commands.currentText()+' na aba ativa?'+ ('\nCNPJ: '+c['cnpj']+' | '+c['period'] if needs else ''))!=QMessageBox.StandardButton.Yes:return
             try:
-                probe_state[:]=[request(action),0]; bridge_test.setEnabled(False); commands.setEnabled(False)
+                probe_state[:]=[request(action,c['cnpj'] if needs else None,c['period'] if needs else None),0,c['fingerprint'] if needs else None]; bridge_test.setEnabled(False); commands.setEnabled(False)
                 bridge_status.setText('Bridge: aguardando resposta do Chrome (até 120 s)')
                 bridge_probe.start()
-            except OSError as exc:bridge_status.setText('Bridge: '+str(exc))
+            except (OSError,ValueError) as exc:bridge_status.setText('Bridge: '+str(exc))
         def check_probe():
             probe_state[1]+=1
             reply=response(probe_state[0])
             if reply:
                 labels={'profile-found':'Controle de alteração de perfil localizado','profile-missing':'Controle de perfil não localizado','profile-ambiguous':'Múltiplos controles de perfil','profile-opened':'Clique de abertura do perfil executado — confira a tela','form-found':'Campo CNPJ localizado','form-missing':'Campo CNPJ não localizado','form-ambiguous':'Múltiplos campos CNPJ','pgdas-found':'Acesso PGDAS-D localizado','pgdas-missing':'Acesso PGDAS-D não localizado','pgdas-ambiguous':'Múltiplos acessos PGDAS-D','pgdas-opened':'Clique de abertura do PGDAS-D executado — confira a tela','docs-both':'Controles DAS e Recibo localizados','docs-guide':'Controle DAS localizado','docs-receipt':'Controle Recibo localizado','docs-query':'Controle de consulta localizado','docs-missing':'Controles documentais não localizados','already-attempted':'Comando já tentado — confira o Chrome antes de repetir','ecac':'e-CAC identificado','pgdas':'PGDAS-D identificado','simples':'Portal do Simples identificado','other':'Aba fora do portal esperado','unavailable':'Aba indisponível ou controle não seguro para abertura'}
+                labels.update({'cnpj-filled':'CNPJ preenchido — confirme Alterar manualmente','profile-match':'Perfil ativo corresponde à empresa','profile-mismatch':'CNPJ ativo divergente — bloqueado','profile-unverified':'Perfil não comprovado nesta tela','simples-opened':'Menu Simples Nacional acionado','simples-missing':'Menu Simples não encontrado','simples-ambiguous':'Menu Simples duplicado','period-found':'Campo de competência localizado','period-filled':'Competência preenchida — não salva','period-missing':'Campo competência não localizado','period-ambiguous':'Campos de competência múltiplos','period-unverified':'Competência não comprovada na página','monthly-opened':'Declaração Mensal acionada','monthly-missing':'Declaração Mensal não localizada','monthly-ambiguous':'Declaração Mensal duplicada','query-opened':'Consulta acionada','query-missing':'Consulta não localizada','query-ambiguous':'Consulta duplicada','official-found':'Partilha oficial lida','official-missing':'Tabela oficial não localizada','official-ambiguous':'Tabela oficial ambígua'})
                 message='Bridge: '+labels.get(reply.get('screen'),'comunicação bidirecional confirmada')
+                if reply.get('screen')=='official-found':
+                    c=selected()
+                    if c and c['fingerprint']==probe_state[2]:
+                        try:
+                            from pgdas_assisted import shares_match
+                            vals={k:parse_money(v) for k,v in reply['values'].items()}
+                            matched=vals['IPI']==vals['ICMS']==0 and vals['TOTAL']==c['das'] and shares_match(c,{k:vals[k] for k in ('IRPJ','CSLL','COFINS','PIS','CPP','ISS')})
+                            message+=' — '+('valores conciliados' if matched else 'divergência — não transmitir')
+                            if matched and not (history and history.get(c) and history.get(c)[2]):
+                                official.setText(reply['values']['TOTAL'])
+                                for name,widget in share_inputs.items():
+                                    if name in reply['values']:widget.setText(reply['values'][name])
+                                update()
+                        except Exception as exc:message+=' — falha na validação: '+type(exc).__name__
                 bridge_status.setText(message); self.record(message); bridge_probe.stop(); bridge_test.setEnabled(True); commands.setEnabled(True)
             elif probe_state[1]>=120:
-                bridge_status.setText('Bridge: sem resposta — confira extensão 0.4.0 e monitoramento'); bridge_probe.stop(); bridge_test.setEnabled(True); commands.setEnabled(True)
+                bridge_status.setText('Bridge: sem resposta — confira extensão 0.5.0 e monitoramento'); bridge_probe.stop(); bridge_test.setEnabled(True); commands.setEnabled(True)
         bridge_test.clicked.connect(start_probe); bridge_probe.timeout.connect(check_probe)
         bridge_results=queue.Queue()
         bridge_active=[False]
