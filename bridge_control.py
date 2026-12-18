@@ -12,27 +12,31 @@ def write(path,data):
     tmp.write_text(json.dumps(data),encoding='utf-8')
     tmp.replace(path)
 
-def request():
+def request(action='ping'):
+    if action not in ('ping','inspect'):raise ValueError('Comando não permitido')
     token=uuid.uuid4().hex
-    write(root()/'request.json',{'id':token,'expires':time.time()+120,'action':'ping'})
+    write(root()/'request.json',{'id':token,'expires':time.time()+120,'action':action})
     return token
 
 def poll():
     try:
         p=json.loads((root()/'request.json').read_text(encoding='utf-8'))
-        if p['action']=='ping' and time.time()<p['expires']:
-            return {'command':'ping','id':p['id']}
+        if p['action'] in ('ping','inspect') and time.time()<p['expires']:
+            return {'command':p['action'],'id':p['id']}
     except (OSError,ValueError,KeyError,TypeError):pass
     return {'command':None}
 
-def acknowledge(token):
+def acknowledge(token,screen=None):
     p=poll()
     if p.get('id')!=token or not token:return False
-    write(root()/'response.json',{'id':token,'time':time.time()})
+    if p['command']=='inspect' and screen not in ('ecac','pgdas','simples','other','unavailable'):return False
+    write(root()/'response.json',{'id':token,'time':time.time(),'screen':screen})
     return True
 
-def answered(token):
+def response(token):
     try:
         p=json.loads((root()/'response.json').read_text(encoding='utf-8'))
-        return p['id']==token
-    except (OSError,ValueError,KeyError):return False
+        return p if p['id']==token else None
+    except (OSError,ValueError,KeyError):return None
+
+def answered(token):return bool(response(token))
