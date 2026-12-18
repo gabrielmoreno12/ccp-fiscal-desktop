@@ -212,7 +212,7 @@ class Window(QMainWindow):
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('12'))
         self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def build_pgdas(self):
-        from pgdas_assisted import candidate, History, parse_money, ECAC
+        from pgdas_assisted import candidate, History, parse_money, ECAC, tax_shares, shares_match
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); self.stack.addWidget(page)
         heading=QLabel('PGDAS-D | Assistido Beta'); heading.setObjectName('heading'); layout.addWidget(heading)
         layout.addWidget(QLabel('Conferência tripla — acesso e lançamento manual no navegador padrão.'))
@@ -228,6 +228,10 @@ class Window(QMainWindow):
         panel=QWidget(); detail=QVBoxLayout(panel); split.addWidget(panel)
         identity=QLabel('Selecione uma empresa'); identity.setWordWrap(True); detail.addWidget(identity)
         report=QPlainTextEdit(); report.setReadOnly(True); detail.addWidget(report,1)
+        detail.addWidget(QLabel('Partilha tributária — informe os valores oficiais'))
+        shares=QTableWidget(0,5); shares.setHorizontalHeaderLabels(['Tributo','SN','CCP','e-CAC','Diferença']); shares.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); shares.setMinimumHeight(210); detail.addWidget(shares,1)
+        share_inputs={}
+        share_status=QLabel(''); detail.addWidget(share_status)
         review=QCheckBox('Revisei CNPJ, competência, faturamento, segregações e declaração existente'); detail.addWidget(review)
         copies=QHBoxLayout(); detail.addLayout(copies)
         copy_cnpj=QPushButton('Copiar CNPJ'); copies.addWidget(copy_cnpj)
@@ -250,6 +254,12 @@ class Window(QMainWindow):
         def selected():
             i=table.currentRow()
             return rows[i] if 0<=i<len(rows) else None
+        def entered_shares():
+            values={}
+            for name,widget in share_inputs.items():
+                try:values[name]=parse_money(widget.text())
+                except ValueError:pass
+            return values
         def update(*_):
             c=selected(); allowed=bool(c and review.isChecked() and history)
             old=history.get(c) if c and history else None
@@ -266,15 +276,34 @@ class Window(QMainWindow):
                 result.setStyleSheet('color:#22c55e' if equal else 'color:#ef4444')
             except ValueError:
                 result.setText('Aguardando cálculo oficial'); result.setStyleSheet('')
-            transmitted.setEnabled(allowed and not locked and equal)
+            expected=tax_shares(c) if c else None; entered=entered_shares()
+            matched=bool(c and shares_match(c,entered))
+            for i,(name,widget) in enumerate(share_inputs.items()):
+                widget.setEnabled(not locked)
+                diff=entered[name]-expected[name][1] if name in entered else None
+                item=QTableWidgetItem(money(diff) if diff is not None else '—'); item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if diff is not None:item.setForeground(QColor('#22c55e' if diff==0 else '#ef4444'))
+                shares.setItem(i,4,item)
+            share_status.setText('Partilha conciliada' if matched else 'Partilha incompleta ou divergente' if expected else 'Partilha indisponível — registro de transmissão bloqueado')
+            transmitted.setEnabled(allowed and not locked and equal and matched)
             if locked:result.setText('Transmissão manual já registrada — não repetir')
         def load_row(*_):
             c=selected(); review.setChecked(False); official.clear(); copy_status.clear()
             identity.setText(c['cnpj']+' | '+c['period']+' | Anexo '+c['annex'] if c else 'Selecione uma empresa')
             report.setPlainText(c['report'] if c else '')
+            share_inputs.clear(); shares.setRowCount(0)
+            expected=tax_shares(c) if c else None
+            for name,values in (expected or {}).items():
+                i=shares.rowCount(); shares.insertRow(i)
+                for j,v in enumerate((name,money(values[0]),money(values[1]))):
+                    item=QTableWidgetItem(v); item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable); shares.setItem(i,j,item)
+                widget=QLineEdit(); widget.setPlaceholderText('0,00'); shares.setCellWidget(i,3,widget); share_inputs[name]=widget; widget.textChanged.connect(update)
             if c and history:
                 old=history.get(c)
-                if old and old[0]==c['fingerprint']:official.setText(old[1].replace('.',','))
+                if old and old[0]==c['fingerprint']:
+                    official.setText(old[1].replace('.',','))
+                    for name,value in json.loads(old[3]).items():
+                        if name in share_inputs:share_inputs[name].setText(value.replace('.',','))
             update()
         def refresh_rows():
             rows.clear(); table.setRowCount(0); seen=set(); blocked=0
@@ -285,7 +314,7 @@ class Window(QMainWindow):
                 row=table.rowCount(); table.insertRow(row)
                 old=history.get(c) if history else None
                 state='Revisão fiscal'
-                if old:state='Transmitido (manual)' if old[2] else ('Conciliado' if old[0]==c['fingerprint'] and old[1]==str(c['das']) else 'Revisar histórico')
+                if old:state='Transmitido (manual)' if old[2] else ('Conciliado' if old[0]==c['fingerprint'] and old[1]==str(c['das']) and shares_match(c,{k:__import__('decimal').Decimal(v) for k,v in json.loads(old[3]).items()}) else 'Revisar histórico')
                 name=self.das_table.item(i,0).text()
                 for j,v in enumerate((name,c['period'],money(c['das']),money(c['das']),state)):table.setItem(row,j,QTableWidgetItem(v))
             summary.setText(f'{len(rows)} candidatas à revisão | {blocked} bloqueadas ou duplicadas')
@@ -303,10 +332,10 @@ class Window(QMainWindow):
             try:
                 value=parse_money(official.text())
                 if mark:
-                    if value!=c['das']:return
+                    if value!=c['das'] or not shares_match(c,entered_shares()):return
                     if QMessageBox.question(self,'Registro manual','Confirma que já transmitiu manualmente esta declaração no portal?')!=QMessageBox.StandardButton.Yes:return
-                history.save(c,value,mark)
-                table.item(table.currentRow(),4).setText('Transmitido (manual)' if mark else 'Conciliado' if value==c['das'] else 'Divergência')
+                history.save(c,value,mark,entered_shares())
+                table.item(table.currentRow(),4).setText('Transmitido (manual)' if mark else 'Conciliado' if value==c['das'] and shares_match(c,entered_shares()) else 'Partilha pendente' if value==c['das'] else 'Divergência')
                 update()
             except Exception as exc:QMessageBox.warning(self,'PGDAS-D',str(exc) if isinstance(exc,ValueError) else 'Falha ao salvar histórico.')
         refresh.clicked.connect(refresh_rows); table.currentCellChanged.connect(load_row)
