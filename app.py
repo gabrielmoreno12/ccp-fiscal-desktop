@@ -375,14 +375,18 @@ class Window(QMainWindow):
         bridge_enable=QCheckBox('Arquivar automaticamente'); bridge_bar.addWidget(bridge_enable)
         bridge_status=QLabel('Bridge: aguardando configuração'); bridge_status.setWordWrap(True); layout.addWidget(bridge_status)
         from bridge_control import request, response
-        bridge_test=QPushButton('Testar Chrome'); bridge_bar.addWidget(bridge_test)
-        bridge_inspect=QPushButton('Identificar portal'); bridge_bar.addWidget(bridge_inspect)
-        bridge_controls=QPushButton('Localizar perfil'); bridge_bar.addWidget(bridge_controls)
+        commands=QComboBox()
+        for label,action in [('Testar Chrome','ping'),('Identificar portal','inspect'),('Localizar perfil','controls'),('Abrir alteração de perfil','open-profile'),('Localizar campo CNPJ','profile-form'),('Localizar PGDAS-D','pgdas-menu'),('Abrir PGDAS-D','open-pgdas'),('Localizar DAS / Recibo / Consulta','documents-menu')]:
+            commands.addItem(label,action)
+        bridge_bar.addWidget(commands)
+        bridge_test=QPushButton('Executar teste'); bridge_bar.addWidget(bridge_test)
         bridge_probe=QTimer(self); bridge_probe.setInterval(1000)
         probe_state=[None,0]
-        def start_probe(action='ping'):
+        def start_probe():
+            action=commands.currentData()
+            if action in ('open-profile','open-pgdas') and QMessageBox.question(self,'Navegação Chrome','Abrir o controle selecionado na aba ativa da Receita Federal?')!=QMessageBox.StandardButton.Yes:return
             try:
-                probe_state[:]=[request(action),0]; bridge_test.setEnabled(False); bridge_inspect.setEnabled(False); bridge_controls.setEnabled(False)
+                probe_state[:]=[request(action),0]; bridge_test.setEnabled(False); commands.setEnabled(False)
                 bridge_status.setText('Bridge: aguardando resposta do Chrome (até 120 s)')
                 bridge_probe.start()
             except OSError as exc:bridge_status.setText('Bridge: '+str(exc))
@@ -390,11 +394,12 @@ class Window(QMainWindow):
             probe_state[1]+=1
             reply=response(probe_state[0])
             if reply:
-                labels={'profile-found':'Controle de alteração de perfil localizado','profile-missing':'Controle de perfil não localizado','profile-ambiguous':'Múltiplos controles de perfil — revisão necessária','ecac':'e-CAC identificado','pgdas':'PGDAS-D identificado','simples':'Portal do Simples identificado','other':'Aba fora do portal','unavailable':'Aba indisponível ou sem permissão'}
-                bridge_status.setText('Bridge: '+labels.get(reply.get('screen'),'comunicação bidirecional confirmada')); bridge_probe.stop(); bridge_test.setEnabled(True); bridge_inspect.setEnabled(True); bridge_controls.setEnabled(True)
+                labels={'profile-found':'Controle de alteração de perfil localizado','profile-missing':'Controle de perfil não localizado','profile-ambiguous':'Múltiplos controles de perfil','profile-opened':'Clique de abertura do perfil executado — confira a tela','form-found':'Campo CNPJ localizado','form-missing':'Campo CNPJ não localizado','form-ambiguous':'Múltiplos campos CNPJ','pgdas-found':'Acesso PGDAS-D localizado','pgdas-missing':'Acesso PGDAS-D não localizado','pgdas-ambiguous':'Múltiplos acessos PGDAS-D','pgdas-opened':'Clique de abertura do PGDAS-D executado — confira a tela','docs-both':'Controles DAS e Recibo localizados','docs-guide':'Controle DAS localizado','docs-receipt':'Controle Recibo localizado','docs-query':'Controle de consulta localizado','docs-missing':'Controles documentais não localizados','already-attempted':'Comando já tentado — confira o Chrome antes de repetir','ecac':'e-CAC identificado','pgdas':'PGDAS-D identificado','simples':'Portal do Simples identificado','other':'Aba fora do portal esperado','unavailable':'Aba indisponível ou controle não seguro para abertura'}
+                message='Bridge: '+labels.get(reply.get('screen'),'comunicação bidirecional confirmada')
+                bridge_status.setText(message); self.record(message); bridge_probe.stop(); bridge_test.setEnabled(True); commands.setEnabled(True)
             elif probe_state[1]>=120:
-                bridge_status.setText('Bridge: sem resposta — confira extensão 0.3.1 e monitoramento'); bridge_probe.stop(); bridge_test.setEnabled(True); bridge_inspect.setEnabled(True); bridge_controls.setEnabled(True)
-        bridge_test.clicked.connect(lambda: start_probe('ping')); bridge_inspect.clicked.connect(lambda: start_probe('inspect')); bridge_controls.clicked.connect(lambda: start_probe('controls')); bridge_probe.timeout.connect(check_probe)
+                bridge_status.setText('Bridge: sem resposta — confira extensão 0.4.0 e monitoramento'); bridge_probe.stop(); bridge_test.setEnabled(True); commands.setEnabled(True)
+        bridge_test.clicked.connect(start_probe); bridge_probe.timeout.connect(check_probe)
         bridge_results=queue.Queue()
         bridge_active=[False]
         bridge_seen=set()
