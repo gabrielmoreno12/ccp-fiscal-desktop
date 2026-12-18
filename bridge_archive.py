@@ -32,9 +32,16 @@ def archive(source,c,root,folders):
     if not dest.is_dir() or annual.is_symlink() or dest.is_symlink() or not dest.resolve().is_relative_to(root):raise ValueError('Pasta da competência inválida')
     name=re.sub(r'^\s*\d+\s*[-–—]\s*','',matches[0].name)
     target=dest/(('GUIA DAS ' if kind=='guide' else 'RECIBO PGDAS ')+name+' '+month+'-'+year[-2:]+'.pdf')
-    if target.is_symlink():raise ValueError('Destino inválido')
-    if target.exists():
-        if target.read_bytes()!=payload:raise ValueError('Já existe documento diferente — revisão manual')
-    else:
-        with target.open('xb') as f:f.write(payload)
-    return kind,data,target
+    base=target
+    for revision in range(1000):
+        target=base if revision==0 else base.with_name(base.stem+f' - REV {revision:02d}'+base.suffix)
+        if target.is_symlink():raise ValueError('Destino inválido')
+        if target.exists():
+            if target.is_file() and target.read_bytes()==payload:return kind,data,target
+            continue
+        try:
+            with target.open('xb') as f:f.write(payload)
+        except FileExistsError:
+            continue
+        return kind,data,target
+    raise ValueError('Limite de revisões atingido')
