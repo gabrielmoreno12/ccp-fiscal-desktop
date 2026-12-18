@@ -183,7 +183,9 @@ async function runJob(){
   if(state.pilotPaused===job.id){await report('paused');return true;}
   if(!prev){await report('received');return true;}
   if(['manual-check','blocked','cancelled'].includes(prev.stage))return true;
-  const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+  let tab;
+  if(prev.tabId!==null){try{tab=await chrome.tabs.get(prev.tabId);}catch{await report('blocked');return true;}}
+  else{[tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});}
   if(!tab?.url)return true;
   const u=new URL(tab.url);
   if(u.origin!=='https://cav.receita.fazenda.gov.br')return true;
