@@ -1,0 +1,33 @@
+"""Native messaging receiver: queues local PDF paths; never emits or transmits tax declarations."""
+import json, struct, sys, os, uuid
+from pathlib import Path
+
+def handle(msg):
+    if not isinstance(msg,dict) or msg.get("action")!="download":
+        raise ValueError("Ação não suportada")
+    p=Path(msg["path"])
+    if not p.is_absolute() or p.suffix.lower()!=".pdf" or not p.is_file():
+        raise ValueError("PDF local indisponível")
+    root=Path(os.environ["LOCALAPPDATA"])/"CCP-NFSe"/"bridge-inbox"
+    root.mkdir(parents=True,exist_ok=True)
+    target=root/(uuid.uuid4().hex+".json")
+    tmp=target.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"path":str(p)},ensure_ascii=False),encoding="utf-8")
+    tmp.replace(target)
+    return {"message":"PDF recebido na fila local — validação fiscal pendente"}
+
+def main():
+    while True:
+        header=sys.stdin.buffer.read(4)
+        if len(header)!=4:return
+        n=struct.unpack("<I",header)[0]
+        if not 0<n<=65536:return
+        data=sys.stdin.buffer.read(n)
+        if len(data)!=n:return
+        try:response=handle(json.loads(data))
+        except Exception:response={"message":"Documento não recebido: entrada inválida ou falha local"}
+        out=json.dumps(response).encode("utf-8")
+        sys.stdout.buffer.write(struct.pack("<I",len(out))+out)
+        sys.stdout.buffer.flush()
+
+if __name__=="__main__":main()
