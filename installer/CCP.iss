@@ -1,8 +1,8 @@
 [Setup]
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.35-beta.24
-VersionInfoVersion=0.35.0.24
+AppVersion=0.35-beta.25
+VersionInfoVersion=0.35.0.25
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest

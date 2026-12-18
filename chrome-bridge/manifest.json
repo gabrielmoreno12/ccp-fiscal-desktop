@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CCP Fiscal Bridge — DAS",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Envio PGDAS-D e captura de guia e recibo.",
   "permissions": [
     "downloads",
@@ -15,21 +15,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_icon": {
-      "16": "icons/icon16.png",
-      "19": "icons/icon19.png",
-      "24": "icons/icon24.png",
-      "32": "icons/icon32.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
-    },
     "default_title": "CCP Fiscal — DAS"
-  },
-  "icons": {
-    "16": "icons/icon16.png",
-    "32": "icons/icon32.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
   },
   "host_permissions": [
     "https://*.receita.fazenda.gov.br/*",
