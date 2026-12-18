@@ -213,6 +213,8 @@ class Window(QMainWindow):
         self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); self.navigate(0); self.update_status(); self.apply(); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo 0.28 | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
     def build_pgdas(self):
         from pgdas_assisted import candidate, History, parse_money, ECAC, tax_shares, shares_match
+        from pgdas_documents import read_text, guide, receipt
+        documents={}
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); self.stack.addWidget(page)
         heading=QLabel('PGDAS-D | Assistido Beta'); heading.setObjectName('heading'); layout.addWidget(heading)
         layout.addWidget(QLabel('Conferência tripla — acesso e lançamento manual no navegador padrão.'))
@@ -220,6 +222,9 @@ class Window(QMainWindow):
         refresh=QPushButton('Importar conferências DAS'); bar.addWidget(refresh)
         portal=QPushButton('Abrir e-CAC'); portal.setObjectName('primary'); bar.addWidget(portal); bar.addStretch()
         portal.clicked.connect(lambda:QDesktopServices.openUrl(QUrl(ECAC)))
+        guide_button=QPushButton('Importar Guia DAS'); bar.addWidget(guide_button)
+        receipt_button=QPushButton('Importar Recibo PGDAS'); bar.addWidget(receipt_button)
+        doc_status=QLabel('Documentos não importados'); doc_status.setWordWrap(True); layout.addWidget(doc_status)
         summary=QLabel('Importe as conferências realizadas.'); layout.addWidget(summary)
         split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1)
         table=QTableWidget(0,5); table.setHorizontalHeaderLabels(['Empresa','Competência','DAS SN','DAS Proposto','Situação']); table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); table.horizontalHeader().setStretchLastSection(True); split.addWidget(table)
@@ -286,6 +291,11 @@ class Window(QMainWindow):
                 shares.setItem(i,4,item)
             share_status.setText('Partilha conciliada' if matched else 'Partilha incompleta ou divergente' if expected else 'Partilha indisponível — registro de transmissão bloqueado')
             transmitted.setEnabled(allowed and not locked and equal and matched)
+            guide_button.setEnabled(bool(c)); receipt_button.setEnabled(bool(c))
+            docs=documents.get(c['fingerprint'],{}) if c else {}
+            g=docs.get('guide'); r=docs.get('receipt')
+            ok=bool(g and r and g['principal']==r['debt']==c['das'] and r['revenue']==c['revenue'] and shares_match(c,g['shares']))
+            doc_status.setText('Documentos conciliados — recibo apresentado; pagamento não verificado' if ok else 'Documentos: '+('Guia importada' if g else 'Guia pendente')+' | '+('Recibo importado' if r else 'Recibo pendente')+(' | Divergência documental' if g and r else ''))
             if locked:result.setText('Transmissão manual já registrada — não repetir')
         def load_row(*_):
             c=selected(); review.setChecked(False); official.clear(); copy_status.clear()
@@ -305,6 +315,26 @@ class Window(QMainWindow):
                     for name,value in json.loads(old[3]).items():
                         if name in share_inputs:share_inputs[name].setText(value.replace('.',','))
             update()
+        def import_document(kind):
+            c=selected()
+            if not c:return
+            path,_=QFileDialog.getOpenFileName(self,'Selecionar documento PDF','','PDF (*.pdf)')
+            if not path:return
+            try:
+                data=(guide if kind=='guide' else receipt)(read_text(path),c)
+                documents.setdefault(c['fingerprint'],{})[kind]=data
+                if kind=='guide':
+                    official.setText(format(data['principal'],'.2f').replace('.',','))
+                    for name,value in data['shares'].items():
+                        if name in share_inputs:share_inputs[name].setText(format(value,'.2f').replace('.',','))
+                    QMessageBox.information(self,'Guia DAS','Principal: '+money(data['principal'])+' | Acréscimos: '+money(data['acrescimos'])+' | Total: '+money(data['total']))
+                else:
+                    QMessageBox.information(self,'Recibo PGDAS','Receita declarada: '+money(data['revenue'])+' | Débito: '+money(data['debt'])+' — '+('Valores coincidem' if data['revenue']==c['revenue'] and data['debt']==c['das'] else 'DIVERGÊNCIA'))
+                update()
+            except Exception as exc:
+                QMessageBox.warning(self,'Importação bloqueada',str(exc) if isinstance(exc,ValueError) else 'Não foi possível ler o PDF.')
+        guide_button.clicked.connect(lambda:import_document('guide'))
+        receipt_button.clicked.connect(lambda:import_document('receipt'))
         def refresh_rows():
             rows.clear(); table.setRowCount(0); seen=set(); blocked=0
             for i,(raw,status) in enumerate(self.das_rows):
