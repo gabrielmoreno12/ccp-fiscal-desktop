@@ -3,8 +3,12 @@ import json, struct, sys, os, uuid
 from pathlib import Path
 import bridge_control
 import bridge_job
+import bridge_monitor
 
 def handle(msg):
+    if isinstance(msg,dict) and msg.get('action')=='monitor':
+        j=bridge_job.active()
+        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200]}
     if isinstance(msg,dict) and msg.get('action')=='job-poll':return {'job':bridge_job.active()}
     if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'))}
     if isinstance(msg,dict) and msg.get("action")=="poll":return bridge_control.poll()
