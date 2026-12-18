@@ -1,8 +1,8 @@
 [Setup]
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.35-beta.25
-VersionInfoVersion=0.35.0.25
+AppVersion=0.35-beta.27
+VersionInfoVersion=0.35.0.27
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest
@@ -26,7 +26,7 @@ Source: "..\chrome-bridge\monitor.js"; DestDir: "{app}\bridge\extension-update";
 Name: "{autoprograms}\CCP Fiscal"; Filename: "{app}\CCP-NFSe.exe"
 Name: "{userdesktop}\CCP NFS-e"; Filename: "{app}\CCP-NFSe.exe"
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bridge\register-host.ps1"" -ExtensionId akhbjfghgdffmokidkbfdagoknkdaape"; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bridge\register-host.ps1"""; Flags: runhidden waituntilterminated
 
 Filename: "{app}\CCP-NFSe.exe"; Description: "Abrir CCP Fiscal"; Flags: nowait postinstall skipifsilent
 

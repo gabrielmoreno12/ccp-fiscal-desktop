@@ -314,24 +314,41 @@ function portalStep(j, phase, execute=false, expected=null) {
   const activity=/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
   const matchesActivity=s=>activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
   if(['activities','expand','selected'].includes(phase)){
+    // PGDAS renders activity checkboxes as hidden inputs or icon links.
+    const rows=list('a,label,[role=checkbox],tr,li,div').filter(e=>{
+      const s=norm(e.innerText);
+      return s.length<230&&matchesActivity(s)&&!Array.from(e.children||[]).some(c=>norm(c.innerText)===s);
+    });
+    const target=one(rows);
+    if(target){
+      let row=target;
+      for(let p=target.parentElement;p&&p!==document.body;p=p.parentElement){
+        if(!matchesActivity(norm(p.innerText))||norm(p.innerText).length>240)break;
+        if(p.querySelector('input[type=checkbox]')||p.getAttribute('aria-checked')!==null||/list-group-item|activity-row/.test(p.className||'')){row=p;break;}
+      }
+      const input=row.querySelector('input[type=checkbox]');
+      const checked=!!input?.checked||row.getAttribute('aria-checked')==='true'||
+        !!row.querySelector('.glyphicon-check,.fa-check-square,.fa-check-square-o')||
+        /(?:^|\s)(?:list-group-item-success|active|selected|checked)(?:\s|$)/.test(String(row.className));
+      const other=[...document.querySelectorAll('input[type=checkbox]:checked')].filter(e=>!row.contains(e)&&e!==input);
+      if(other.some(e=>e.getClientRects().length))return block();
+      if(checked){
+        const saveButton=one(controls(/^salvar$/).filter(e=>!e.closest('nav,aside,.sidebar,.list-group')));
+        return click(saveButton,'allocation','activity');
+      }
+      if(phase==='selected')return null;
+      const action=target.closest('a,button,label,[role=checkbox]')||row.querySelector('a,[role=checkbox]')||target;
+      return click(action,'selected','activity');
+    }
     const boxes=list('input[type=checkbox]');
     const field=one(boxes.filter(e=>matchesActivity(label(e))||matchesActivity(norm(container(e,/fator r/,boxes)?.innerText))));
-    if(!field){
-      // Some versions render links with check-square icons instead of native inputs.
-      const link=one(list('a,[role=checkbox]').filter(e=>matchesActivity(norm(e.innerText))));
-      if(link){
-        const checked=e=>e.getAttribute('aria-checked')==='true'||!!e.querySelector('.fa-check-square-o,.fa-check-square,.glyphicon-check');
-        if(list('a,[role=checkbox]').some(e=>e!==link&&checked(e)))return block();
-        if(checked(link))return click(save,'allocation','activity');
-        if(phase==='selected'||(!link.querySelector('.fa-square-o,.fa-square,.glyphicon-unchecked')&&link.getAttribute('aria-checked')!=='false'))return null;
-        return click(link,'selected','activity');
-      }
-      if(phase!=='activities')return null;
-      return click(one(controls(/^prestacao de servicos,? exceto para o exterior$/)),'expand','activity');
+    if(field){
+      if(boxes.some(e=>e!==field&&e.checked))return block();
+      if(!field.checked)return phase==='selected'?null:click(field,'selected','activity');
+      return click(one(controls(/^salvar$/)),'allocation','activity');
     }
-    if([...document.querySelectorAll('input[type=checkbox]')].some(e=>e!==field&&e.checked))return block();
-    if(!field.checked)return phase==='selected'?null:click(field,'selected','activity');
-    return click(save,'allocation','activity');
+    if(phase!=='activities')return null;
+    return click(one(controls(/^prestacao de servicos,? exceto para o exterior$/)),'expand','activity');
   }
   if(phase==='allocation'){
     const f=one(fields);
