@@ -1,8 +1,8 @@
 [Setup]
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.35-beta.16
-VersionInfoVersion=0.35.0.16
+AppVersion=0.35-beta.17
+VersionInfoVersion=0.35.0.17
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest
@@ -18,6 +18,8 @@ Source: "..\chrome-bridge\CCP-Bridge-Host.exe"; DestDir: "{app}\bridge"; Flags: 
 Source: "..\chrome-bridge\register-host.ps1"; DestDir: "{app}\bridge"; Flags: ignoreversion
 Source: "..\chrome-bridge\manifest.json"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\background.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
+Source: "..\chrome-bridge\popup.html"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
+Source: "..\chrome-bridge\popup.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\CCP Fiscal"; Filename: "{app}\CCP-NFSe.exe"
 Name: "{userdesktop}\CCP NFS-e"; Filename: "{app}\CCP-NFSe.exe"
