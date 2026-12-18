@@ -38,3 +38,15 @@ class BridgeControlTests(unittest.TestCase):
             self.assertFalse(b.acknowledge(token,'pgdas'))
             self.assertTrue(b.acknowledge(token,'profile-found'))
             self.assertEqual(b.response(token)['screen'],'profile-found')
+
+    def test_navigation_commands(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {'LOCALAPPDATA':d}):
+            for command,screen in [('open-profile','profile-opened'),('profile-form','form-found'),('pgdas-menu','pgdas-found'),('open-pgdas','pgdas-opened'),('documents-menu','docs-both')]:
+                token=b.request(command)
+                self.assertEqual(b.poll()['command'],command)
+                self.assertFalse(b.acknowledge(token,'invalid'))
+                self.assertTrue(b.acknowledge(token,screen))
+                self.assertEqual(b.response(token)['screen'],screen)
+                self.assertIsNone(b.poll()['command'])
+            for command in ('submit','pay','fill-cnpj'):
+                with self.assertRaises(ValueError):b.request(command)
