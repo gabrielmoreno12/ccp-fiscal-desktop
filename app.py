@@ -230,9 +230,10 @@ class Window(QMainWindow):
         layout.addLayout(actions)
         refresh=QPushButton('Importar empresas disponíveis')
         send=QPushButton('Transmitir no e-CAC')
+        batch=QPushButton('Transmitir lote')
         send.setObjectName('primary')
         stop=QPushButton('Encerrar processo')
-        for button in (refresh,send,stop):actions.addWidget(button)
+        for button in (refresh,send,batch,stop):actions.addWidget(button)
         actions.addStretch()
         table=QTableWidget(0,6)
         table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
@@ -258,13 +259,16 @@ class Window(QMainWindow):
         rows=[]
         documents={}
         finished=set()
+        queue_ids=[]
+        batch_current=[None]
         def selected():
             i=table.currentRow()
             return rows[i] if 0<=i<len(rows) else None
         def update(*_):
             job=jobs.active()
             ready=self.das_button.isEnabled() and not job
-            send.setEnabled(bool(selected() and ready))
+            send.setEnabled(bool(selected() and ready and not queue_ids and batch_current[0] is None))
+            batch.setEnabled(bool(rows and ready and not queue_ids and batch_current[0] is None))
             refresh.setEnabled(ready)
             bridge_choose.setEnabled(not job)
             stop.setEnabled(bool(job))
@@ -273,10 +277,20 @@ class Window(QMainWindow):
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
                 elif stage=='complete' and job['id'] not in finished:
                     finished.add(job['id'])
+                    advance=batch_current[0]==job['id']
+                    if advance:batch_current[0]=None
                     jobs.cancel()
                     refresh_rows()
                     summary.setText(job['cnpj']+' | '+job['period']+' — Guia e recibo arquivados.')
+                    if advance:
+                        QTimer.singleShot(500,run_next)
+                elif batch_current[0]==job['id'] and stage in ('blocked','existing','identity','payroll','divergent','unknown','cancelled'):
+                    queue_ids.clear();batch_current[0]=None
+                    summary.setText('Lote interrompido. Revise a empresa atual no Bridge.')
                 else:summary.setText('Acompanhe o processo no Monitor Bridge do Chrome.')
+            elif batch_current[0] is not None:
+                queue_ids.clear();batch_current[0]=None
+                summary.setText('Lote interrompido. Confira o resultado no e-CAC.')
         def refresh_rows():
             if jobs.active():return
             rows.clear()
@@ -322,11 +336,49 @@ class Window(QMainWindow):
                 table.item(table.currentRow(),5).setText('Enviado ao Bridge')
                 update()
             except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
+        def run_next():
+            if jobs.active():return
+            while queue_ids:
+                key=queue_ids.pop(0)
+                index=next((i for i,c in enumerate(rows) if (c['cnpj'],c['period'])==key),None)
+                if index is None:
+                    queue_ids.clear();summary.setText('Lote interrompido. Empresa removida da conferência.');return
+                try:
+                    c=jobs.eligible(rows[index]['report'])
+                    from bridge_archive import destination
+                    destination(c,bridge_root.text(),self.get_config()['folders'])
+                    table.selectRow(index)
+                    job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                    batch_current[0]=job['id']
+                    table.item(index,5).setText('Enviado ao Bridge')
+                    summary.setText(f'Lote em andamento · {len(queue_ids)} restante(s).')
+                    update();return
+                except Exception as exc:
+                    queue_ids.clear();summary.setText('Lote interrompido — '+str(exc));return
+            summary.setText('Lote concluído. Guias e recibos arquivados.')
+            update()
+        def start_batch():
+            if jobs.active() or queue_ids or batch_current[0]:return
+            # Production eligibility is enforced for every item, including in test mode.
+            keys=[]
+            for c in rows:
+                try:jobs.eligible(c['report'])
+                except ValueError:continue
+                keys.append((c['cnpj'],c['period']))
+            if not keys:
+                summary.setText('Nenhuma empresa liberada para um novo envio.');return
+            if not bridge_root.text():
+                summary.setText('Selecione a superpasta antes de iniciar o lote.');return
+            if QMessageBox.question(self,'Transmitir lote',f'Transmitir {len(keys)} empresa(s) em sequência no e-CAC? As transmissões são reais.',
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+            queue_ids.extend(keys);run_next()
         def stop_job():
+            queue_ids.clear();batch_current[0]=None
             jobs.cancel()
             summary.setText('Processo encerrado. Uma transmissão já iniciada não pode ser desfeita.')
             update()
         send.clicked.connect(send_job)
+        batch.clicked.connect(start_batch)
         stop.clicked.connect(stop_job)
         refresh.clicked.connect(refresh_rows)
         table.currentCellChanged.connect(update)
@@ -407,6 +459,7 @@ class Window(QMainWindow):
         button=QPushButton('Importar SN (PDF)'); button.setObjectName('primary'); tools.addWidget(button)
         folder=QPushButton('Localizar na superpasta'); tools.addWidget(folder); folder.clicked.connect(self.audit_das_folder)
         export=QPushButton('Exportar TXT'); tools.addWidget(export); export.clicked.connect(self.export_das)
+        remove=QPushButton('Excluir selecionadas'); tools.addWidget(remove); remove.clicked.connect(self.remove_das_rows)
         tools.addStretch()
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); self.das_output.hide()
         self.das_rows=[]; self.das_summary=QLabel('Nenhuma conferência realizada')
@@ -414,7 +467,7 @@ class Window(QMainWindow):
         self.das_search=QLineEdit(); self.das_search.setPlaceholderText('Buscar empresa ou CNPJ'); filters.addWidget(self.das_search,1)
         self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
         self.das_table=QTableWidget(0,8); self.das_table.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
-        self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setAlternatingRowColors(True); self.das_table.setItemDelegate(DasDivider(self.das_table)); self.das_table.horizontalHeader().setSectionsMovable(False)
+        self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.das_table.setAlternatingRowColors(True); self.das_table.setItemDelegate(DasDivider(self.das_table)); self.das_table.horizontalHeader().setSectionsMovable(False)
         self.das_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.das_table.horizontalHeader().setStretchLastSection(True); self.das_table.setColumnWidth(0,190)
         split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1); split.addWidget(self.das_table)
         detail=QWidget(); dv=QVBoxLayout(detail); dv.setContentsMargins(8,0,0,0); dv.addWidget(QLabel('Detalhes da empresa'))
@@ -447,8 +500,28 @@ class Window(QMainWindow):
         self.das_table.setRowCount(0)
         for report,name in entries:self.add_das_row(report,name)
 
+    def remove_das_rows(self):
+        if not self.das_button.isEnabled() or self.busy:return
+        indices=sorted({i.row() for i in self.das_table.selectedIndexes()},reverse=True)
+        if not indices:return
+        if QMessageBox.question(self,'Excluir da conferência',f'Remover {len(indices)} linha(s) da lista? Os PDFs originais serão preservados.',
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+        for i in indices:
+            del self.das_rows[i]
+            self.das_table.removeRow(i)
+        self.das_output.setPlainText('\n\n'.join(r for r,_ in self.das_rows))
+        self.das_summary.setText(f'{len(self.das_rows)} relatório(s) na conferência.')
+        for label,tile in self.das_metrics.items():
+            tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
+
     def add_das_row(self,report,name):
         from decimal import Decimal
+        match=re.search(r'^CNPJ: (\d{14})$',report,re.M)
+        period=re.search(r'^Competência: (\d{2}/\d{4})$',report,re.M)
+        if match and period:
+            for i,(old,_) in enumerate(self.das_rows):
+                if re.search(r'^CNPJ: '+match[1]+r'$',old,re.M) and re.search(r'^Competência: '+re.escape(period[1])+r'$',old,re.M):
+                    self.das_rows.pop(i);self.das_table.removeRow(i);break
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
         keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
         values=[fields.get(k) for k in keys]
@@ -492,10 +565,10 @@ class Window(QMainWindow):
             else:details.append(line)
         self.das_detail.setPlainText('\n'.join(details))
     def export_das(self):
-        if not self.das_output.toPlainText():return
+        if not self.das_rows:return
         path,_=QFileDialog.getSaveFileName(self,'Exportar conferência','conferencia-das.txt','Texto (*.txt)')
         if not path:return
-        try:Path(path).write_text(self.das_output.toPlainText(),encoding='utf-8')
+        try:Path(path).write_text('\n\n'.join(r for r,_ in self.das_rows),encoding='utf-8')
         except OSError:QMessageBox.warning(self,'Exportação','Não foi possível gravar o relatório.')
     def audit_das_folder(self):
         folder=QFileDialog.getExistingDirectory(self,'Superpasta das empresas',self.get_config().get('out',''))
@@ -519,7 +592,7 @@ class Window(QMainWindow):
             if directory.name==f'{period[1]:02d}-{period[0]}' and directory.parent.name==str(period[0]):
                 self.audit_root=str(directory.parent.parent.parent)
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
-        self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_output.clear(); self.das_rows.clear(); self.das_table.setRowCount(0); self.das_detail.clear(); self.das_band.setText('Faixa: —'); self.das_rate.setText('Alíquota efetiva: —'); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
+        self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_detail.clear(); self.das_band.setText('Faixa: —'); self.das_rate.setText('Alíquota efetiva: —'); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
         cached=list(self.batch_results.values())+[self.result]
         def worker():
             seen=set()
