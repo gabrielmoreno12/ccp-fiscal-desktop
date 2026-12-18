@@ -368,6 +368,55 @@ class Window(QMainWindow):
                 table.item(table.currentRow(),4).setText('Transmitido (manual)' if mark else 'Conciliado' if value==c['das'] and shares_match(c,entered_shares()) else 'Partilha pendente' if value==c['das'] else 'Divergência')
                 update()
             except Exception as exc:QMessageBox.warning(self,'PGDAS-D',str(exc) if isinstance(exc,ValueError) else 'Falha ao salvar histórico.')
+        bridge_bar=QHBoxLayout(); layout.addLayout(bridge_bar)
+        bridge_root=QLineEdit(); bridge_root.setReadOnly(True); bridge_root.setPlaceholderText('Superpasta para arquivamento Bridge'); bridge_bar.addWidget(bridge_root,1)
+        bridge_choose=QPushButton('Selecionar superpasta'); bridge_bar.addWidget(bridge_choose)
+        bridge_enable=QCheckBox('Arquivar automaticamente'); bridge_bar.addWidget(bridge_enable)
+        bridge_status=QLabel('Bridge: aguardando configuração'); layout.addWidget(bridge_status)
+        bridge_results=queue.Queue()
+        bridge_active=[False]
+        bridge_seen=set()
+        def choose_bridge():
+            folder=QFileDialog.getExistingDirectory(self,'Superpasta das empresas',bridge_root.text())
+            if folder:
+                bridge_root.setText(folder); bridge_seen.clear()
+        bridge_choose.clicked.connect(choose_bridge)
+        def poll_bridge():
+            while not bridge_results.empty():
+                message=bridge_results.get_nowait()
+                bridge_status.setText(message); self.record(message)
+            if not bridge_enable.isChecked() or not bridge_root.text() or bridge_active[0]:return
+            from bridge_archive import archive
+            inbox=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'bridge-inbox'
+            if not inbox.is_dir():return
+            candidates=[dict(c) for c in rows if c['annex']=='III' and c['retained']==0]
+            if not candidates:return
+            root=bridge_root.text(); folders=dict(self.get_config()['folders'])
+            pending=[p for p in sorted(inbox.glob('*.json')) if p not in bridge_seen][:10]
+            if not pending:return
+            bridge_active[0]=True
+            def worker():
+                try:
+                    for p in pending:
+                        try:
+                            source=json.loads(p.read_text(encoding='utf-8'))['path']
+                            successes=[]
+                            for c in candidates:
+                                try:
+                                    kind,data,target=archive(source,c,root,folders)
+                                    successes.append(target)
+                                    break
+                                except ValueError:continue
+                            if successes:
+                                p.unlink(); bridge_results.put('Bridge: arquivado '+successes[0].name)
+                            else:
+                                bridge_seen.add(p); bridge_results.put('Bridge: documento pendente — confira identidade, valores e pasta')
+                        except Exception as exc:
+                            bridge_seen.add(p); bridge_results.put('Bridge: falha local '+type(exc).__name__)
+                finally:bridge_active[0]=False
+            threading.Thread(target=worker,daemon=True).start()
+        bridge_enable.toggled.connect(lambda _:bridge_seen.clear())
+        self.bridge_timer=QTimer(self); self.bridge_timer.timeout.connect(poll_bridge); self.bridge_timer.start(2000)
         refresh.clicked.connect(refresh_rows); table.currentCellChanged.connect(load_row)
         review.toggled.connect(update); official.textChanged.connect(update)
         copy_cnpj.clicked.connect(lambda:copy_value('cnpj')); copy_normal.clicked.connect(lambda:copy_value('normal')); copy_retained.clicked.connect(lambda:copy_value('retained'))
