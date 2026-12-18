@@ -15,9 +15,20 @@ async function pollControl(){
   if(!enabled)return;
   try {
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
-    if(p?.command==='ping' && /^[a-f0-9]{32}$/.test(p.id)){
-      const ack=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'ack',id:p.id});
-      if(ack?.ok)await chrome.storage.local.set({status:'Comunicação bidirecional confirmada'});
+    if(['ping','inspect'].includes(p?.command) && /^[a-f0-9]{32}$/.test(p.id)){
+      let screen=null;
+      if(p.command==='inspect'){
+        const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+        screen='unavailable';
+        if(tab?.url){
+          const u=new URL(tab.url);
+          if(u.protocol==='https:' && /(^|\.)receita\.(fazenda|economia|federal)\.gov\.br$/.test(u.hostname)){
+            screen=/pgdas/i.test(u.pathname)?'pgdas':/simples/i.test(u.hostname+u.pathname)?'simples':/^(cav|ecac)\./i.test(u.hostname)?'ecac':'other';
+          } else screen='other';
+        }
+      }
+      const ack=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'ack',id:p.id,screen});
+      if(ack?.ok)await chrome.storage.local.set({status:p.command==='inspect'?'Identificação da página: '+screen:'Comunicação bidirecional confirmada'});
     }
   } catch(e){await chrome.storage.local.set({status:String(e.message||e)});}
 }
