@@ -47,11 +47,18 @@ async function pollControl(){
                 const elements=[...document.querySelectorAll('a,button,input[type=button],input[type=submit],[role=button]')].filter(visible);
                 const matches=re=>elements.filter(e=>[e.textContent,e.value,e.title,e.getAttribute('aria-label')].some(t=>re.test(norm(t))));
                 const profile=/^(alterar|trocar|mudar) perfil( de acesso)?$/;
-                const pgdas=/^(pgdas-d|pgdas-d e defis|pgdas-d e defis - a partir de 2018|programa gerador do documento de arrecadacao do simples nacional)( - a partir de 2018)?$/;
+                const pgdas=/^(pgdas-d|pgdas-d e defis|pgdas-d e defis 2018|pgdas-d e defis - a partir de 2018|programa gerador do documento de arrecadacao do simples nacional)( - a partir de 2018)?$/;
                 if(['controls','open-profile','pgdas-menu','open-pgdas'].includes(cmd)){
                   const isProfile=['controls','open-profile'].includes(cmd);
                   const prefix=isProfile?'profile':'pgdas';
-                  const list=matches(isProfile?profile:pgdas);
+                  let list=matches(isProfile?profile:pgdas);
+                  if(!isProfile){
+                    const exact=list.filter(e=>{
+                      if(!e.matches('a[href]'))return false;
+                      try{const u=new URL(e.href,location.href);return u.origin===location.origin&&u.pathname.toLowerCase()==='/ecac/aplicacao.aspx'&&u.searchParams.get('id')==='10009';}catch{return false;}
+                    });
+                    if(exact.length)list=[exact.find(e=>new URL(e.href).searchParams.get('origem')==='menu')||exact[0]];
+                  }
                   if(list.length!==1)return prefix+(list.length?'-ambiguous':'-missing');
                   if(cmd.startsWith('open-')){
                     const e=list[0];
@@ -62,10 +69,21 @@ async function pollControl(){
                   return prefix+'-found';
                 }
                 if(cmd==='profile-form'){
-                  const fields=[...document.querySelectorAll('input:not([type=hidden]):not([type=password])')].filter(e=>visible(e)&&!e.readOnly&&[e.name,e.id,e.placeholder,e.title,e.getAttribute('aria-label'),...Array.from(e.labels||[],l=>l.textContent)].some(t=>/\bcnpj\b/.test(norm(t).replace(/[_-]/g,' '))||/cnpj/i.test(t||'')));
+                  const target='procurador de pessoa juridica - cnpj';
+                  const fields=[...document.querySelectorAll('input:not([type=hidden]):not([type=password])')].filter(e=>{
+                    if(!visible(e)||e.readOnly)return false;
+                    const labels=[e.title,e.placeholder,e.getAttribute('aria-label'),...Array.from(e.labels||[],l=>l.textContent)];
+                    if(labels.some(t=>norm(t)===target))return true;
+                    for(let p=e.parentElement,depth=0;p&&depth<5;p=p.parentElement,depth++){
+                      const inputs=[...p.querySelectorAll('input:not([type=hidden]):not([type=button]):not([type=submit])')].filter(visible);
+                      if(inputs.length>1)break;
+                      if(inputs.length===1&&inputs[0]===e&&norm(p.innerText).includes(target)&&!norm(p.innerText).includes('cnpj matriz'))return true;
+                    }
+                    return false;
+                  });
                   return fields.length===1?'form-found':fields.length?'form-ambiguous':'form-missing';
                 }
-                const guide=matches(/^(gerar|emitir|imprimir|baixar) (a )?(guia )?das$/).length;
+                const guide=matches(/^(gerar|emitir|imprimir|baixar) (a )?(guia )?das$/).filter(e=>!norm(e.textContent).includes('pagar')).length;
                 const receipt=matches(/^(consultar|imprimir|baixar|emitir|visualizar) (o )?recibo( de entrega)?$/).length;
                 const query=matches(/^(consultar (declaracoes|apuracoes)( transmitidas)?|consulta de declaracoes|declaracoes transmitidas)$/).length;
                 return guide&&receipt?'docs-both':guide?'docs-guide':receipt?'docs-receipt':query?'docs-query':'docs-missing';
