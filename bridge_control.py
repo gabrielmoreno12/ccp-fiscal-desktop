@@ -14,7 +14,7 @@ def write(path,data):
 
 def request():
     token=uuid.uuid4().hex
-    write(root()/'request.json',{'id':token,'expires':time.time()+30,'action':'ping'})
+    write(root()/'request.json',{'id':token,'expires':time.time()+120,'action':'ping'})
     return token
 
 def poll():
