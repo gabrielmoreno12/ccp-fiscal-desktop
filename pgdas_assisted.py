@@ -1,5 +1,6 @@
 """Local assisted PGDAS workflow; never accesses or submits portal data."""
 import hashlib
+import json
 import re
 import sqlite3
 from contextlib import closing
@@ -32,17 +33,41 @@ def candidate(report):
     except (KeyError,ArithmeticError,ValueError):
         return None
 
+def tax_shares(c):
+    """Return complete consistent expected shares, or None."""
+    names=('IRPJ','CSLL','COFINS','PIS','CPP','ISS' if c['annex']=='III' else 'ICMS')
+    values={}
+    try:
+        for line in c['report'].splitlines():
+            m=re.fullmatch(r'(IRPJ|CSLL|COFINS|PIS|CPP|ISS|ICMS): CCP (\S+) \| Domínio (\S+) \| Diferença (\S+)',line)
+            if not m:continue
+            name=m[1]
+            if name in values or name not in names:return None
+            proposed,sn,diff=map(Decimal,m.groups()[1:])
+            if not all(v.is_finite() for v in (proposed,sn,diff)) or min(proposed,sn)<0 or proposed!=sn or diff!=0:return None
+            values[name]=(sn,proposed)
+        if set(values)!=set(names) or sum(v[0] for v in values.values())!=c['das']:return None
+        return {name:values[name] for name in names}
+    except (ArithmeticError,ValueError):return None
+
+def shares_match(c,official):
+    expected=tax_shares(c)
+    return bool(expected and set(official)==set(expected) and all(official[k]==v[1] for k,v in expected.items()))
+
 class History:
     def __init__(self,path):
         self.path=Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS assisted (cnpj TEXT, period TEXT, fingerprint TEXT, official TEXT, transmitted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(cnpj,period))')
+            columns={row[1] for row in db.execute('PRAGMA table_info(assisted)')}
+            if 'shares' not in columns:db.execute("ALTER TABLE assisted ADD COLUMN shares TEXT NOT NULL DEFAULT '{}'")
     def get(self,c):
         with closing(sqlite3.connect(self.path)) as db, db:
-            return db.execute('SELECT fingerprint,official,transmitted FROM assisted WHERE cnpj=? AND period=?',(c['cnpj'],c['period'])).fetchone()
-    def save(self,c,official,transmitted=False):
+            return db.execute('SELECT fingerprint,official,transmitted,shares FROM assisted WHERE cnpj=? AND period=?',(c['cnpj'],c['period'])).fetchone()
+    def save(self,c,official,transmitted=False,shares=None):
         if not official.is_finite() or official<0 or (transmitted and official!=c['das']):raise ValueError("Valor inválido ou divergente")
+        if shares is not None and transmitted and not shares_match(c,shares):raise ValueError("Partilha tributária divergente ou incompleta")
         with closing(sqlite3.connect(self.path)) as db, db:
             old=db.execute('SELECT transmitted FROM assisted WHERE cnpj=? AND period=?',(c['cnpj'],c['period'])).fetchone()
             if old and old[0]:raise ValueError("Transmissão já registrada; revisão manual necessária")
-            db.execute('INSERT OR REPLACE INTO assisted VALUES (?,?,?,?,?)',(c['cnpj'],c['period'],c['fingerprint'],str(official),int(transmitted)))
+            db.execute('INSERT OR REPLACE INTO assisted (cnpj,period,fingerprint,official,transmitted,shares) VALUES (?,?,?,?,?,?)',(c['cnpj'],c['period'],c['fingerprint'],str(official),int(transmitted),json.dumps({k:str(v) for k,v in (shares or {}).items()})))
