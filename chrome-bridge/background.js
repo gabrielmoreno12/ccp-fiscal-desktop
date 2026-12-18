@@ -11,7 +11,7 @@ chrome.downloads.onChanged.addListener(async delta => {
   });
 });
 let polling=false;
-const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu'];
+const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'];
 async function pollControl(){
   if(polling)return;
   polling=true;
@@ -20,7 +20,7 @@ async function pollControl(){
     if(!enabled)return;
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
     if(!commands.includes(p?.command)||!/^[a-f0-9]{32}$/.test(p.id))return;
-    let screen=null;
+    let screen=null,values=null;
     if(p.command!=='ping'){
       const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
       screen='unavailable';
@@ -31,15 +31,15 @@ async function pollControl(){
         }else screen='other';
       }
       if(p.command!=='inspect'){
-        const ecacOnly=['controls','open-profile','profile-form'].includes(p.command);
+        const ecacOnly=['controls','open-profile','profile-form','fill-cnpj','open-simples'].includes(p.command);
         if(ecacOnly?screen==='ecac':['ecac','pgdas','simples'].includes(screen)){
-          const mutates=['open-profile','open-pgdas'].includes(p.command);
+          const mutates=['open-profile','open-pgdas','fill-cnpj','open-simples','fill-period','monthly-menu','query-menu'].includes(p.command);
           const {lastAttempt}=await chrome.storage.local.get('lastAttempt');
           if(mutates && lastAttempt===p.id)screen='already-attempted';
           else{
             if(mutates)await chrome.storage.local.set({lastAttempt:p.id});
             try{
-              const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},args:[p.command],func:(cmd)=>{
+              const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},args:[p.command,p.cnpj||null,p.period||null],func:(cmd,cnpj,period)=>{
                 if(location.protocol!=='https:' || !/(^|\.)receita\.(fazenda|economia|federal)\.gov\.br$/i.test(location.hostname))return 'other';
                 if(['controls','open-profile','profile-form'].includes(cmd)&&!/^(cav|ecac)\.receita\.(fazenda|economia|federal)\.gov\.br$/i.test(location.hostname))return 'other';
                 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
@@ -68,7 +68,7 @@ async function pollControl(){
                   }
                   return prefix+'-found';
                 }
-                if(cmd==='profile-form'){
+                if(['profile-form','fill-cnpj'].includes(cmd)){
                   const target='procurador de pessoa juridica - cnpj';
                   const fields=[...document.querySelectorAll('input:not([type=hidden]):not([type=password])')].filter(e=>{
                     if(!visible(e)||e.readOnly)return false;
@@ -81,20 +81,81 @@ async function pollControl(){
                     }
                     return false;
                   });
-                  return fields.length===1?'form-found':fields.length?'form-ambiguous':'form-missing';
+                  if(fields.length!==1)return fields.length?'form-ambiguous':'form-missing';
+                  if(cmd==='profile-form')return 'form-found';
+                  if(!/^\d{14}$/.test(cnpj||''))return 'unavailable';
+                  const field=fields[0];
+                  field.focus(); field.value=cnpj; field.dispatchEvent(new Event('input',{bubbles:true})); field.dispatchEvent(new Event('change',{bubbles:true}));
+                  return field.value.replace(/\D/g,'')===cnpj?'cnpj-filled':'unavailable';
+                }
+                if(cmd==='open-simples'){
+                  const list=matches(/^simples nacional$/);
+                  if(list.length!==1)return list.length?'simples-ambiguous':'simples-missing';
+                  if(list[0].matches('input[type=submit],button[type=submit]'))return 'unavailable';
+                  list[0].click();return 'simples-opened';
+                }
+                if(['verify-profile','period-form','fill-period','official-table','monthly-menu','query-menu'].includes(cmd)){
+                  const body=document.body.innerText;
+                  const ids=[...body.matchAll(/Procurador de:\s*(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/gi)].map(m=>m[1].replace(/\D/g,''));
+                  if(!ids.length)return 'profile-unverified';
+                  if(ids.some(id=>id!==cnpj))return 'profile-mismatch';
+                  if(cmd==='verify-profile')return 'profile-match';
+                  if(!/pgdas-d\s*2018/i.test(body))return 'unavailable';
+                  if(cmd==='monthly-menu'||cmd==='query-menu'){
+                    const prefix=cmd==='monthly-menu'?'monthly':'query';
+                    const list=matches(cmd==='monthly-menu'?/^declaracao mensal$/:/^consultar declaracoes$/);
+                    if(list.length!==1)return prefix+(list.length?'-ambiguous':'-missing');
+                    const e=list[0];if(e.matches('input[type=submit],button[type=submit]')||e.closest('form')&&e.matches('button:not([type])'))return 'unavailable';
+                    e.click();return prefix+'-opened';
+                  }
+                  if(cmd==='period-form'||cmd==='fill-period'){
+                    const fields=[...document.querySelectorAll('input[type=text],input:not([type]),input[type=tel]')].filter(e=>{
+                      if(!visible(e)||e.readOnly)return false;
+                      const labels=[e.title,e.placeholder,e.getAttribute('aria-label'),...Array.from(e.labels||[],l=>l.textContent)];
+                      if(labels.some(t=>/periodo de apuracao|mm\/aaaa/.test(norm(t))))return true;
+                      for(let p=e.parentElement,depth=0;p&&depth<4;p=p.parentElement,depth++){
+                        const inputs=[...p.querySelectorAll('input[type=text],input:not([type]),input[type=tel]')].filter(visible);
+                        if(inputs.length>1)break;
+                        if(inputs.length===1&&/informe o periodo de apuracao/.test(norm(p.innerText)))return true;
+                      }return false;
+                    });
+                    if(fields.length!==1)return fields.length?'period-ambiguous':'period-missing';
+                    if(cmd==='period-form')return 'period-found';
+                    if(!/^(0[1-9]|1[0-2])\/2026$/.test(period||''))return 'unavailable';
+                    const field=fields[0];field.focus();field.value=period;field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));
+                    return field.value===period?'period-filled':'unavailable';
+                  }
+                  // Require explicit displayed competence, not merely a period elsewhere on page.
+                  const periods=[...body.matchAll(/(?:per[ií]odo de apura[çc][ãa]o|compet[eê]ncia)\s*:\s*(\d{2}\/\d{4})/gi)].map(m=>m[1]);
+                  if(!periods.length||periods.some(x=>x!==period))return 'period-unverified';
+                  const tables=[...document.querySelectorAll('table')].filter(t=>visible(t)&&/resumo da declaracao no simples nacional/.test(norm(t.innerText)));
+                  const keys=['IRPJ','CSLL','COFINS','PIS','CPP','IPI','ICMS','ISS','TOTAL'];
+                  const found=[];
+                  for(const t of tables){
+                    const rows=[...t.rows];
+                    for(let i=0;i<rows.length-1;i++){
+                      const h=[...rows[i].cells].map(c=>norm(c.innerText));
+                      if(h.join('|')!=='irpj|csll|cofins|pis/pasep|inss/cpp|ipi|icms|iss|total')continue;
+                      const v=[...rows[i+1].cells].map(c=>c.innerText.trim());
+                      if(v.length===9&&v.every(x=>/^(?:\d+|\d{1,3}(?:\.\d{3})+),\d{2}$/.test(x)))found.push(Object.fromEntries(keys.map((k,j)=>[k,v[j]])));
+                    }
+                  }
+                  if(found.length!==1)return found.length?'official-ambiguous':'official-missing';
+                  return {screen:'official-found',values:found[0]};
                 }
                 const guide=matches(/^(gerar|emitir|imprimir|baixar) (a )?(guia )?das$/).filter(e=>!norm(e.textContent).includes('pagar')).length;
                 const receipt=matches(/^(consultar|imprimir|baixar|emitir|visualizar) (o )?recibo( de entrega)?$/).length;
                 const query=matches(/^(consultar (declaracoes|apuracoes)( transmitidas)?|consulta de declaracoes|declaracoes transmitidas)$/).length;
                 return guide&&receipt?'docs-both':guide?'docs-guide':receipt?'docs-receipt':query?'docs-query':'docs-missing';
               }});
-              screen=result?.result||'unavailable';
+              const answer=result?.result;
+              if(answer&&typeof answer==='object'){screen=answer.screen;values=answer.values;}else screen=answer||'unavailable';
             }catch(e){screen='unavailable';}
           }
         }else screen='other';
       }
     }
-    const ack=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'ack',id:p.id,screen});
+    const ack=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'ack',id:p.id,screen,values});
     if(ack?.ok)await chrome.storage.local.set({status:p.command==='ping'?'Comunicação bidirecional confirmada':'Resultado: '+screen});
   }catch(e){await chrome.storage.local.set({status:String(e.message||e)});}
   finally{polling=false;}
