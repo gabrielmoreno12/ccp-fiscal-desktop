@@ -17,4 +17,4 @@ document.getElementById('pause').onclick=()=>current&&chrome.storage.local.set({
 document.getElementById('resume').onclick=()=>chrome.storage.local.remove('pilotPaused');
 document.getElementById('stop').onclick=()=>current&&chrome.storage.local.set({pilotCancelled:current.id});
 chrome.storage.onChanged.addListener(render);render();
-document.getElementById('monitor').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('monitor.html'),active:false});
+document.getElementById('monitor').onclick=()=>chrome.windows.create({url:chrome.runtime.getURL('monitor.html'),type:'popup',width:1060,height:800});

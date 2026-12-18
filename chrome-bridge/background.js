@@ -533,3 +533,13 @@ async function connectDesktop(){
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')connectDesktop();});
 chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled)connectDesktop();});
 connectDesktop();
+
+chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+  if(msg?.type!=='diagnostic-offline'||sender.url!==chrome.runtime.getURL('monitor.html'))return;
+  (async()=>{
+    await chrome.storage.local.set({enabled:false});
+    for(let i=0;i<50&&polling;i++)await new Promise(r=>setTimeout(r,100));
+    reply({idle:!polling});
+  })().catch(()=>reply({idle:false}));
+  return true;
+});
