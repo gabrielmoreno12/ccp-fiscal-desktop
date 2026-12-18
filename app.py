@@ -280,7 +280,7 @@ class Window(QMainWindow):
             matched=bool(c and shares_match(c,entered))
             for i,(name,widget) in enumerate(share_inputs.items()):
                 widget.setEnabled(not locked)
-                diff=entered[name]-expected[name][1] if name in entered else None
+                diff=entered[name]-expected[name][1] if expected and name in expected and name in entered else None
                 item=QTableWidgetItem(money(diff) if diff is not None else '—'); item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if diff is not None:item.setForeground(QColor('#22c55e' if diff==0 else '#ef4444'))
                 shares.setItem(i,4,item)
