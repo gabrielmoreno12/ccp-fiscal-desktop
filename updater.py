@@ -22,7 +22,7 @@ def urlopen(req,timeout):
     return build_opener(ReleaseRedirect()).open(req,timeout=timeout)
 
 APP_VERSION = '0.35'
-APP_TAG = "v0.35-beta.27"
+APP_TAG = "v0.35-beta.28"
 REPO = "gabrielmoreno12/ccp-fiscal-releases"
 LATEST_URL = "https://api.github.com/repos/" + REPO + "/releases/latest"
 INSTALLER = "CCP_Fiscal_Setup.exe"
@@ -131,44 +131,3 @@ def download_installer(info, destination, progress=None):
     finally:
         if os.path.exists(tmp_name):
             os.remove(tmp_name)
-
-def launch_update(installer):
-    """Run installation after this process exits, then reopen the installed app."""
-    import base64
-    import subprocess
-    import sys
-    if os.name != 'nt':
-        raise OSError('Atualização disponível no Windows')
-    exe = Path(sys.executable).resolve()
-    logdir = Path(os.environ['LOCALAPPDATA']) / 'CCP-NFSe' / 'Atualizacoes'
-    logdir.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env.update(CCP_UPDATE_PID=str(os.getpid()), CCP_UPDATE_INSTALLER=str(Path(installer).resolve()),
-               CCP_UPDATE_EXE=str(exe), CCP_UPDATE_LOG=str(logdir))
-    script = r"""
-$ErrorActionPreference = 'Stop'
-$log = Join-Path $env:CCP_UPDATE_LOG 'update-restart.log'
-try {
-    $parent = Get-Process -Id ([int]$env:CCP_UPDATE_PID) -ErrorAction SilentlyContinue
-    if ($parent) {
-        if (!$parent.WaitForExit(120000)) { throw 'Aplicativo não encerrou em 120 segundos.' }
-    }
-    $dir = Split-Path -Parent $env:CCP_UPDATE_EXE
-    $installLog = Join-Path $env:CCP_UPDATE_LOG 'installer.log'
-    $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $dir + '" /LOG="' + $installLog + '"'
-    $p = Start-Process -FilePath $env:CCP_UPDATE_INSTALLER -ArgumentList $arguments -Wait -PassThru
-    if ($p.ExitCode -ne 0) { throw ('Instalador retornou ' + $p.ExitCode) }
-    if (!(Test-Path -LiteralPath $env:CCP_UPDATE_EXE -PathType Leaf)) { throw 'Executável não encontrado.' }
-    Start-Process -FilePath $env:CCP_UPDATE_EXE -WorkingDirectory $dir
-    Add-Content -LiteralPath $log -Value ((Get-Date).ToString() + ' Instalação concluída e aplicativo iniciado.')
-} catch {
-    Add-Content -LiteralPath $log -Value ((Get-Date).ToString() + ' ' + $_.Exception.Message)
-    try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $log + '"') } catch {}
-    exit 1
-}
-"""
-    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
-    encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
-    subprocess.Popen(['powershell.exe','-NoProfile','-NonInteractive','-EncodedCommand',encoded],
-                     env=env, cwd=str(logdir), close_fds=True,
-                     creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
