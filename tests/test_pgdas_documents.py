@@ -19,3 +19,17 @@ class DocumentTests(unittest.TestCase):
     def test_wrong_identity(self):
         with self.assertRaises(ValueError):guide(GUIDE.replace(CNPJ,'99.999.999/0001-99'),C)
         with self.assertRaises(ValueError):receipt(RECEIPT.replace('11/2026','10/2026'),C)
+
+    def test_continued_guide(self):
+        multi=GUIDE.replace('1005 PIS','SENDA Página 1/2\n'+CNPJ+'\nnovembro/2026\nComposição do Documento de Arrecadação\n1005 PIS')
+        self.assertEqual(guide(multi,C)['principal'],Decimal('504.00'))
+        with self.assertRaises(ValueError):guide(multi.replace('novembro/2026','outubro/2026',1),C)
+    def test_read_all_pages(self):
+        from unittest.mock import patch, MagicMock
+        from pgdas_documents import read_text
+        pages=[MagicMock(),MagicMock()]
+        pages[0].extract_text.return_value='primeira'
+        pages[1].extract_text.return_value='segunda'
+        with patch('pdfplumber.open') as op:
+            op.return_value.__enter__.return_value.pages=pages
+            self.assertEqual(read_text('fake.pdf'),'primeira\nsegunda')
