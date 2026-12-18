@@ -374,6 +374,23 @@ class Window(QMainWindow):
         bridge_choose=QPushButton('Selecionar superpasta'); bridge_bar.addWidget(bridge_choose)
         bridge_enable=QCheckBox('Arquivar automaticamente'); bridge_bar.addWidget(bridge_enable)
         bridge_status=QLabel('Bridge: aguardando configuração'); bridge_status.setWordWrap(True); layout.addWidget(bridge_status)
+        from bridge_control import request, answered
+        bridge_test=QPushButton('Testar Chrome'); bridge_bar.addWidget(bridge_test)
+        bridge_probe=QTimer(self); bridge_probe.setInterval(1000)
+        probe_state=[None,0]
+        def start_probe():
+            try:
+                probe_state[:]=[request(),0]; bridge_test.setEnabled(False)
+                bridge_status.setText('Bridge: aguardando resposta do Chrome (até 120 s)')
+                bridge_probe.start()
+            except OSError as exc:bridge_status.setText('Bridge: '+str(exc))
+        def check_probe():
+            probe_state[1]+=1
+            if answered(probe_state[0]):
+                bridge_status.setText('Bridge: comunicação bidirecional confirmada'); bridge_probe.stop(); bridge_test.setEnabled(True)
+            elif probe_state[1]>=120:
+                bridge_status.setText('Bridge: sem resposta — confira extensão 0.2.0 e monitoramento'); bridge_probe.stop(); bridge_test.setEnabled(True)
+        bridge_test.clicked.connect(start_probe); bridge_probe.timeout.connect(check_probe)
         bridge_results=queue.Queue()
         bridge_active=[False]
         bridge_seen=set()
