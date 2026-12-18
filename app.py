@@ -9,7 +9,7 @@ import registry
 from core import run, HOSTS, valid_cnpj
 from report import money
 from batch import Control, Cancelled, parse_companies, execute
-from updater import check_latest, download_installer, APP_VERSION, APP_TAG
+from updater import check_latest, download_installer, launch_update, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
 from sat import probe, sync
 
@@ -765,7 +765,7 @@ class Window(QMainWindow):
         if answer==QMessageBox.StandardButton.Yes:
             try:
                 backup_settings(self.base)
-                subprocess.Popen([path,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CCPRESTART=1'],cwd=str(Path(path).parent),close_fds=True)
+                launch_update(path)
             except OSError:
                 self.record('Falha técnica: não foi possível executar o instalador')
                 QMessageBox.warning(self,'Atualização','Não foi possível iniciar o instalador.')
