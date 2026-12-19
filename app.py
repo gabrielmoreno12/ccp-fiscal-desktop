@@ -473,7 +473,7 @@ class Window(QMainWindow):
         top.addWidget(QLabel('Competência'))
         self.das_month=QComboBox(); self.das_month.addItems([f'{i:02d}' for i in range(1,13)]); self.das_month.setCurrentIndex(self.fields['month'].currentIndex()); top.addWidget(self.das_month)
         self.das_year=QSpinBox(); self.das_year.setRange(2026,2026); self.das_year.setValue(2026); top.addWidget(self.das_year)
-        layout.addWidget(QLabel('Simples Nacional / Anexos I e III — Comércio e Serviços'))
+        layout.addWidget(QLabel('Simples Nacional / Anexos I e III — Comércio e Serviços · Valores em reais'))
         metrics=QHBoxLayout(); layout.addLayout(metrics); self.das_metrics={}
         for label in ['Total','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']:
             tile=slate.Metric(label+'\n0'); tile.setObjectName('dasMetric'); tile.setMinimumHeight(58); metrics.addWidget(tile,1); self.das_metrics[label]=tile
@@ -621,7 +621,7 @@ class Window(QMainWindow):
                 report+='\nPendência: '+str(exc)
         journal.audit_row(key,name,fields.get('DAS calculado',''),status)
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
-        cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)) if v is not None else '—' for v in values]+[status]
+        cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)).removeprefix('R$').strip() if v is not None else '—' for v in values]+[status]
         row_kind=slate.das_row_kind(fields,status)
         for col,value in enumerate(cells):
             item=QTableWidgetItem(value); item.setToolTip(value)

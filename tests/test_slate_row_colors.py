@@ -23,7 +23,7 @@ class SlateRowColors(unittest.TestCase):
                     window.resize(1640,900)
                     window.show()
                     for name,difference,retained in [('Divergente','-10','5'),('Retido','0','5'),('Igual','0','0')]:
-                        report='\n'.join(['Receita Domínio: 100','Receita NFS-e: 100','Diferença receita: 0','DAS Domínio: 10','DAS calculado: '+('0' if difference!='0' else '10'),'Diferença DAS: '+difference,'Receita com ISS retido (SN): '+retained,'Faixa: 2','Alíquota efetiva: 6,4555%','IRPJ: CCP 1.25 | Domínio 1.25 | Diferença 0.00'])
+                        report='\n'.join(['Receita Domínio: 1234.56','Receita NFS-e: 1234.56','Diferença receita: 0','DAS Domínio: 10','DAS calculado: '+('0' if difference!='0' else '10'),'Diferença DAS: '+difference,'Receita com ISS retido (SN): '+retained,'Faixa: 2','Alíquota efetiva: 6,4555%','IRPJ: CCP 1.25 | Domínio 1.25 | Diferença 0.00'])
                         window.add_das_row(report,name)
                     window.result=dict(rows=[
                         dict(number=1,date='2026-11-10',classification='NORMAL',amount=100,taker='Empresa teste',retentions=['ISS'],iss_retention='SIM'),
@@ -57,7 +57,11 @@ class SlateRowColors(unittest.TestCase):
                         for col in range(1,7):
                             item=window.das_table.item(0,col)
                             QTest.mouseClick(window.das_table.viewport(),Qt.MouseButton.LeftButton,pos=window.das_table.visualItemRect(item).center())
-                            self.assertEqual(qt.clipboard().text(),item.text()[2:].strip())
+                            self.assertNotIn('R$',item.text())
+                            self.assertEqual(qt.clipboard().text(),item.text())
+                        self.assertEqual(window.das_table.item(0,1).text(),'1.234,56')
+                        self.assertEqual(window.das_table.item(0,3).text(),'0,00')
+                        self.assertEqual(window.das_table.item(0,6).text(),'-10,00')
                         window.das_shares.cellClicked.emit(0,1)
                         self.assertEqual(qt.clipboard().text(),'1.25')
                         window.copy_number('—')
@@ -70,6 +74,7 @@ class SlateRowColors(unittest.TestCase):
                         for row,kind in [(0,'retained'),(1,'cancelled')]:
                             for col in range(7):
                                 assert_cell(window.table,row,col,slate.tint_colors(kind,dark)[1])
+                        self.assertTrue(window.table.item(2,4).text().startswith('R$'))
                         self.assertEqual(window.table.item(2,3).foreground().color().name(),'#86efac' if dark else '#075521')
                 finally:
                     window.close()
