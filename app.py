@@ -1,8 +1,9 @@
 import os, sys, json, re, queue, threading, time, traceback, platform, subprocess
 from pathlib import Path
+from decimal import Decimal
 from datetime import date, datetime, timedelta
-from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent
-from PySide6.QtGui import QFont, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
+from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent, QItemSelectionModel
+from PySide6.QtGui import QFont, QFontMetrics, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
 import bridge_monitor as journal
 import credentials
@@ -16,14 +17,170 @@ from sat import probe, sync
 
 import slate_ui as slate
 
+# Separate roles keep display text, fiscal values and row identity independent.
+DAS_NUMBER = int(Qt.ItemDataRole.UserRole) + 1
+DAS_RECORD = DAS_NUMBER + 1
+DAS_STATUS = DAS_NUMBER + 2
+
+class DasAmount(QTableWidgetItem):
+    def __lt__(self,other):
+        a,b=self.data(DAS_NUMBER),other.data(DAS_NUMBER)
+        if a is None or b is None:
+            return a is not None and b is None
+        return Decimal(a)<Decimal(b)
+
 class DasDivider(slate.TintedRows):
     def paint(self,painter,option,index):
-        super().paint(painter,option,index)
-        if index.column()==4:
-            painter.save()
-            painter.setPen(QPen(QColor('#8099b5'),2))
-            painter.drawLine(option.rect.topRight(),option.rect.bottomRight())
-            painter.restore()
+        if index.column()!=7:
+            super().paint(painter,option,index)
+            return
+        opt=QStyleOptionViewItem(option)
+        self.initStyleOption(opt,index)
+        kind=index.data(Qt.ItemDataRole.UserRole)
+        selected=bool(opt.state & QStyle.StateFlag.State_Selected)
+        pal=opt.palette
+        bg=pal.alternateBase() if index.row()%2 else pal.base()
+        if kind in ('divergence','retained'):
+            bg=index.data(Qt.ItemDataRole.BackgroundRole)
+        elif selected:bg=pal.highlight()
+        painter.save()
+        painter.setClipRect(opt.rect)
+        painter.fillRect(opt.rect,bg)
+        status=index.data(DAS_STATUS) or opt.text.split(' · ',1)[0]
+        dark=pal.base().color().lightness()<128
+        fg,fill={
+            'Disponível para envio de DAS':('#a9d6ff','#193751') if dark else ('#184a78','#e3effb'),
+            'Divergência':('#ffc9c5','#70343b') if dark else ('#8e1520','#f8bfc4'),
+            'Bloqueado':('#c9d1d9','#30363d') if dark else ('#414b57','#e5e9ee'),
+        }.get(status,('#c9d1d9','#252d36') if dark else ('#475569','#ecf0f4'))
+        label='Disponível' if status=='Disponível para envio de DAS' else status
+        font=QFont(opt.font);font.setBold(True)
+        painter.setFont(font)
+        maxwidth=max(0,opt.rect.width()-12)
+        width=min(maxwidth,painter.fontMetrics().horizontalAdvance(label)+16)
+        height=min(opt.rect.height()-6,painter.fontMetrics().height()+6)
+        rect=QRectF(opt.rect.left()+6,opt.rect.center().y()-height/2,width,height)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen);painter.setBrush(QColor(fill));painter.drawRoundedRect(rect,5,5)
+        painter.setPen(QColor(fg))
+        painter.drawText(rect,int(Qt.AlignmentFlag.AlignCenter),painter.fontMetrics().elidedText(label,Qt.TextElideMode.ElideRight,max(0,int(width)-10)))
+        extra=opt.text.partition(' · ')[2]
+        if extra:
+            painter.setFont(opt.font);painter.setPen(pal.text().color())
+            rest=opt.rect.adjusted(int(width)+12,0,-4,0)
+            painter.drawText(rest,int(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter),painter.fontMetrics().elidedText(extra,Qt.TextElideMode.ElideRight,max(0,rest.width())))
+        if selected and kind in ('divergence','retained'):
+            painter.setPen(pal.link().color());painter.drawLine(opt.rect.topLeft(),opt.rect.topRight());painter.drawLine(opt.rect.bottomLeft(),opt.rect.bottomRight())
+        painter.restore()
+
+class DasTable(QTableWidget):
+    """One model and one selection, with a synchronized overlay for frozen columns."""
+    def __init__(self):
+        super().__init__(0,8)
+        self.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setItemDelegate(DasDivider(self))
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.horizontalHeader().setSectionsMovable(False)
+        self.horizontalHeader().moveSection(7,1)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.horizontalHeader().setStretchLastSection(False)
+        self.setAlternatingRowColors(True)
+        self.frozen=QTableView(self)
+        view=self.frozen
+        view.setObjectName('dasFrozen')
+        view.setModel(self.model());view.setSelectionModel(self.selectionModel())
+        view.setItemDelegate(DasDivider(view))
+        view.setSelectionMode(self.selectionMode());view.setSelectionBehavior(self.selectionBehavior())
+        view.setEditTriggers(self.editTriggers())
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.setShowGrid(False);view.setAlternatingRowColors(True)
+        view.horizontalHeader().setSectionsMovable(False)
+        view.horizontalHeader().moveSection(7,1)
+        view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for col in range(1,7):view.hideColumn(col)
+        view.setFrameShape(QFrame.Shape.NoFrame)
+        view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        view.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.verticalScrollBar().valueChanged.connect(view.verticalScrollBar().setValue)
+        view.verticalScrollBar().valueChanged.connect(self.verticalScrollBar().setValue)
+        self.horizontalHeader().sectionResized.connect(self.sync_columns)
+        view.horizontalHeader().sectionResized.connect(self.resize_fixed)
+        self.verticalHeader().sectionResized.connect(lambda row,old,new:view.setRowHeight(row,new))
+        self.model().rowsInserted.connect(lambda *_:QTimer.singleShot(0,self.sync_geometry))
+        self.model().rowsRemoved.connect(lambda *_:QTimer.singleShot(0,self.sync_geometry))
+        self.horizontalScrollBar().rangeChanged.connect(lambda *_:QTimer.singleShot(0,self.sync_geometry))
+        self._sizing=False
+        self.sync_geometry()
+
+    def resize_fixed(self,col,old,new):
+        if col in (0,7) and not self._sizing:
+            limit=max(100,self.viewport().width()-self.columnWidth(7 if col==0 else 0)-80)
+            self.setColumnWidth(col,min(new,limit))
+            self.sync_columns()
+
+    def sync_columns(self,*args):
+        if not hasattr(self,'frozen') or getattr(self,'_sizing',False):return
+        self._sizing=True
+        try:
+            for col in (0,7):self.frozen.setColumnWidth(col,self.columnWidth(col))
+        finally:self._sizing=False
+        self.sync_geometry()
+
+    def sync_geometry(self):
+        if not hasattr(self,'frozen'):return
+        view=self.frozen
+        view.verticalHeader().setFixedWidth(self.verticalHeader().width())
+        view.horizontalHeader().setFixedHeight(self.horizontalHeader().height())
+        view.verticalHeader().setDefaultSectionSize(self.verticalHeader().defaultSectionSize())
+        width=self.verticalHeader().width()+self.columnWidth(0)+self.columnWidth(7)
+        view.setGeometry(self.frameWidth(),self.frameWidth(),min(width,self.viewport().width()+self.verticalHeader().width()),
+                         self.horizontalHeader().height()+self.viewport().height())
+        view.verticalScrollBar().setValue(self.verticalScrollBar().value())
+        view.raise_()
+        view.show()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,'frozen'):
+            if event.size().width()!=event.oldSize().width():self.fit_columns()
+            else:self.sync_geometry()
+
+    def fit_columns(self):
+        if not hasattr(self,'frozen') or self._sizing:return
+        available=max(300,self.viewport().width())
+        fm=self.fontMetrics()
+        # Enough width for amounts and headers; wider windows distribute remaining space.
+        name=max(fm.horizontalAdvance('Empresa / relatório')+24, min(340, max([0]+[fm.horizontalAdvance(self.item(r,0).text())+18 for r in range(self.rowCount()) if self.item(r,0)])))
+        name=min(max(150,name),max(150,int(available*.36)))
+        state=max(118,fm.horizontalAdvance('Disponível')+32)
+        widths=[name]+[max(fm.horizontalAdvance(self.horizontalHeaderItem(c).text())+22,
+                   max([fm.horizontalAdvance('999.999,99')+14]+[QFontMetrics(self.item(r,c).font()).horizontalAdvance(self.item(r,c).text())+18 for r in range(self.rowCount()) if self.item(r,c)])) for c in range(1,7)]+[state]
+        extra=max(0,available-sum(widths))
+        widths[0]+=extra//3; widths[7]+=extra//9
+        rem=available-sum(widths)
+        if rem>0:
+            for c in range(1,7):widths[c]+=rem//6+(1 if c<=rem%6 else 0)
+        self._sizing=True
+        try:
+            for col,width in enumerate(widths):self.setColumnWidth(col,width)
+        finally:self._sizing=False
+        self.sync_columns()
+
+    def setRowHidden(self,row,hidden):
+        super().setRowHidden(row,hidden)
+        if hasattr(self,'frozen'):self.frozen.setRowHidden(row,hidden)
+
+    def sort_indicator(self,col,order):
+        for header in (self.horizontalHeader(),self.frozen.horizontalHeader()):
+            header.setSortIndicator(col,order);header.setSortIndicatorShown(True)
 
 class MoneyLabel(QLabel):
     def setText(self,value):
@@ -498,10 +655,11 @@ class Window(QMainWindow):
         filters=QHBoxLayout(); layout.addLayout(filters)
         self.das_search=QLineEdit(); self.das_search.setPlaceholderText('Buscar empresa ou CNPJ'); filters.addWidget(self.das_search,1)
         self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
-        self.das_table=QTableWidget(0,8); self.das_table.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
-        self.das_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.das_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.das_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.das_table.setAlternatingRowColors(True); self.das_table.setItemDelegate(DasDivider(self.das_table)); self.das_table.horizontalHeader().setSectionsMovable(False)
-        self.das_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.das_table.horizontalHeader().setStretchLastSection(True); self.das_table.setColumnWidth(0,190)
-        self.das_table.horizontalHeader().moveSection(7,1)
+        self.das_table=DasTable()
+        self.das_sort=None
+        for header in (self.das_table.horizontalHeader(),self.das_table.frozen.horizontalHeader()):
+            header.setSectionsClickable(True)
+            header.sectionClicked.connect(self.sort_das)
         split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1); split.addWidget(self.das_table)
         detail=QWidget(); dv=QVBoxLayout(detail); dv.setContentsMargins(8,0,0,0); dv.addWidget(QLabel('Detalhes da empresa'))
         highlights=QHBoxLayout(); dv.addLayout(highlights)
@@ -528,6 +686,10 @@ class Window(QMainWindow):
             tile.clicked.connect(lambda _,b=tile:b.setChecked(True))
             self.das_filter.currentTextChanged.connect(lambda text,k=key,b=tile:b.setChecked(text==('Todos' if k=='Total' else k)))
         button.clicked.connect(self.audit_das)
+        self.das_totals=QLabel('Selecionadas: 0');self.das_totals.setObjectName('highlight')
+        self.das_totals.setWordWrap(True);self.das_totals.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.das_totals)
+        self.das_table.itemSelectionChanged.connect(self.update_das_totals)
         bottom=QHBoxLayout(); layout.addLayout(bottom)
         self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); self.das_online.setChecked(True); bottom.addWidget(self.das_online); bottom.addStretch()
         self.das_test=QCheckBox('Modo de testes — permitir reimportar envios registrados')
@@ -586,6 +748,8 @@ class Window(QMainWindow):
             journal.audit_row(journal.key_for(self.das_rows[i][0]))
             del self.das_rows[i]
             self.das_table.removeRow(i)
+        self.update_das_totals()
+        self.das_table.fit_columns()
         self.das_output.setPlainText('\n\n'.join(r for r,_ in self.das_rows))
         self.das_summary.setText(f'{len(self.das_rows)} relatório(s) na conferência.')
         for label,tile in self.das_metrics.items():
@@ -624,8 +788,12 @@ class Window(QMainWindow):
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)).removeprefix('R$').strip() if v is not None else '—' for v in values]+[status]
         row_kind=slate.das_row_kind(fields,status)
         for col,value in enumerate(cells):
-            item=QTableWidgetItem(value); item.setToolTip(value)
+            item=DasAmount(value) if col in range(1,7) else QTableWidgetItem(value)
+            item.setToolTip(value)
+            if col==0:item.setData(DAS_RECORD,[report,status])
+            if col==7:item.setData(DAS_STATUS,status)
             if col in range(1,7):
+                item.setData(DAS_NUMBER,values[col-1])
                 mono=QFont(); mono.setFamilies(['JetBrains Mono','Consolas','Courier New']); item.setFont(mono)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
             if col in (4,5) and values[3] is not None and values[4] is not None and Decimal(values[3])==Decimal(values[4]):
@@ -642,13 +810,54 @@ class Window(QMainWindow):
             self.das_table.setItem(row,col,item)
         self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Disponível para envio de DAS','Divergência','Pendente','Bloqueado']]))
         for label,tile in self.das_metrics.items():tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
+        if self.das_sort is not None:self.apply_das_sort()
         self.filter_das()
+        self.das_table.fit_columns()
+
+    def sort_das(self,col):
+        order=Qt.SortOrder.AscendingOrder
+        if self.das_sort and self.das_sort[0]==col and self.das_sort[1]==order:
+            order=Qt.SortOrder.DescendingOrder
+        self.das_sort=(col,order)
+        self.apply_das_sort()
+        self.filter_das()
+        self.show_das_detail(self.das_table.currentRow())
+        self.update_das_totals()
+
+    def apply_das_sort(self):
+        col,order=self.das_sort
+        self.das_table.sortItems(col,order)
+        # QTableWidget moves its items; keep the fiscal row list in identical order.
+        self.das_rows[:]=[tuple(self.das_table.item(i,0).data(DAS_RECORD)) for i in range(self.das_table.rowCount())]
+        self.das_table.sort_indicator(col,order)
+
+    def update_das_totals(self):
+        table=self.das_table
+        selected=sorted({i.row() for i in table.selectedIndexes() if not table.isRowHidden(i.row())})
+        if not selected:
+            self.das_totals.setText('Selecionadas: 0')
+            return
+        totals=[]
+        for col in range(1,7):
+            values=[table.item(row,col).data(DAS_NUMBER) for row in selected if table.item(row,col) is not None and table.item(row,col).data(DAS_NUMBER) is not None]
+            display=money(sum(map(Decimal,values),Decimal(0))).removeprefix('R$').strip() if values else '—'
+            if len(values)<len(selected):display+=' (parcial)' if values else ''
+            totals.append(table.horizontalHeaderItem(col).text()+': '+display)
+        self.das_totals.setText('Selecionadas: '+str(len(selected))+'  |  '+'  ·  '.join(totals))
+
     def filter_das(self,*args):
         query=self.das_search.text().casefold(); status=self.das_filter.currentText()
         for row,(report,st) in enumerate(self.das_rows):
-            self.das_table.setRowHidden(row,(status!='Todos' and status!=st) or query not in (self.das_table.item(row,0).text()+' '+report).casefold())
+            hidden=(status!='Todos' and status!=st) or query not in (self.das_table.item(row,0).text()+' '+report).casefold()
+            self.das_table.setRowHidden(row,hidden)
+            if hidden and self.das_table.item(row,0).isSelected():
+                self.das_table.selectionModel().select(self.das_table.model().index(row,0),QItemSelectionModel.SelectionFlag.Deselect|QItemSelectionModel.SelectionFlag.Rows)
+        self.das_table.sync_geometry()
+        self.update_das_totals()
     def show_das_detail(self,row,*args):
-        report=self.das_rows[row][0] if 0<=row<len(self.das_rows) else ''
+        item=self.das_table.item(row,0) if row>=0 else None
+        record=item.data(DAS_RECORD) if item else None
+        report=record[0] if record else ''
         self.das_shares.setRowCount(0)
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
         self.das_band.setText('Faixa: '+fields.get('Faixa','—'))

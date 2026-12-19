@@ -316,9 +316,9 @@ def apply(w,dark,size):
     QPushButton:disabled,QPushButton#primary:disabled {{color:{muted};background:{side};border-color:{line}}}
     QPushButton#dasMetric {{padding:9px 5px;background:{bg};font-weight:600;border-radius:7px}}
     QPushButton#dasMetric:hover,QPushButton#dasMetric:checked {{border-color:{accent};background:{sel}}}
-    QTableWidget,QPlainTextEdit,QListWidget,QTextEdit {{background:{bg};color:{fg};border:1px solid {line};border-radius:6px;selection-background-color:{sel};selection-color:{fg};outline:0}}
-    QTableWidget::item {{border-bottom:1px solid {line};padding:0 3px}}
-    QTableWidget::item:selected {{color:{fg}}}
+    QTableView,QTableWidget,QPlainTextEdit,QListWidget,QTextEdit {{background:{bg};color:{fg};border:1px solid {line};border-radius:6px;selection-background-color:{sel};selection-color:{fg};outline:0}}
+    QTableView::item,QTableWidget::item {{border-bottom:1px solid {line};padding:0 3px}}
+    QTableView::item:selected,QTableWidget::item:selected {{color:{fg}}}
     QHeaderView::section,QTableCornerButton::section {{background:{side};color:{muted};font-weight:600;padding:6px 3px;border:0;border-bottom:1px solid {line}}}
     QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QPushButton:focus {{border:1px solid {accent}}}
     QProgressBar {{background:{line};border:0;border-radius:3px}}
@@ -344,12 +344,12 @@ def apply(w,dark,size):
             item=w.das_table.item(row,col)
             if item and item.data(Qt.ItemDataRole.UserRole) in ('diff','match','divergence','retained'):
                 tint(item,dark)
-    for col,width in enumerate([166,110,121,106,102,119,102,145]):
-        w.das_table.setColumnWidth(col,round(width*size/10))
     for table in w.findChildren(QTableWidget):
         table.setShowGrid(False)
-        table.setAlternatingRowColors(False)
+        table.setAlternatingRowColors(table is w.das_table)
         table.verticalHeader().setDefaultSectionSize(max(32,size*2+9) if compact else max(43,size*3+9))
+    w.das_table.fit_columns()
+    w.das_table.sync_geometry()
     for b in w.findChildren(QPushButton):
         b.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -399,7 +399,7 @@ class TintedRows(QStyledItemDelegate):
             return
         painter.save()
         painter.setClipRect(opt.rect)
-        painter.fillRect(opt.rect,opt.palette.highlight() if kind=='match' and opt.state & QStyle.StateFlag.State_Selected else bg)
+        painter.fillRect(opt.rect,(opt.palette.highlight() if opt.state & QStyle.StateFlag.State_Selected else opt.palette.alternateBase() if index.row()%2 else opt.palette.base()) if kind=='match' else bg)
         painter.setFont(opt.font)
         painter.setPen(fg.color())
         rect=opt.rect.adjusted(4,0,-4,0)
