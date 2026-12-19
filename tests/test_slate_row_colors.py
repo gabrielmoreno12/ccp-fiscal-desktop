@@ -34,10 +34,16 @@ class SlateRowColors(unittest.TestCase):
                     def assert_cell(table,row,col,expected):
                         item=table.item(row,col)
                         self.assertEqual(item.background().color().name(),expected)
-                        rect=table.visualItemRect(item)
+                        view=table.frozen if hasattr(table,'frozen') and col in (0,7) else table
+                        if view is table:table.scrollToItem(item)
+                        qt.processEvents()
+                        rect=view.visualRect(table.model().index(row,col))
                         self.assertTrue(rect.isValid())
-                        image=table.viewport().grab().toImage()
-                        self.assertEqual(image.pixelColor(rect.left()+5,rect.top()+4).name(),expected)
+                        pix=view.viewport().grab()
+                        image=pix.toImage()
+                        x,y=round((rect.left()+5)*pix.devicePixelRatio()),round((rect.top()+4)*pix.devicePixelRatio())
+                        self.assertTrue(image.valid(x,y),f'Cell not visible: {row},{col}, {rect}, {image.size()}')
+                        self.assertEqual(image.pixelColor(x,y).name(),expected,f'row={row}, col={col}')
                     for theme in ('Claro','Escuro'):
                         dark=theme=='Escuro'
                         window.theme.setCurrentText(theme)
@@ -56,6 +62,8 @@ class SlateRowColors(unittest.TestCase):
                         # Single-click all six amount columns, including negative and zero.
                         for col in range(1,7):
                             item=window.das_table.item(0,col)
+                            window.das_table.scrollToItem(item)
+                            qt.processEvents()
                             QTest.mouseClick(window.das_table.viewport(),Qt.MouseButton.LeftButton,pos=window.das_table.visualItemRect(item).center())
                             self.assertNotIn('R$',item.text())
                             self.assertEqual(qt.clipboard().text(),item.text())

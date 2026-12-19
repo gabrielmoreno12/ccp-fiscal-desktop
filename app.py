@@ -178,6 +178,21 @@ class DasTable(QTableWidget):
         super().setRowHidden(row,hidden)
         if hasattr(self,'frozen'):self.frozen.setRowHidden(row,hidden)
 
+    def scrollTo(self,index,hint=QAbstractItemView.ScrollHint.EnsureVisible):
+        if not hasattr(self,'frozen'):
+            super().scrollTo(index,hint)
+            return
+        # Fixed columns are always visible; do not reset horizontal position on selection.
+        previous=self.horizontalScrollBar().value()
+        super().scrollTo(index,hint)
+        if index.column() in (0,7):
+            self.horizontalScrollBar().setValue(previous)
+        else:
+            left=self.visualRect(index).left()
+            fixed=self.columnWidth(0)+self.columnWidth(7)
+            if left<fixed:
+                self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()+left-fixed)
+
     def sort_indicator(self,col,order):
         for header in (self.horizontalHeader(),self.frozen.horizontalHeader()):
             header.setSortIndicator(col,order);header.setSortIndicatorShown(True)
