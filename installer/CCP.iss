@@ -3,13 +3,14 @@
 RestartApplications=no
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.36-beta.2
-VersionInfoVersion=0.36.0.2
+AppVersion=0.36-beta.3
+VersionInfoVersion=0.36.0.3
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest
 OutputDir=..\release
 OutputBaseFilename=CCP_Fiscal_Setup
+SetupIconFile=..\ccp.ico
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes

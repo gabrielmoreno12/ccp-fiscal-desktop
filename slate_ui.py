@@ -1,5 +1,6 @@
 """CCP Slate — presentation only. Never starts a fiscal job."""
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from queue import SimpleQueue, Empty
 from threading import Thread
@@ -339,9 +340,9 @@ def apply(w,dark,size):
         b.setIcon(icon(i,fg))
         b.setIconSize(QSize(16,16))
     for row in range(w.das_table.rowCount()):
-        for col in (3,4,5,6):
+        for col in range(w.das_table.columnCount()):
             item=w.das_table.item(row,col)
-            if item and item.data(Qt.ItemDataRole.UserRole) in ('diff','match'):
+            if item and item.data(Qt.ItemDataRole.UserRole) in ('diff','match','divergence','retained'):
                 tint(item,dark)
     for col,width in enumerate([166,110,121,106,102,119,102,145]):
         w.das_table.setColumnWidth(col,round(width*size/10))
@@ -353,11 +354,63 @@ def apply(w,dark,size):
         b.setCursor(Qt.CursorShape.PointingHandCursor)
 
 
+def das_row_kind(fields,status):
+    # Divergence always takes priority over a retention indicator.
+    if status=='Divergência':
+        return 'divergence'
+    if fields.get('ISS nos XMLs')=='Retenção identificada':
+        return 'retained'
+    for key in ('Receita com ISS retido (SN)','Receita com ISS retido (NFS-e)'):
+        try:
+            if Decimal(fields.get(key,'0'))>0:
+                return 'retained'
+        except (InvalidOperation, TypeError):
+            pass
+    return None
+
+
+def tint_colors(kind,dark):
+    if kind in ('diff','divergence','cancelled'):
+        return ('#ffc9c5','#51252a') if dark else ('#8e1520','#fbd6d8')
+    if kind=='retained':
+        return ('#ffe4a0','#51401e') if dark else ('#684600','#fff0b3')
+    return ('#a9f0bc','#143924') if dark else ('#ffffff','#166534')
+
+
 def tint(item,dark):
-    diff=item.data(Qt.ItemDataRole.UserRole)=='diff'
-    color,background=(('#ffb4af','#51252a') if dark else ('#a40e26','#ffebe9')) if diff else (('#91e5ab','#143924') if dark else ('#116329','#dafbe1'))
+    color,background=tint_colors(item.data(Qt.ItemDataRole.UserRole),dark)
     item.setBackground(QColor(background))
     item.setForeground(QColor(color))
+
+
+class TintedRows(QStyledItemDelegate):
+    """Paint semantic fills independently of QSS item backgrounds."""
+    def paint(self,painter,option,index):
+        kind=index.data(Qt.ItemDataRole.UserRole)
+        if kind not in ('diff','match','divergence','retained','cancelled'):
+            super().paint(painter,option,index)
+            return
+        opt=QStyleOptionViewItem(option)
+        self.initStyleOption(opt,index)
+        fg=index.data(Qt.ItemDataRole.ForegroundRole)
+        bg=index.data(Qt.ItemDataRole.BackgroundRole)
+        if fg is None or bg is None:
+            super().paint(painter,option,index)
+            return
+        painter.save()
+        painter.setClipRect(opt.rect)
+        painter.fillRect(opt.rect,bg)
+        painter.setFont(opt.font)
+        painter.setPen(fg.color())
+        rect=opt.rect.adjusted(4,0,-4,0)
+        text=opt.fontMetrics.elidedText(opt.text,opt.textElideMode,max(0,rect.width()))
+        painter.drawText(rect,int(opt.displayAlignment),text)
+        if opt.state & QStyle.StateFlag.State_Selected:
+            painter.setPen(opt.palette.color(QPalette.ColorRole.Link))
+            painter.drawLine(opt.rect.topLeft(),opt.rect.topRight())
+            painter.drawLine(opt.rect.bottomLeft(),opt.rect.bottomRight())
+        painter.restore()
+
 
 class Metric(QPushButton):
     def __init__(self,title):

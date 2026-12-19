@@ -14,19 +14,16 @@ from updater import check_latest, download_installer, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
 from sat import probe, sync
 
-class DasDivider(QStyledItemDelegate):
+import slate_ui as slate
+
+class DasDivider(slate.TintedRows):
     def paint(self,painter,option,index):
-        if index.column() in (3,6) and index.data(Qt.ItemDataRole.UserRole)=="diff":
-            option=QStyleOptionViewItem(option)
-            option.state &= ~QStyle.StateFlag.State_Selected
         super().paint(painter,option,index)
         if index.column()==4:
             painter.save()
             painter.setPen(QPen(QColor('#8099b5'),2))
             painter.drawLine(option.rect.topRight(),option.rect.bottomRight())
             painter.restore()
-
-import slate_ui as slate
 
 class MoneyLabel(QLabel):
     def setText(self,value):
@@ -97,7 +94,7 @@ class Window(QMainWindow):
             f=QFrame(); f.setObjectName('metric'); l=QVBoxLayout(f); l.addWidget(QLabel(label)); val=MoneyLabel('—'); val.setObjectName('metricValue'); l.addWidget(val); self.metrics.append(val); cards.addWidget(f,1)
         v.addLayout(cards); self.fiscal_indicator=QLabel('Aguardando consulta'); v.addWidget(self.fiscal_indicator); self.summary=QLabel('Aguardando consulta'); self.summary.setWordWrap(True); v.addWidget(self.summary)
         bar=QHBoxLayout(); bar.addWidget(QLabel('Notas fiscais emitidas')); bar.addStretch(); self.filter=QComboBox(); self.filter.addItems(['Todas','Normais','Canceladas','Com retenções','Substituídas','Devoluções','Estornos','A conferir']); self.filter.currentIndexChanged.connect(self.render); bar.addWidget(self.filter); v.addLayout(bar)
-        self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(['Número','Emissão','Tomador','Situação','Valor','Retenções','PDF']); self.table.verticalHeader().hide(); self.table.setAlternatingRowColors(True); self.table.setShowGrid(False); self.table.setMouseTracking(True); self.table.cellEntered.connect(lambda row,col:self.table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==4 else Qt.CursorShape.ArrowCursor)); self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
+        self.table=QTableWidget(0,7); self.table.setItemDelegate(slate.TintedRows(self.table)); self.table.setHorizontalHeaderLabels(['Número','Emissão','Tomador','Situação','Valor','Retenções','PDF']); self.table.verticalHeader().hide(); self.table.setAlternatingRowColors(True); self.table.setShowGrid(False); self.table.setMouseTracking(True); self.table.cellEntered.connect(lambda row,col:self.table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==4 else Qt.CursorShape.ArrowCursor)); self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive); self.table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
         for i,w in enumerate([80,110,240,135,145,170,64]):self.table.setColumnWidth(i,w)
         v.addWidget(self.table,1); self.breakdown=QLabel(''); self.breakdown.setWordWrap(True); self.breakdown.setTextFormat(Qt.TextFormat.RichText); self.breakdown.linkActivated.connect(self.copy_money); v.addWidget(self.breakdown); v.addWidget(QLabel('Total gerencial; não equivale necessariamente à base tributável.'))
         settings=QWidget(); sv=QVBoxLayout(settings); sv.setContentsMargins(24,20,24,20); self.stack.addWidget(settings); h=QLabel('Configurações'); h.setObjectName('heading'); sv.addWidget(h)
@@ -602,6 +599,7 @@ class Window(QMainWindow):
         journal.audit_row(key,name,fields.get('DAS calculado',''),status)
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)) if v is not None else '—' for v in values]+[status]
+        row_kind=slate.das_row_kind(fields,status)
         for col,value in enumerate(cells):
             item=QTableWidgetItem(value); item.setToolTip(value)
             if col in range(1,7):
@@ -613,6 +611,8 @@ class Window(QMainWindow):
             if col in (3,6) and values[col-1] is not None and Decimal(values[col-1])!=0:
                 item.setData(Qt.ItemDataRole.UserRole,'diff')
                 slate.tint(item,self.theme.currentText()=='Escuro')
+            if row_kind:
+                item.setData(Qt.ItemDataRole.UserRole,row_kind); slate.tint(item,self.theme.currentText()=='Escuro')
             if col==7 and note:
                 item.setText(' · '.join([status]+[v for v in (note['state'],note['label']) if v and v not in (status,'Automática')]))
                 item.setToolTip(item.text())
@@ -1208,7 +1208,7 @@ class Window(QMainWindow):
             else:self.record(m)
     def set_fiscal_status(self,status):
         dark=self.theme.currentText()=='Escuro'
-        color=('#fbbf24' if dark else '#92400e') if ('Parcial' in status or 'conferir' in status) else ('#fca5a5' if dark else '#991b1b') if 'Falha' in status else ('#86efac' if dark else '#166534') if status=='Consulta concluída' else ('#93b9ed' if dark else '#315B91')
+        color=('#fbbf24' if dark else '#92400e') if ('Parcial' in status or 'conferir' in status) else ('#fca5a5' if dark else '#991b1b') if 'Falha' in status else ('#86efac' if dark else '#075521') if status=='Consulta concluída' else ('#93b9ed' if dark else '#315B91')
         self.fiscal_indicator.setText('● '+status)
         self.fiscal_indicator.setStyleSheet('font-weight:600;color:'+color+';')
     def render(self,*_):
@@ -1221,17 +1221,20 @@ class Window(QMainWindow):
         self.table.setRowCount(len(selected))
         for i,n in enumerate(selected):
             ret=n.get('retentions',[]); st=n['classification']; vals=[n['number'],n['date'],n['taker'],st,money(n['amount']),', '.join(ret) or 'Não identificadas']
-            shade=('#492b35' if dark else '#fde8e8') if st=='CANCELADA' else (('#51401e' if dark else '#fff0c2') if ret else None)
+            kind='cancelled' if st=='CANCELADA' else 'retained' if ret or n.get('iss_retention')=='SIM' else None
+            shade=slate.tint_colors(kind,dark)[1] if kind else None
             for j,val in enumerate(vals):
                 item=QTableWidgetItem(str(val)); item.setToolTip(str(val));
-                if shade:item.setBackground(QColor(shade))
-                if j==3:item.setForeground(QColor(('#86efac' if dark else '#166534') if st=='NORMAL' else ('#fca5a5' if dark else '#991b1b')))
+                if kind:
+                    item.setData(Qt.ItemDataRole.UserRole,kind); slate.tint(item,dark)
+                if j==3 and not kind:item.setForeground(QColor(('#86efac' if dark else '#075521') if st=='NORMAL' else ('#fca5a5' if dark else '#991b1b')))
                 if j==4:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(i,j,item)
             key=str(n.get('key',''))
             button=QPushButton(); button.setIcon(self.pdf_icon(dark)); button.setIconSize(QSize(24,24)); button.setFixedSize(36,32); button.setAccessibleName('Ver PDF da nota '+str(n['number'])); button.setEnabled(bool(re.fullmatch(r'[0-9]{50}',key)))
             pdf_item=QTableWidgetItem(); pdf_item.setFlags(Qt.ItemFlag.ItemIsEnabled|Qt.ItemFlag.ItemIsSelectable); 
-            if shade:pdf_item.setBackground(QColor(shade))
+            if kind:
+                pdf_item.setData(Qt.ItemDataRole.UserRole,kind); slate.tint(pdf_item,dark)
             self.table.setItem(i,6,pdf_item)
             cell=QWidget(); cell.setStyleSheet('background:'+shade+';' if shade else 'background:transparent;'); layout=QHBoxLayout(cell); layout.setContentsMargins(0,0,0,0); layout.setAlignment(Qt.AlignmentFlag.AlignCenter); layout.addWidget(button); button.setStyleSheet('QPushButton {background:transparent;border:0;padding:0;} QPushButton:hover {background:rgba(128,128,128,40);border-radius:4px;}')
             button.setToolTip('Copia a chave e abre a consulta pública oficial' if button.isEnabled() else 'Chave de acesso indisponível')
@@ -1271,6 +1274,7 @@ class Window(QMainWindow):
         else:e.accept()
 if __name__=='__main__':
     app=QApplication(sys.argv); app.setStyle('Fusion')
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().with_name('ccp.ico'))))
     base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; base.mkdir(parents=True,exist_ok=True)
     lock=QLockFile(str(base/'app.lock')); lock.setStaleLockTime(0)
     if not lock.tryLock(0):
