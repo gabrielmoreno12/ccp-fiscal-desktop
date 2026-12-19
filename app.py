@@ -147,6 +147,16 @@ class DasTable(QTableWidget):
         view.raise_()
         view.show()
 
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        # Follow the boundary between DAS SN and DAS Proposto, including empty rows.
+        x=self.columnViewportPosition(5)
+        if hasattr(self,'frozen') and self.columnWidth(0)+self.columnWidth(7)<x<self.viewport().width():
+            painter=QPainter(self.viewport())
+            painter.setPen(QPen(QColor('#8099b5'),2))
+            painter.drawLine(x,0,x,self.viewport().height())
+            painter.end()
+
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,'frozen'):
