@@ -3,8 +3,8 @@
 RestartApplications=no
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.35-beta.36
-VersionInfoVersion=0.35.0.36
+AppVersion=0.36-beta.1
+VersionInfoVersion=0.36.0.1
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest
@@ -46,4 +46,3 @@ begin
     if not Exec(ExpandConstant('{app}\CCP-NFSe.exe'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode) then
       MsgBox('Falha ao abrir CCP Fiscal. Erro ' + IntToStr(ResultCode), mbError, MB_OK);
 end;
-

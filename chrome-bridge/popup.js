@@ -21,3 +21,5 @@ document.getElementById('monitor').onclick=()=>chrome.windows.create({url:chrome
 function theme(dark){document.documentElement.classList.toggle('dark',dark);document.getElementById('theme').textContent=dark?'Tema claro':'Tema escuro';}
 chrome.storage.local.get('monitorDark').then(v=>theme(v.monitorDark===true));
 document.getElementById('theme').onclick=async()=>{const dark=!document.documentElement.classList.contains('dark');theme(dark);await chrome.storage.local.set({monitorDark:dark});};
+
+chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.monitorDark)theme(changes.monitorDark.newValue===true);});

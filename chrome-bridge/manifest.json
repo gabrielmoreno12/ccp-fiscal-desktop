@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CCP Fiscal Bridge — DAS",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "description": "Envio PGDAS-D e captura de guia e recibo.",
   "permissions": [
     "downloads",
@@ -24,3 +24,4 @@
   ],
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAreMn6vg/lKsW/GEFCUjft/ilg4v3dnKseRVMfgzl9orviLLqqtGPmmoYaR4GolCdkHs7kgNL2gkQpjY+PAElvbf90j4qEfkGIjtnNcb8pEifTLAsaq1cyEzLcxwfirsxQLxrKxuo4L7b6XegcD4GcQ0VfIWk0mxBSef57uvv9mqbZZ2hiBXBQMEI+oF51COh9WvlW3QyLoNAykgbT+IGkQIhgMIpe5vThFjqErvICvcoFRHkW6kUQ8DAf/mGaCUu21Y8glkP+9xDqFqG/AZDXSeYf9BRPCBb/rex3zySM3UfXNu/zc7/X5FapJnNXnaQmmN8n5K0oHFJBYQ3rPDzDQIDAQAB"
 }
+
