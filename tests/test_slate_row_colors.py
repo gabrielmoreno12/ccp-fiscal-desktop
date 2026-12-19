@@ -16,7 +16,7 @@ class SlateRowColors(unittest.TestCase):
             qt=QApplication.instance() or QApplication([])
             qt.setStyle("Fusion")
             self.assertFalse(QIcon(str(Path(__file__).resolve().parents[1]/'ccp.ico')).isNull())
-            with patch.object(Window,'check_updates'), patch('bridge_job.eligible',side_effect=ValueError('Teste')), patch('bridge_monitor.annotations',return_value={}), patch('bridge_monitor.audit_row'):
+            with patch.object(Window,'check_updates'), patch('bridge_job.eligible',side_effect=ValueError('Teste')), patch('bridge_monitor.annotations',return_value={}), patch('bridge_monitor.audit_row'), patch('slate_ui.refresh'):
                 window=Window()
                 try:
                     window.resize(1640,900)
