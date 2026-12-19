@@ -1306,7 +1306,7 @@ class Window(QMainWindow):
         else:e.accept()
 if __name__=='__main__':
     app=QApplication(sys.argv); app.setStyle('Fusion')
-    icon_path=Path(sys.executable).resolve().parent/'icons'/'ccp-fiscal-brand-v2.ico'
+    icon_path=Path(sys.executable).resolve().parent/'icons'/'ccp-fiscal-brand-v3.ico'
     if not icon_path.is_file():icon_path=Path(__file__).resolve().with_name('ccp.ico')
     app.setWindowIcon(QIcon(str(icon_path)))
     base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; base.mkdir(parents=True,exist_ok=True)

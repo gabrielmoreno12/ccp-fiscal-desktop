@@ -7,7 +7,7 @@ try {
     $exe = Join-Path $install 'CCP-NFSe.exe'
     $other = Join-Path $install 'other.exe'
     New-Item -ItemType File $exe,$other | Out-Null
-    $icon = Join-Path $icons.FullName 'ccp-fiscal-brand-v2.ico'
+    $icon = Join-Path $icons.FullName 'ccp-fiscal-brand-v3.ico'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\ccp.ico') -Destination $icon
     $shell = New-Object -ComObject WScript.Shell
     foreach ($name in @('CCP NFS-e','Pin CCP','Other')) {

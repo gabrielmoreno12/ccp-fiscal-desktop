@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $exe = [IO.Path]::GetFullPath((Join-Path $InstallDir 'CCP-NFSe.exe'))
-$icon = [IO.Path]::GetFullPath((Join-Path $InstallDir 'icons\ccp-fiscal-brand-v2.ico'))
+$icon = [IO.Path]::GetFullPath((Join-Path $InstallDir 'icons\ccp-fiscal-brand-v3.ico'))
 if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $icon -PathType Leaf)) {
     Write-Warning 'CCP icon or executable not found.'
     return
