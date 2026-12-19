@@ -48,14 +48,18 @@ class SlateTest(unittest.TestCase):
                     window.night.click()
                     window.compact.click()
                     window.toggle_sidebar()
-                    QTest.qWait(260)
+                    for _ in range(60):
+                        if window.sidebar.width()==64:break
+                        QTest.qWait(50)
                     self.assertEqual(window.sidebar.width(),64)
                     self.assertEqual(json.loads(window.appearance.read_text(encoding='utf-8'))['theme'],'Escuro')
                     self.assertEqual(window.density.currentText(),'Confortável')
                     self.assertFalse(window.grab().isNull())
                     window.toggle_sidebar()
-                    QTest.qWait(240)
-                    self.assertGreater(window.sidebar.width(),64)
+                    for _ in range(60):
+                        if window.sidebar.width()==window.sidebar_expanded_width:break
+                        QTest.qWait(50)
+                    self.assertEqual(window.sidebar.width(),window.sidebar_expanded_width)
                 finally:
                     window.close()
                     window.deleteLater()
