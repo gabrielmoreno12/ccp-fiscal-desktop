@@ -10,6 +10,7 @@ class SlateRowColors(unittest.TestCase):
             from PySide6.QtWidgets import QApplication
             from PySide6.QtGui import QIcon
             from PySide6.QtCore import Qt
+            from PySide6.QtTest import QTest
             from pathlib import Path
             from app import Window
             import slate_ui as slate
@@ -22,7 +23,7 @@ class SlateRowColors(unittest.TestCase):
                     window.resize(1640,900)
                     window.show()
                     for name,difference,retained in [('Divergente','-10','5'),('Retido','0','5'),('Igual','0','0')]:
-                        report='\n'.join(['Receita Domínio: 100','Receita NFS-e: 100','Diferença receita: 0','DAS Domínio: 10','DAS calculado: '+('0' if difference!='0' else '10'),'Diferença DAS: '+difference,'Receita com ISS retido (SN): '+retained])
+                        report='\n'.join(['Receita Domínio: 100','Receita NFS-e: 100','Diferença receita: 0','DAS Domínio: 10','DAS calculado: '+('0' if difference!='0' else '10'),'Diferença DAS: '+difference,'Receita com ISS retido (SN): '+retained,'Faixa: 2','Alíquota efetiva: 6,4555%','IRPJ: CCP 1.25 | Domínio 1.25 | Diferença 0.00'])
                         window.add_das_row(report,name)
                     window.result=dict(rows=[
                         dict(number=1,date='2026-11-10',classification='NORMAL',amount=100,taker='Empresa teste',retentions=['ISS'],iss_retention='SIM'),
@@ -48,9 +49,21 @@ class SlateRowColors(unittest.TestCase):
                                 assert_cell(window.das_table,row,col,slate.tint_colors(kind,dark)[1])
                         for col in (4,5):
                             assert_cell(window.das_table,2,col,slate.tint_colors('match',dark)[1])
+                            self.assertEqual(window.das_table.item(2,col).foreground().color().name(),'#a9f0bc' if dark else '#075521')
                         window.das_table.selectRow(0)
                         qt.processEvents()
                         assert_cell(window.das_table,0,0,slate.tint_colors('divergence',dark)[1])
+                        # Single-click all six amount columns, including negative and zero.
+                        for col in range(1,7):
+                            item=window.das_table.item(0,col)
+                            QTest.mouseClick(window.das_table.viewport(),Qt.MouseButton.LeftButton,pos=window.das_table.visualItemRect(item).center())
+                            self.assertEqual(qt.clipboard().text(),item.text()[2:].strip())
+                        window.das_shares.cellClicked.emit(0,1)
+                        self.assertEqual(qt.clipboard().text(),'1.25')
+                        window.copy_number('—')
+                        self.assertEqual(qt.clipboard().text(),'1.25')
+                        window.copy_number('6,4555%')
+                        self.assertEqual(qt.clipboard().text(),'6,4555%')
                         window.navigate(0)
                         window.table.clearSelection()
                         qt.processEvents()

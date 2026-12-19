@@ -34,6 +34,25 @@ class MoneyLabel(QLabel):
             self.window().copy_money(self.text())
         super().mouseReleaseEvent(event)
 
+class DasNumberLabel(QLabel):
+    def mouseReleaseEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            self.window().copy_number(self.text().partition(':')[2].strip())
+        super().mouseReleaseEvent(event)
+
+class DasNumberDetails(QPlainTextEdit):
+    def mouseReleaseEvent(self,event):
+        super().mouseReleaseEvent(event)
+        if event.button()!=Qt.MouseButton.LeftButton or self.textCursor().hasSelection():
+            return
+        pos=event.position().toPoint() if hasattr(event,'position') else event.pos()
+        cursor=self.cursorForPosition(pos)
+        text=cursor.block().text()
+        for match in re.finditer(r'(?<![\w.,])[+-]?\d+(?:[.,]\d+)*%?(?![\w.,])',text):
+            if match.start()<=cursor.positionInBlock()<match.end():
+                self.window().copy_number(match.group())
+                break
+
 class BlockProgress(QProgressBar):
     def __init__(self):
         super().__init__()
@@ -486,10 +505,10 @@ class Window(QMainWindow):
         split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1); split.addWidget(self.das_table)
         detail=QWidget(); dv=QVBoxLayout(detail); dv.setContentsMargins(8,0,0,0); dv.addWidget(QLabel('Detalhes da empresa'))
         highlights=QHBoxLayout(); dv.addLayout(highlights)
-        self.das_band=QLabel('Faixa: —'); self.das_rate=QLabel('Alíquota efetiva: —')
+        self.das_band=DasNumberLabel('Faixa: —'); self.das_rate=DasNumberLabel('Alíquota efetiva: —')
         for label in (self.das_band,self.das_rate):
-            label.setObjectName('highlight'); highlights.addWidget(label,1)
-        self.das_detail=QPlainTextEdit(); self.das_detail.setReadOnly(True); self.das_detail.setPlaceholderText('Selecione uma empresa.'); dv.addWidget(self.das_detail,1)
+            label.setObjectName('highlight'); label.setToolTip('Clique para copiar o número'); label.setCursor(Qt.CursorShape.PointingHandCursor); highlights.addWidget(label,1)
+        self.das_detail=DasNumberDetails(); self.das_detail.setReadOnly(True); self.das_detail.setPlaceholderText('Selecione uma empresa.'); dv.addWidget(self.das_detail,1)
         dv.addWidget(QLabel('Partilha tributária'))
         self.das_shares=QTableWidget(0,4); self.das_shares.setHorizontalHeaderLabels(['Tributo','Domínio','Proposto','Diferença']); self.das_shares.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); self.das_shares.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); dv.addWidget(self.das_shares,1)
         split.addWidget(detail); split.setStretchFactor(0,3); split.setStretchFactor(1,2); split.setSizes([750,350])
@@ -498,6 +517,10 @@ class Window(QMainWindow):
         toggle.toggled.connect(detail.setVisible); filters.addWidget(toggle)
         if self.width()<1400:toggle.setChecked(False)
         self.das_table.currentCellChanged.connect(self.show_das_detail)
+        for grid,columns in ((self.das_table,range(1,7)),(self.das_shares,range(1,4))):
+            grid.setMouseTracking(True)
+            grid.cellClicked.connect(lambda row,col,t=grid,c=columns:self.copy_das_cell(t,row,col,c))
+            grid.cellEntered.connect(lambda row,col,t=grid,c=columns:t.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col in c else Qt.CursorShape.ArrowCursor))
         self.das_search.textChanged.connect(self.filter_das); self.das_filter.currentTextChanged.connect(self.filter_das)
         for key,tile in self.das_metrics.items():
             tile.setCheckable(True)
@@ -952,7 +975,16 @@ class Window(QMainWindow):
             else:QApplication.instance().quit()
     def copy_money(self,value):
         if not value.startswith('R$'):return
-        QApplication.clipboard().setText(value[2:].strip())
+        self.copy_number(value)
+    def copy_das_cell(self,table,row,col,columns):
+        if col in columns:
+            item=table.item(row,col)
+            if item:self.copy_number(item.text())
+    def copy_number(self,value):
+        value=value.strip()
+        if value.startswith('R$'):value=value[2:].strip()
+        if not re.fullmatch(r'[+-]?\d+(?:[.,]\d+)*%?',value):return
+        QApplication.clipboard().setText(value)
         if not hasattr(self,'copy_notice'):
             self.copy_notice=QLabel('Copiado!',self)
             self.copy_notice.setStyleSheet('background:#23588d;color:white;padding:6px 12px;border-radius:5px;')
@@ -1274,12 +1306,14 @@ class Window(QMainWindow):
         else:e.accept()
 if __name__=='__main__':
     app=QApplication(sys.argv); app.setStyle('Fusion')
-    app.setWindowIcon(QIcon(str(Path(__file__).resolve().with_name('ccp.ico'))))
+    icon_path=Path(sys.executable).resolve().parent/'icons'/'ccp-fiscal-brand-v2.ico'
+    if not icon_path.is_file():icon_path=Path(__file__).resolve().with_name('ccp.ico')
+    app.setWindowIcon(QIcon(str(icon_path)))
     base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; base.mkdir(parents=True,exist_ok=True)
     lock=QLockFile(str(base/'app.lock')); lock.setStaleLockTime(0)
     if not lock.tryLock(0):
         QMessageBox.information(None,'CCP Fiscal','O aplicativo já está aberto.'); sys.exit(0)
-    w=Window(); w.show()
+    w=Window(); w.setWindowIcon(app.windowIcon()); w.show()
     ready=os.environ.pop('CCP_READY','')
     if ready and Path(ready).parent==base and re.fullmatch(r'ready-[0-9a-f]{32}',Path(ready).name):
         QTimer.singleShot(250,lambda:Path(ready).write_text(APP_TAG,encoding='ascii'))

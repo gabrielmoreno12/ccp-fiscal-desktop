@@ -374,7 +374,7 @@ def tint_colors(kind,dark):
         return ('#ffc9c5','#51252a') if dark else ('#8e1520','#fbd6d8')
     if kind=='retained':
         return ('#ffe4a0','#51401e') if dark else ('#684600','#fff0b3')
-    return ('#a9f0bc','#143924') if dark else ('#ffffff','#166534')
+    return ('#a9f0bc','#0d1117') if dark else ('#075521','#ffffff')
 
 
 def tint(item,dark):
@@ -399,13 +399,13 @@ class TintedRows(QStyledItemDelegate):
             return
         painter.save()
         painter.setClipRect(opt.rect)
-        painter.fillRect(opt.rect,bg)
+        painter.fillRect(opt.rect,opt.palette.highlight() if kind=='match' and opt.state & QStyle.StateFlag.State_Selected else bg)
         painter.setFont(opt.font)
         painter.setPen(fg.color())
         rect=opt.rect.adjusted(4,0,-4,0)
         text=opt.fontMetrics.elidedText(opt.text,opt.textElideMode,max(0,rect.width()))
         painter.drawText(rect,int(opt.displayAlignment),text)
-        if opt.state & QStyle.StateFlag.State_Selected:
+        if kind!='match' and opt.state & QStyle.StateFlag.State_Selected:
             painter.setPen(opt.palette.color(QPalette.ColorRole.Link))
             painter.drawLine(opt.rect.topLeft(),opt.rect.topRight())
             painter.drawLine(opt.rect.bottomLeft(),opt.rect.bottomRight())

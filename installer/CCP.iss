@@ -3,8 +3,8 @@
 RestartApplications=no
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.36-beta.3
-VersionInfoVersion=0.36.0.3
+AppVersion=0.36-beta.4
+VersionInfoVersion=0.36.0.4
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
 PrivilegesRequired=lowest
@@ -16,6 +16,8 @@ SolidCompression=yes
 CloseApplications=yes
 UninstallDisplayIcon={app}\CCP-NFSe.exe
 [Files]
+Source: "..\ccp.ico"; DestDir: "{app}\icons"; DestName: "ccp-fiscal-brand-v2.ico"; Flags: ignoreversion
+Source: "update-shortcut-icons.ps1"; DestDir: "{app}\icons"; Flags: ignoreversion
 Source: "..\dist\CCP-NFSe\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\chrome-bridge\CCP-Bridge-Host.exe"; DestName: "{#HostName}"; DestDir: "{app}\bridge"; Flags: ignoreversion
 Source: "..\chrome-bridge\register-host.ps1"; DestDir: "{app}\bridge"; Flags: ignoreversion
@@ -29,9 +31,10 @@ Source: "..\chrome-bridge\monitor.css"; DestDir: "{app}\bridge\extension-update"
 Source: "..\chrome-bridge\diagnostic.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\check-update.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 [Icons]
-Name: "{autoprograms}\CCP Fiscal"; Filename: "{app}\CCP-NFSe.exe"
-Name: "{userdesktop}\CCP NFS-e"; Filename: "{app}\CCP-NFSe.exe"
+Name: "{autoprograms}\CCP Fiscal"; Filename: "{app}\CCP-NFSe.exe"; IconFilename: "{app}\icons\ccp-fiscal-brand-v2.ico"
+Name: "{userdesktop}\CCP NFS-e"; Filename: "{app}\CCP-NFSe.exe"; IconFilename: "{app}\icons\ccp-fiscal-brand-v2.ico"
 [Run]
+Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\icons\update-shortcut-icons.ps1"" -InstallDir ""{app}"""; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bridge\register-host.ps1"" -HostName {#HostName} -ExtensionId gmahcldhgmealkkmlomhdpinadjejiih"; Flags: runhidden waituntilterminated
 
 Filename: "{app}\CCP-NFSe.exe"; Description: "Abrir CCP Fiscal"; Flags: nowait postinstall skipifsilent
