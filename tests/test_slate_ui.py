@@ -22,6 +22,26 @@ class SlateTest(unittest.TestCase):
                         qt.processEvents()
                         self.assertEqual(window.stack.currentIndex(),index)
                         self.assertFalse(button.icon().isNull())
+                    # The old fade mixed pixels even when currentIndex was correct.
+                    window.resize(1640,854)
+                    window.size.setCurrentText('11')
+                    for theme in ('Escuro','Claro'):
+                        window.theme.setCurrentText(theme)
+                        for target in (0,1,0,4,3,6,7,6,7,1):
+                            window.nav[target].click()
+                            qt.processEvents()
+                            stack=window.stack
+                            visible=[i for i in range(stack.count()) if stack.widget(i).isVisible()]
+                            self.assertEqual(visible,[target])
+                            self.assertIsNone(stack.graphicsEffect())
+                            self.assertTrue(stack.currentWidget().autoFillBackground())
+                            image=stack.grab().toImage()
+                            self.assertEqual(image.pixelColor(3,3).name(),
+                                             '#0d1117' if theme=='Escuro' else '#ffffff')
+                        # Initial render must match the settled render even in the
+                        # first 145 ms where the previous animation was active.
+                        QTest.qWait(190)
+                        self.assertEqual(image,stack.grab().toImage())
                     window.navigate(6)
                     window.das_metrics['Divergência'].click()
                     self.assertEqual(window.das_filter.currentText(),'Divergência')

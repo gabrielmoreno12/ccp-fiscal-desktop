@@ -87,15 +87,10 @@ def mount(w, outer):
 
     w.view_scroll=viewport
     column.addWidget(viewport,1)
-    w.fade=QVariantAnimation(w)
-    w.fade.setDuration(145)
-    w.fade.setStartValue(0.52)
-    w.fade.setEndValue(1.0)
-    w.opacity=QGraphicsOpacityEffect(w.stack)
-    w.stack.setGraphicsEffect(w.opacity)
-    w.opacity.setEnabled(False)
-    w.fade.valueChanged.connect(w.opacity.setOpacity)
-    w.fade.finished.connect(lambda:w.opacity.setEnabled(False))
+    # Keep the backing store opaque, including scroll areas and table headers.
+    viewport.viewport().setAutoFillBackground(True)
+    w.stack.setAutoFillBackground(True)
+    w.stack.layout().setStackingMode(QStackedLayout.StackingMode.StackOne)
 
 def page(w,title):
     widget=QWidget()
@@ -188,6 +183,10 @@ def build(w):
     row.addStretch()
     updates.addLayout(row)
     updates.addStretch()
+    for index in range(w.stack.count()):
+        content=w.stack.widget(index)
+        content.setBackgroundRole(QPalette.ColorRole.Window)
+        content.setAutoFillBackground(True)
     w.incoming=SimpleQueue()
     w.reading=False
     w.results_timer=QTimer(w)
@@ -276,10 +275,9 @@ def navigate(w,i):
     for j,b in w.nav.items():b.setChecked(i==j)
     w.breadcrumb.setText('CCP Fiscal   /   '+w.nav_names[i])
     refresh(w)
-    if changed and w.isVisible():
-        w.fade.stop()
-        w.opacity.setEnabled(True)
-        w.fade.start()
+    if changed:
+        w.stack.currentWidget().update()
+        w.view_scroll.viewport().update()
 
 
 def apply(w,dark,size):
