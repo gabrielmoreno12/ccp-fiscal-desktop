@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
+from exercises import approved_period
 
 ECAC="https://cav.receita.fazenda.gov.br/autenticacao/login"
 
@@ -18,7 +19,7 @@ def parse_money(value):
 def candidate(report):
     fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
     try:
-        if not re.fullmatch(r'\d{14}',fields['CNPJ']) or not re.fullmatch(r'(?:0[1-9]|1[0-2])/2026',fields['Competência']):
+        if not re.fullmatch(r'\d{14}',fields['CNPJ']) or not approved_period(fields['Competência']):
             return None
         sn=Decimal(fields['DAS Domínio']); proposed=Decimal(fields['DAS calculado']); revenue=Decimal(fields['Receita Domínio'])
         if not all(x.is_finite() and x>=0 and x==x.quantize(Decimal('.01')) for x in (sn,proposed,revenue)) or sn!=proposed:

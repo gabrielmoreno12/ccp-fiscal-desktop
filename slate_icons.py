@@ -45,3 +45,4 @@ SVG = {
   "19": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z\"/></svg>"
 }
 SVG['20']='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M1 8h3v6H1zM6.5 2h3v12h-3zM12 5h3v9h-3z"/></svg>'
+SVG['21']='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M3 0h1.5v2h7V0H13v2h1a2 2 0 012 2v10a2 2 0 01-2 2H2a2 2 0 01-2-2V4a2 2 0 012-2h1zm-1 3.5a.5.5 0 00-.5.5v1h13V4a.5.5 0 00-.5-.5zm-.5 3v7.3q0 .7.7.7h11.6q.7 0 .7-.7V6.5zm3 4 1-1L7 11l3.5-3.5 1 1L7 13z"/></svg>'

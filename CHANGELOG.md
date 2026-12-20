@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v0.37-beta.1 — Fechamento mensal e retomada de lote
+
+- Nova [Central de fechamento mensal](docs/fechamento.md) com filtros, conferência de arquivos e exportação CSV.
+- Prévia de receitas para 2027. O cálculo do DAS e a transmissão continuam bloqueados nesse exercício. Nenhuma alíquota alterada.
+- Fila local persistente e retomada com confirmação apenas para empresas ainda não iniciadas.
+- Simulação separada com dados fictícios e PDFs temporários, sem acesso ao portal.
+
 ## v0.36-beta.10 — Estatísticas fiscais
 
 - Adiciona o painel Estatísticas com filtros por competência, empresa e situação, evolução de seis meses e ranking por indicador.

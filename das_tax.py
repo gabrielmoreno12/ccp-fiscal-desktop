@@ -1,5 +1,6 @@
 """Independent 2026 Annex III calculation; no approval of unsupported cases."""
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from exercises import rules_for
 D = Decimal
 CENT = D("0.01")
 RULE_VERSION = "2026.1"
@@ -15,7 +16,7 @@ RULES = (
 TAXES = ("IRPJ","CSLL","COFINS","PIS","CPP","ISS")
 
 def calculate(revenue, rbt12, year, *, iss_outside=False, iss_retained=False):
-    if year != 2026:
+    if rules_for(year) != RULE_VERSION:
         raise ValueError("Competência sem tabela validada")
     revenue, rbt12 = D(str(revenue)), D(str(rbt12))
     if not revenue.is_finite() or not rbt12.is_finite() or revenue < 0 or rbt12 < 0:
@@ -54,7 +55,7 @@ COMMERCE_TAXES=("IRPJ","CSLL","COFINS","PIS","CPP","ICMS")
 
 def calculate_commerce(revenue,rbt12,year,*,icms_st=False,monophase=False):
     revenue,rbt12=D(str(revenue)),D(str(rbt12))
-    if year!=2026 or not revenue.is_finite() or not rbt12.is_finite() or min(revenue,rbt12)<0 or rbt12>3600000:
+    if rules_for(year)!=RULE_VERSION or not revenue.is_finite() or not rbt12.is_finite() or min(revenue,rbt12)<0 or rbt12>3600000:
         raise ValueError("Comércio: competência, receita ou sublimite fora do escopo")
     with localcontext() as ctx:
         ctx.prec=40

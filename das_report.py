@@ -8,7 +8,7 @@ def number(s):
         raise ValueError("Valor com separadores inválidos no relatório SN")
     return Decimal(s.replace(".","").replace(",","."))
 
-def parse(text):
+def parse(text, *, preview=False):
     def match(pattern):
         matches=re.finditer(pattern,text,re.I)
         m=next(matches,None)
@@ -34,6 +34,12 @@ def parse(text):
         values=match(label+r"\s+("+NUM+r")\s+("+NUM+r")\s+("+NUM+r")")
         if number(values[2])!=0 or number(values[3])!=expected:
             raise ValueError("Mercado externo ou total divergente")
+    from exercises import EXERCISES, rules_for
+    year = int(period[2])
+    if preview and year in EXERCISES and not EXERCISES[year].rules:
+        return dict(cnpj=cnpj,month=int(period[1]),year=year,revenue=revenue,
+                    rbt12=rbt,due=due,calculation=None)
+    rules_for(year)
     if revenue == 0 and due == 0 and not re.search(r"\bAnexo:",text,re.I):
         from das_tax import TAXES
         zero=dict.fromkeys(TAXES,Decimal("0.00"))
@@ -94,16 +100,16 @@ def parse(text):
         raise ValueError("Partilha não corresponde ao DAS informado")
     return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,rbt12=rbt,due=due,calculation=result)
 
-def read_pdf(path):
+def read_pdf(path, *, preview=False):
     import pdfplumber
     try:
         with pdfplumber.open(path) as reader:
-            return parse(main_report_pages([page.extract_text() or '' for page in reader.pages]))
+            return parse(main_report_pages([page.extract_text() or '' for page in reader.pages]),preview=preview)
     except Exception as first:
         from pypdf import PdfReader
         try:
             reader=PdfReader(path)
-            return parse(main_report_pages([page.extract_text(extraction_mode='layout') or '' for page in reader.pages]))
+            return parse(main_report_pages([page.extract_text(extraction_mode='layout') or '' for page in reader.pages]),preview=preview)
         except Exception:
             raise first
 

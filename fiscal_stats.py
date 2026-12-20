@@ -35,6 +35,8 @@ def save_invoices(result):
     rows = result['rows']
     retained = sum(1 for row in rows if row['classification']=='NORMAL' and row.get('iss_retention')=='SIM')
     with closing(journal.connect()) as db, db:
+        if result.get('download') and 'imported' in result:
+            db.execute('INSERT OR REPLACE INTO stats_xml VALUES(?,?)',(key,result['imported']))
         db.execute('''INSERT OR REPLACE INTO stats_nfse
             (key,name,normal,issued,valid,cancelled,retained,stamp) VALUES(?,?,?,?,?,?,?,?)''',
             (key, result.get('company',''), str(result['totals']['NORMAL']), len(rows),
@@ -97,6 +99,8 @@ def read_data(registry_path):
             if r is None or jobs.setdefault(key,(job,das))!=(job,das):
                 continue
             if kind in ('receipt','guide') and path:
+                r['package']=job
+                r['package_das']=amount(das)
                 r.setdefault('paths',{})[kind]=path
     periods={}
     for r in records.values():

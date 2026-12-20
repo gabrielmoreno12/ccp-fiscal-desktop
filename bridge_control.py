@@ -1,6 +1,7 @@
 """Local, bounded bridge handshake. No portal mutations."""
 import json, os, time, uuid, re
 from pathlib import Path
+from exercises import approved_period
 
 def root():
     p=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'bridge-control'
@@ -20,7 +21,7 @@ def request(action='ping',cnpj=None,period=None):
     if action in ('fill-cnpj','verify-profile','period-form','fill-period','official-table','monthly-menu','query-menu'):
         if not isinstance(cnpj,str) or not re.fullmatch(r'\d{14}',cnpj):raise ValueError('CNPJ inválido')
     if action in ('fill-period','official-table'):
-        if not isinstance(period,str) or not re.fullmatch(r'(0[1-9]|1[0-2])/2026',period):raise ValueError('Competência inválida')
+        if not approved_period(period):raise ValueError('Competência inválida')
     token=uuid.uuid4().hex
     write(root()/'request.json',{'id':token,'expires':time.time()+120,'action':action,'cnpj':cnpj,'period':period})
     return token

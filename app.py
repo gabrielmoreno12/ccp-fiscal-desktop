@@ -16,6 +16,7 @@ from safety import fiscal_status, backup_settings
 from sat import probe, sync
 
 import slate_ui as slate
+from exercises import EXERCISES
 
 # Separate roles keep display text, fiscal values and row identity independent.
 DAS_NUMBER = int(Qt.ItemDataRole.UserRole) + 1
@@ -374,7 +375,7 @@ class Window(QMainWindow):
         heading.setObjectName('heading')
         layout.addWidget(heading)
         warning_text=QLabel('Se já houver declaração, a Bridge fará uma retificação. A Bridge compara o DAS proposto com o total do e-CAC antes da transmissão automática.'); warning_text.setWordWrap(True); layout.addWidget(warning_text)
-        test_notice=QLabel('Modo de testes ativo. Reenvios exigem confirmação individual.')
+        test_notice=QLabel('Atenção — reenvio real habilitado. Cada repetição exige confirmação.')
         test_notice.setStyleSheet('color:#d97706;font-weight:bold')
         test_notice.setVisible(self.das_test.isChecked())
         layout.addWidget(test_notice)
@@ -417,19 +418,55 @@ class Window(QMainWindow):
         layout.addWidget(bridge_status)
         rows=[]
         queue_ids=[]
-        self.lot_pending=lambda:bool(queue_ids or batch_current[0])
+        import lot_store
         batch_current=[None]
+        self.lot_pending=lambda:bool(queue_ids or batch_current[0])
+        lot_panel=QWidget()
+        bar=QHBoxLayout(lot_panel)
+        bar.setContentsMargins(0,0,0,0)
+        lot_hint=QLabel()
+        lot_hint.setWordWrap(True)
+        resume=QPushButton('Retomar lote')
+        discard=QPushButton('Descartar fila')
+        bar.addWidget(lot_hint,1)
+        bar.addWidget(resume)
+        bar.addWidget(discard)
+        layout.insertWidget(3,lot_panel)
+        saved=[None]
+        def load_checkpoint():
+            try:
+                records=lot_store.reconcile()
+                saved[0]=records
+                lot_panel.setVisible(bool(records))
+                if not records:return
+                review=[r['cnpj'] for r in records if r['phase']=='review']
+                done=sum(r['phase']=='done' for r in records)
+                pending=len(records)-len(review)-done
+                message=f"Lote de {records[0]['period']} · {done} concluídas · {pending} a iniciar"
+                if review:message+=' · Conferir no e-CAC antes de repetir — '+', '.join(review)
+                if pending:message+='\nReimporte a conferência e selecione a mesma superpasta para retomar.'
+                else:message+='\nApós conferir as tentativas, descarte a fila para liberar novos lotes.'
+                lot_hint.setText(message)
+            except Exception as exc:
+                saved[0]=None
+                lot_panel.show()
+                lot_hint.setText('Não foi possível verificar a fila salva. Reinicie o Desktop. '+type(exc).__name__)
+        load_checkpoint()
         def selected():
             i=table.currentRow()
             return rows[i] if 0<=i<len(rows) else None
         def update(*_):
             job=jobs.active()
-            ready=self.das_button.isEnabled() and not job
+            ready=self.das_button.isEnabled() and not job and not getattr(self,'update_busy',False)
             send.setEnabled(bool(selected() and ready and not queue_ids and batch_current[0] is None))
-            batch.setEnabled(bool(rows and ready and not queue_ids and batch_current[0] is None))
-            refresh.setEnabled(ready)
-            bridge_choose.setEnabled(not job)
-            stop.setEnabled(bool(job))
+            idle=ready and not self.lot_pending()
+            batch.setEnabled(bool(rows and idle and saved[0]==[]))
+            lot_panel.setVisible(saved[0]!=[] and not self.lot_pending())
+            resume.setEnabled(bool(idle and saved[0] and any(r['phase']=='waiting' for r in saved[0])))
+            discard.setEnabled(bool(idle and saved[0]))
+            refresh.setEnabled(idle)
+            bridge_choose.setEnabled(idle)
+            stop.setEnabled(bool(job or self.lot_pending()))
             if job:
                 stage=(jobs.status(job['id']) or {}).get('stage')
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
@@ -438,26 +475,37 @@ class Window(QMainWindow):
                         summary.setText('Arquivo ausente. Confira a guia e o recibo antes de continuar.')
                         return
                     advance=batch_current[0]==job['id']
-                    if advance:batch_current[0]=None
+                    if advance:
+                        try:lot_store.finish(job)
+                        except Exception as exc:
+                            summary.setText('Lote pausado. Falha ao confirmar o arquivamento. '+str(exc))
+                            return
+                        batch_current[0]=None
                     jobs.cancel()
+                    if not self.lot_pending():load_checkpoint()
                     self.reclassify_das_tests(False)
                     refresh_rows()
                     summary.setText(job['cnpj']+' | '+job['period']+' — Guia e recibo arquivados.')
                     if advance:
-                        QTimer.singleShot(500,run_next)
+                        if queue_ids:
+                            QTimer.singleShot(500,lambda:run_next() if queue_ids else None)
+                        else:
+                            summary.setText('Há tentativas para conferir no e-CAC.' if saved[0] else 'Lote concluído. Guias e recibos arquivados.')
                 elif batch_current[0]==job['id'] and stage in ('blocked','existing','identity','payroll','divergent','unknown','cancelled'):
                     queue_ids.clear();batch_current[0]=None
+                    load_checkpoint()
                     summary.setText('Lote interrompido. Revise a empresa atual no Bridge.')
                 else:summary.setText('Acompanhe o processo no Monitor Bridge do Chrome.')
             elif batch_current[0] is not None:
                 queue_ids.clear();batch_current[0]=None
+                load_checkpoint()
                 summary.setText('Lote interrompido. Confira o resultado no e-CAC.')
         def refresh_rows():
             if jobs.active():return
             rows.clear()
             table.setRowCount(0)
             folders=self.get_config()['folders']
-            if getattr(self,'audit_root',None):bridge_root.setText(self.audit_root)
+            if getattr(self,'audit_root',None) and not self.lot_pending():bridge_root.setText(self.audit_root)
             if not bridge_root.text():bridge_root.setText(self.fields['out'].text())
             bridge_seen.clear()
             for report,status in self.das_rows:
@@ -497,6 +545,9 @@ class Window(QMainWindow):
         def send_job():
             c=selected()
             if not c:return
+            if saved[0] is None or any((r['cnpj'],r['period'])==(c['cnpj'],c['period']) for r in saved[0]):
+                summary.setText('Esta empresa pode pertencer ao lote salvo. Confira o e-CAC e retome ou descarte a fila antes de um novo envio.')
+                return
             try:
                 self.sync_states(False)
                 if (c['report'],jobs.AVAILABLE) not in self.das_rows or c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):
@@ -523,11 +574,11 @@ class Window(QMainWindow):
             except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
         def run_next():
             if jobs.active():return
-            while queue_ids:
-                key,approved=queue_ids.pop(0)
+            if queue_ids:
+                key,approved=queue_ids[0]
                 index=next((i for i,c in enumerate(rows) if (c['cnpj'],c['period'])==key),None)
                 if index is None:
-                    queue_ids.clear();summary.setText('Lote interrompido. Empresa removida da conferência.');return
+                    queue_ids.clear();load_checkpoint();summary.setText('Lote interrompido. Empresa removida da conferência.');return
                 try:
                     self.sync_states(False)
                     if (rows[index]['report'],jobs.AVAILABLE) not in self.das_rows or key[1]!=self.das_month.currentText()+'/'+str(self.das_year.value()):raise ValueError('Conferência alterada')
@@ -536,17 +587,18 @@ class Window(QMainWindow):
                     from bridge_archive import destination
                     destination(c,bridge_root.text(),self.get_config()['folders'])
                     table.selectRow(index)
-                    job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                    job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''),before_publish=lot_store.claim)
+                    queue_ids.pop(0)
+                    batch_current[0]=job['id']
                     journal.set_state(c['report'],'Automática')
                     self.das_override.pop(c['report'],None)
-                    batch_current[0]=job['id']
                     table.item(index,5).setText('Enviado ao Bridge')
                     summary.setText(f'Lote em andamento · {len(queue_ids)} restante(s).')
                     update();return
                 except Exception as exc:
-                    queue_ids.clear();summary.setText('Lote interrompido — '+str(exc));return
-            summary.setText('Lote concluído. Guias e recibos arquivados.')
-            update()
+                    queue_ids.clear();batch_current[0]=None
+                    load_checkpoint()
+                    summary.setText('Lote interrompido — '+str(exc));return
         def start_batch():
             if jobs.active() or queue_ids or batch_current[0]:return
             # Production eligibility is enforced for every item, including in test mode.
@@ -561,10 +613,45 @@ class Window(QMainWindow):
                 summary.setText('Selecione a superpasta antes de iniciar o lote.');return
             if QMessageBox.question(self,'Transmitir lote',f'Transmitir {len(keys)} empresa(s) em sequência no e-CAC? As transmissões são reais.',
                 QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+            try:lot_store.create(keys,bridge_root.text())
+            except Exception as exc:
+                load_checkpoint()
+                summary.setText('Fila não iniciada — '+str(exc));return
             queue_ids.extend(keys);run_next()
+
+        def resume_lot():
+            if jobs.active() or self.lot_pending() or not self.das_button.isEnabled():return
+            try:
+                load_checkpoint()
+                self.sync_states(False)
+                chosen_folder=bridge_root.text()
+                refresh_rows()
+                if chosen_folder:bridge_root.setText(chosen_folder)
+                keys=lot_store.remaining(saved[0],rows,bridge_root.text())
+                selected_keys={key for key,_ in keys}
+                for c in rows:
+                    if (c['cnpj'],c['period']) in selected_keys:jobs.eligible(c['report'])
+                if QMessageBox.question(self,'Retomar lote',
+                    f'Transmitir {len(keys)} empresa(s) ainda não iniciadas em {keys[0][0][1]}? É um envio real. Tentativas anteriores ficam fora da fila.',
+                    QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+                queue_ids.extend(keys);run_next()
+            except Exception as exc:summary.setText('Retomada bloqueada — '+str(exc))
+
+        def drop_lot():
+            if jobs.active() or self.lot_pending():return
+            if QMessageBox.question(self,'Descartar fila','Remover a lista de retomada? Os documentos, registros de envio e bloqueios serão preservados.',
+                    QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+            try:lot_store.discard()
+            except Exception as exc:summary.setText('Falha ao descartar fila — '+str(exc));return
+            load_checkpoint()
+            update()
+
+        resume.clicked.connect(resume_lot)
+        discard.clicked.connect(drop_lot)
         def stop_job():
             queue_ids.clear();batch_current[0]=None
             jobs.cancel()
+            load_checkpoint()
             summary.setText('Processo encerrado. Uma transmissão já iniciada não pode ser desfeita.')
             update()
         def recover_archives():
@@ -661,8 +748,10 @@ class Window(QMainWindow):
         heading=QLabel('Conferência de DAS'); heading.setObjectName('heading'); top.addWidget(heading,1)
         top.addWidget(QLabel('Competência'))
         self.das_month=QComboBox(); self.das_month.addItems([f'{i:02d}' for i in range(1,13)]); self.das_month.setCurrentIndex(self.fields['month'].currentIndex()); top.addWidget(self.das_month)
-        self.das_year=QSpinBox(); self.das_year.setRange(2026,2026); self.das_year.setValue(2026); top.addWidget(self.das_year)
-        layout.addWidget(QLabel('Simples Nacional / Anexos I e III — Comércio e Serviços · Valores em reais'))
+        self.das_year=QSpinBox(); self.das_year.setRange(min(EXERCISES),max(EXERCISES)); self.das_year.setValue(self.fields['year'].value()); top.addWidget(self.das_year)
+        self.year_hint=QLabel()
+        self.year_hint.setWordWrap(True)
+        layout.addWidget(self.year_hint)
         metrics=QHBoxLayout(); layout.addLayout(metrics); self.das_metrics={}
         for label in ['Total','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']:
             tile=slate.Metric(label+'\n0'); tile.setObjectName('dasMetric'); tile.setMinimumHeight(58); metrics.addWidget(tile,1); self.das_metrics[label]=tile
@@ -724,7 +813,7 @@ class Window(QMainWindow):
         self.das_table.itemSelectionChanged.connect(self.update_das_totals)
         bottom=QHBoxLayout(); layout.addLayout(bottom)
         self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); self.das_online.setChecked(True); bottom.addWidget(self.das_online); bottom.addStretch()
-        self.das_test=QCheckBox('Modo de testes — permitir reimportar envios registrados')
+        self.das_test=QCheckBox('Permitir reenvio real com confirmação')
         self.das_test.setToolTip('Somente nesta sessão. Reenvios reais exigem confirmação individual.')
         bottom.insertWidget(1,self.das_test)
         self.das_test.toggled.connect(self.reclassify_das_tests)
@@ -732,6 +821,55 @@ class Window(QMainWindow):
         status=QHBoxLayout(); layout.addLayout(status); status.addWidget(self.das_summary,1)
         self.das_progress=QProgressBar(); self.das_progress.setMaximumWidth(240); status.addWidget(self.das_progress)
         self.das_button=button; self.das_queue=queue.Queue(); self.das_timer=QTimer(self); self.das_timer.timeout.connect(self.poll_das); self.das_timer.start(150)
+        self.period_cache={}
+        self.current_period=None
+        self.das_year.valueChanged.connect(self.switch_period)
+        self.das_month.currentIndexChanged.connect(self.switch_period)
+        self.switch_period()
+
+    def switch_period(self):
+        period=(self.das_year.value(),self.das_month.currentText())
+        if period==self.current_period:return
+        import bridge_job
+        if self.current_period and (not self.das_button.isEnabled() or bridge_job.active() or getattr(self,'lot_pending',lambda:False)()):
+            year,month=self.current_period
+            for field,value in ((self.das_year,year),(self.das_month,month)):
+                field.blockSignals(True)
+                if field is self.das_year:field.setValue(value)
+                else:field.setCurrentText(value)
+                field.blockSignals(False)
+            self.das_summary.setText('Finalize a operação em andamento antes de trocar de competência.')
+            return
+        if self.current_period:
+            entries=[(r.split('\nPendência: ',1)[0],self.das_table.item(i,0).text())
+                     for i,(r,_) in enumerate(self.das_rows)]
+            self.period_cache[self.current_period]=(entries,getattr(self,'audit_root',None))
+        self.current_period=period
+        rule=EXERCISES[period[0]]
+        self.year_hint.setText('Simples Nacional / Anexos I e III — Comércio e Serviços · Valores em reais · Tabela '+rule.rules
+                               if rule.rules else 'Prévia de receita · '+str(period[0])+' sem tabela homologada. Cálculo do DAS e envio bloqueados.')
+        self.das_test.setChecked(False)
+        self.das_test.setEnabled(rule.dispatch)
+        entries,self.audit_root=self.period_cache.pop(period,([],None))
+        self.das_table.clearSelection()
+        self.das_table.setRowCount(0)
+        self.das_rows.clear()
+        self.das_output.clear()
+        self.das_search.clear()
+        self.das_filter.setCurrentIndex(0)
+        self.das_progress.setValue(0)
+        self.das_detail.clear()
+        self.das_shares.setRowCount(0)
+        self.das_band.setText('Faixa: —')
+        self.das_rate.setText('Alíquota efetiva: —')
+        notes=journal.annotations() if entries else {}
+        for report,name in entries:
+            self.add_das_row(report,name,rebuilding=True,notes=notes)
+            self.das_output.appendPlainText(report)
+        self.refresh_das_table()
+        self.update_das_totals()
+        if getattr(self,'refresh_loaded',None):self.refresh_loaded()
+
     def sync_states(self,refresh=True):
         if not self.das_button.isEnabled():return
         notes=journal.annotations()
@@ -808,7 +946,8 @@ class Window(QMainWindow):
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
         keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
         values=[fields.get(k) for k in keys]
-        status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
+        preview='Apuração bloqueada' in fields
+        status='Bloqueado' if preview or values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
         key=journal.key_for(report)
         note=(journal.annotations() if notes is None else notes).get(key,{})
         if key:
@@ -816,7 +955,7 @@ class Window(QMainWindow):
             override={'Refazer':'Disponível para envio de DAS','Em revisão':'Pendente','Arquivado':'Bloqueado'}.get(state,state)
             self.das_override[report]=override
         else:override=self.das_override.get(report)
-        if override in ('Pendente','Bloqueado'):status=override
+        if not preview and override in ('Pendente','Bloqueado'):status=override
         if status=='Pendente' and not override=='Pendente':
             from bridge_job import eligible, AVAILABLE
             try:
@@ -934,6 +1073,9 @@ class Window(QMainWindow):
         settings=self.get_config()
         folders=settings['folders']
         if self.busy or self.update_busy or not self.das_button.isEnabled():return
+        if self.lot_pending():
+            QMessageBox.warning(self,'Conferência','Finalize o lote em andamento antes de importar relatórios.')
+            return
         from batch import Control
         cfg=self.get_config() if self.das_online.isChecked() else None
         if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
@@ -985,18 +1127,24 @@ class Window(QMainWindow):
         from das_report import read_pdf
         from decimal import Decimal
         try:
-            data=read_pdf(path); calc=data['calculation']
+            data=read_pdf(path,preview=True); calc=data['calculation']
             if (data['year'],data['month'])!=period:return 'Ignorado: competência diferente da selecionada.'
             if expected and data['cnpj']!=expected:return 'CNPJ do relatório divergente do cadastro.'
-            lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+(str(calc['band']) if calc['band'] is not None else 'Não aplicável'), 'Alíquota efetiva: '+(format(calc['effective']*100,'.4f').replace('.',',')+'%' if calc['effective'] is not None else 'Não aplicável'), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
-            lines.append('Anexo: '+calc.get('annex','Não aplicável'))
-            if calc.get('annex')!='I':lines.append('Receita com ISS retido (SN): '+str(calc.get('retained_revenue',Decimal('0.00'))))
-            if calc.get('mixed'):lines.append('Atividade mista: segregações distintas')
-            if calc.get('factor_r'):lines.append('Fator R: sujeito conforme relatório SN')
-            lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
-            if calc.get('annex')=='I':
-                lines.append('REVISÃO MANUAL OBRIGATÓRIA — comércio: faturamento NF-e/SAT e segregações não conferidos independentemente.')
-                return '\n'.join(lines)
+            if calc is None:
+                lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']),
+                       'Receita Domínio: '+str(data['revenue']),'RBT12: '+str(data['rbt12']),
+                       'DAS Domínio: '+str(data['due']),
+                       'Apuração bloqueada: exercício sem tabela homologada. Apenas comparação de receitas.']
+            else:
+                lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+(str(calc['band']) if calc['band'] is not None else 'Não aplicável'), 'Alíquota efetiva: '+(format(calc['effective']*100,'.4f').replace('.',',')+'%' if calc['effective'] is not None else 'Não aplicável'), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
+                lines.append('Anexo: '+calc.get('annex','Não aplicável'))
+                if calc.get('annex')!='I':lines.append('Receita com ISS retido (SN): '+str(calc.get('retained_revenue',Decimal('0.00'))))
+                if calc.get('mixed'):lines.append('Atividade mista: segregações distintas')
+                if calc.get('factor_r'):lines.append('Fator R: sujeito conforme relatório SN')
+                lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
+                if calc.get('annex')=='I':
+                    lines.append('REVISÃO MANUAL OBRIGATÓRIA — comércio: faturamento NF-e/SAT e segregações não conferidos independentemente.')
+                    return '\n'.join(lines)
             key=(data['cnpj'],data['year'],data['month'])
             if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
             seen.add(key)
@@ -1021,6 +1169,8 @@ class Window(QMainWindow):
                 target='%04d-%02d'%(data['year'],data['month'])
                 if any(not str(n.get('competence','')).startswith(target) for n in normal):
                     lines.append('Atenção: competência das notas diferente ou ausente; receita por emissão não equivale à competência fiscal.')
+                elif calc is None:
+                    return '\n'.join(lines)
                 elif actual and flags and all(x in ('NAO','SIM') for x in flags) and data['revenue']>0:
                     from das_tax import calculate
                     retained=sum((Decimal(str(n['amount'])) for n in normal if n.get('iss_retention')=='SIM'),Decimal('0'))

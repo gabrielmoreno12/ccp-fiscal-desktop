@@ -1,6 +1,7 @@
 """Expiring PGDAS jobs and persistent per-period submission guard."""
 import re, time, uuid, json
 from decimal import Decimal
+from exercises import approved_period
 from bridge_control import root, write
 from pgdas_assisted import tax_shares
 from bridge_monitor import safe_event
@@ -9,7 +10,7 @@ def create(c,regime):
     shares=tax_shares(c)
     if c['annex']!='III' or c['retained']!=0 or not shares or regime!='competencia':
         raise ValueError('Piloto restrito ao Anexo III sem retenção, regime competência confirmado')
-    if not re.fullmatch(r'\d{14}',c['cnpj']) or not re.fullmatch(r'(0[1-9]|1[0-2])/2026',c['period']):
+    if not re.fullmatch(r'\d{14}',c['cnpj']) or not approved_period(c['period']):
         raise ValueError('Identidade ou competência inválida')
     if active():raise ValueError('Já existe pacote ativo; encerre antes de criar outro')
     job={'id':uuid.uuid4().hex,'cnpj':c['cnpj'],'period':c['period'],'regime':regime,'regime_verified':False,'annex':'III','revenue':str(c['revenue']),'das':str(c['das']),'shares':{k:str(v[1]) for k,v in shares.items()},'expires':time.time()+900,'mode':'pilot'}
@@ -22,7 +23,7 @@ def active():
         j=json.loads((root()/'job.json').read_text(encoding='utf-8'))
         if not isinstance(j,dict) or not isinstance(j.get('expires'),(int,float)) or not time.time()<j['expires']<float('inf'):return None
         if not re.fullmatch(r'[a-f0-9]{32}',j.get('id','')) or j.get('mode') not in ('pilot','pgdas-v2','documents-only'):return None
-        if not re.fullmatch(r'[0-9]{14}',j['cnpj']) or not re.fullmatch(r'(0[1-9]|1[0-2])/[0-9]{4}',j['period']):return None
+        if not re.fullmatch(r'[0-9]{14}',j['cnpj']) or not approved_period(j['period']):return None
         if not isinstance(j.get('das'),str):return None
         return j
     except (OSError,ValueError,KeyError,TypeError):return None
@@ -98,7 +99,7 @@ def eligible(report, test_mode=False):
         raise ValueError('Envio já registrado ou aguardando confirmação')
     return c
 
-def dispatch(report, test_mode=False, confirm_repeat=False, company_name=''):
+def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, before_publish=None):
     c = eligible(report, test_mode=test_mode)
     if active():
         raise ValueError('Já existe um envio em andamento')
@@ -120,6 +121,8 @@ def dispatch(report, test_mode=False, confirm_repeat=False, company_name=''):
                regime='competencia', annex='III', factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])
+    if before_publish is not None:
+        before_publish(job)
     write(root()/'job.json',job)
     safe_event('Envio solicitado',job['cnpj']+' | '+job['period'],job['id'])
     return job
