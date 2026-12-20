@@ -524,7 +524,22 @@ class Dashboard(QScrollArea):
 
     def fill(self,rows):
         table=self.table
+        # Do not measure all rows again for each cell replacement on a filter change.
         table.setSortingEnabled(False)
+        table.setUpdatesEnabled(False)
+        header=table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        try:
+            self.populate(rows)
+        finally:
+            table.setSortingEnabled(True)
+            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            header.setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch)
+            table.setUpdatesEnabled(True)
+
+    def populate(self,rows):
+        table=self.table
+        table.setRowCount(0)
         table.setRowCount(len(rows))
         for i,r in enumerate(rows):
             company=QTableWidgetItem(r['name'])
@@ -541,4 +556,3 @@ class Dashboard(QScrollArea):
                 item.setData(Qt.ItemDataRole.UserRole,Decimal(value) if value is not None else Decimal('-1e30'))
                 item.setTextAlignment(RIGHT)
                 table.setItem(i,j,item)
-        table.setSortingEnabled(True)
