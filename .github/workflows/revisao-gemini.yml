@@ -86,6 +86,8 @@ jobs:
               with urllib.request.urlopen(request, timeout=180) as response:
                   result = json.load(response)
               answer = ''.join(p.get('text', '') for p in result['candidates'][0]['content']['parts']).strip()
+          except urllib.error.HTTPError as error:
+              raise SystemExit('Falha na API Gemini HTTP ' + str(error.code))
           except Exception as error:
               raise SystemExit('Falha na API Gemini: ' + type(error).__name__)
           if not answer:
