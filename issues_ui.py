@@ -55,6 +55,8 @@ class Issues(PeriodPanel):
         self.search.clear()
         self.priority.setCurrentIndex(0)
         self.category.setCurrentIndex(self.category.findData('Cadastro'))
+        self.month.setCurrentText(self.host.das_month.currentText())
+        self.year.setValue(self.host.das_year.value())
         self.host.navigate(14)
 
     def populate(self, rows):
@@ -96,6 +98,8 @@ class Issues(PeriodPanel):
             self.host.edit_registry(False,suggestion=f)
             self.reload()
         else:
+            if f.page == 9:
+                self.host.history.search_box.setText(f.cnpj)
             if f.page == 13:
                 panel = self.host.monthly
                 panel.month.setCurrentText(self.month.currentText())

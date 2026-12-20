@@ -1320,12 +1320,18 @@ class Window(QMainWindow):
     def build_registry(self):
         self.registry_path=self.base/'empresas.json'
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
-        title=QLabel('Cadastro de Empresas'); title.setObjectName('heading'); layout.addWidget(title)
+        title=QLabel('Cadastro de Empresas'); title.setObjectName('heading')
+        heading=QHBoxLayout()
+        heading.addWidget(title,1)
+        suggestions=QPushButton('Sugestões de cadastro')
+        suggestions.clicked.connect(lambda:self.issues.show_registry())
+        heading.addWidget(suggestions)
+        layout.addLayout(heading)
         layout.addWidget(QLabel('Pasta de destino: código-apelido. Vincule o CNPJ antes de baixar XMLs.'))
         self.registry_search=QLineEdit(); self.registry_search.setPlaceholderText('Pesquisar código, apelido ou CNPJ'); layout.addWidget(self.registry_search)
         self.registry_table=QTableWidget(0,3); self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ']); self.registry_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.registry_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.registry_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); layout.addWidget(self.registry_table,1)
         buttons=QHBoxLayout(); layout.addLayout(buttons)
-        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Sugestões',lambda:self.issues.show_registry()),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Selecionar todas',self.registry_table.selectAll),('Limpar seleção',self.registry_table.clearSelection),('Excluir selecionadas',self.delete_registry),('Importar em lote',self.bulk_registry)]:
+        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Selecionar todas',self.registry_table.selectAll),('Limpar seleção',self.registry_table.clearSelection),('Excluir selecionadas',self.delete_registry),('Importar em lote',self.bulk_registry)]:
             b=QPushButton(label); b.clicked.connect(action); buttons.addWidget(b)
         self.registry_count=QLabel('0 selecionadas'); layout.addWidget(self.registry_count)
         self.registry_table.itemSelectionChanged.connect(lambda:self.registry_count.setText(f'{len(self.selected_registry_codes())} selecionadas'))

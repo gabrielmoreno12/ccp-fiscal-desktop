@@ -28,6 +28,14 @@ def matches(query, text, cnpj):
     return term in normalized(text) or (digits.isdigit() and digits in cnpj)
 
 
+def suggested_alias(row):
+    name = row['name'].strip()
+    month, year = row['period'].split('/')
+    # Only remove the actual report period, never an arbitrary numeric suffix.
+    clean = re.sub(rf'[ _]+{month}[-_](?:{year}|{year[-2:]})$', '', name).strip()
+    return clean or name
+
+
 def collect(entries, rows, attempts, active):
     findings = []
     known = {e['cnpj'] for e in entries if e['cnpj']}
@@ -37,7 +45,7 @@ def collect(entries, rows, attempts, active):
         aliases[name_key(e['alias'])].append(e)
     for cnpj, r in rows.items():
         if cnpj not in known:
-            candidates[name_key(r['name'])].append(cnpj)
+            candidates[name_key(suggested_alias(r))].append(cnpj)
     suggested = set()
     for e in entries:
         key = name_key(e['alias'])
@@ -56,7 +64,7 @@ def collect(entries, rows, attempts, active):
         def add(priority, category, reason, page):
             findings.append(Finding(priority,category,r['name'],cnpj,reason,page))
         if cnpj not in known and cnpj not in suggested:
-            add('Média','Cadastro','CNPJ sem cadastro local',5)
+            findings.append(Finding('Média','Cadastro',suggested_alias(r),cnpj,'CNPJ sem cadastro local',5))
         detail = build_row(r, attempts.get(cnpj), active)
         action = detail[-1]
         status = r.get('status')

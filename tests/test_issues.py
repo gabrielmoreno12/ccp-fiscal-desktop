@@ -36,5 +36,38 @@ class IssueTests(unittest.TestCase):
         self.assertTrue(any('-2,00' in f.reason for f in alerts))
         self.assertFalse(any(f.category=='Documentos' for f in collect([],self.rows,{},self.row)))
 
+    def test_period_suffix(self):
+        self.row['name']='AÇAO 11-26'
+        f, = collect([self.entry],self.rows,{},None)
+        self.assertEqual(f.original,self.entry)
+        self.row['name']='AÇAO 10-26'
+        self.assertEqual(len(collect([self.entry],self.rows,{},None)),2)
+
+    def test_confirm_and_cancel(self):
+        from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+        from app import Window
+        import registry
+        qt = QApplication.instance() or QApplication([])
+        with patch.object(Window,'check_updates'), patch('bridge_job.dispatch') as send:
+            w = Window()
+            try:
+                registry.save(w.registry_path,[self.entry])
+                cnpj = '12345678000195'
+                f, = collect([self.entry],{cnpj:dict(self.row,cnpj=cnpj)}, {}, None)
+                with patch.object(QDialog,'exec',return_value=0):
+                    w.edit_registry(False,suggestion=f)
+                self.assertEqual(registry.load(w.registry_path),[self.entry])
+                with patch.object(QDialog,'exec',return_value=1), patch.object(QMessageBox,'warning') as warn:
+                    w.edit_registry(False,suggestion=f)
+                    warn.assert_not_called()
+                    self.assertEqual(registry.load(w.registry_path),[dict(self.entry,cnpj=cnpj)])
+                    w.edit_registry(False,suggestion=f)
+                    warn.assert_called_once()
+                send.assert_not_called()
+            finally:
+                w.close()
+                w.deleteLater()
+                qt.processEvents()
+
     def test_known(self):
         self.assertFalse(collect([dict(self.entry,cnpj=self.row['cnpj'])],self.rows,{},None))
