@@ -30,7 +30,8 @@ chrome.downloads.onChanged.addListener(async delta => {
   const id=downloadFor(pilot,item)&&pilot.id!==pilotCancelled?pilot.id:null;
   if(pilot&&!id)return;
   if(id){
-    const kind=/RECIBO/i.test(item.filename)?'receipt':/DAS/i.test(item.filename)?'guide':null;
+    const name=item.filename.split(/[\\/]/).pop();
+    const kind=/(?:-|_)RECIBO\b/i.test(name)?'receipt':/(?:-|_)DAS\b/i.test(name)?'guide':null;
     if(kind){
       const {trackedDownloads={}}=await chrome.storage.local.get('trackedDownloads');
       trackedDownloads[delta.id]={id,kind};
@@ -56,7 +57,7 @@ async function cleanArchivedDownloads(){
     try{
       const [item]=await chrome.downloads.search({id:Number(downloadId)});
       if(item && item.filename!==doc.path){
-        const verified=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'verify-copy',path:item.filename});
+        const verified=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'verify-copy',path:item.filename,id:entry.id,kind:entry.kind});
         if(!verified?.ok)continue;
         await chrome.downloads.removeFile(Number(downloadId));
         await chrome.downloads.erase({id:Number(downloadId)});
@@ -66,22 +67,8 @@ async function cleanArchivedDownloads(){
   }
   await chrome.storage.local.set({trackedDownloads});
 }
-async function cleanOlderCopies(){
-  const items=await chrome.downloads.search({filenameRegex:'PGDASD-(DAS|RECIBO)-[0-9]+.*\\.pdf$',state:'complete',limit:200});
-  for(const item of items){
-    if(!item.exists)continue;
-    try{
-      const r=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'verify-copy',path:item.filename});
-      if(r?.ok){await chrome.downloads.removeFile(item.id);await chrome.downloads.erase({id:item.id});}
-    }catch{}
-  }
-}
 chrome.alarms.create('cleanup-archived',{periodInMinutes:1});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cleanup-archived')cleanArchivedDownloads().catch(()=>{});});
-chrome.runtime.onStartup.addListener(()=>cleanOlderCopies().catch(()=>{}));
-chrome.runtime.onInstalled.addListener(()=>cleanOlderCopies().catch(()=>{}));
-chrome.alarms.create('older-copies',{periodInMinutes:60});
-chrome.alarms.onAlarm.addListener(a=>{if(a.name==='older-copies')cleanOlderCopies().catch(()=>{});});
 let polling=false;
 const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'];
 async function pollControl(){

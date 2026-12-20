@@ -10,6 +10,7 @@ import credentials
 import registry
 from core import run, HOSTS, valid_cnpj
 from report import money
+import sqlite3
 from batch import Control, Cancelled, parse_companies, execute
 from updater import check_latest, download_installer, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
@@ -114,9 +115,12 @@ class DasTable(QTableWidget):
         self.horizontalHeader().sectionResized.connect(self.sync_columns)
         view.horizontalHeader().sectionResized.connect(self.resize_fixed)
         self.verticalHeader().sectionResized.connect(lambda row,old,new:view.setRowHeight(row,new))
-        self.model().rowsInserted.connect(lambda *_:QTimer.singleShot(0,self.sync_geometry))
-        self.model().rowsRemoved.connect(lambda *_:QTimer.singleShot(0,self.sync_geometry))
-        self.horizontalScrollBar().rangeChanged.connect(lambda *_:QTimer.singleShot(0,self.sync_geometry))
+        self.geometry_timer=QTimer(self)
+        self.geometry_timer.setSingleShot(True)
+        self.geometry_timer.timeout.connect(self.sync_geometry)
+        self.model().rowsInserted.connect(lambda *_:self.geometry_timer.start(0))
+        self.model().rowsRemoved.connect(lambda *_:self.geometry_timer.start(0))
+        self.horizontalScrollBar().rangeChanged.connect(lambda *_:self.geometry_timer.start(0))
         self._sizing=False
         self.sync_geometry()
 
@@ -412,8 +416,6 @@ class Window(QMainWindow):
         bridge_status.setWordWrap(True)
         layout.addWidget(bridge_status)
         rows=[]
-        documents={}
-        finished=set()
         queue_ids=[]
         self.lot_pending=lambda:bool(queue_ids or batch_current[0])
         batch_current=[None]
@@ -431,8 +433,10 @@ class Window(QMainWindow):
             if job:
                 stage=(jobs.status(job['id']) or {}).get('stage')
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
-                elif stage=='complete' and job['id'] not in finished:
-                    finished.add(job['id'])
+                elif stage=='complete':
+                    if journal.archived_kinds(job)!={'receipt','guide'}:
+                        summary.setText('Arquivo ausente. Confira a guia e o recibo antes de continuar.')
+                        return
                     advance=batch_current[0]==job['id']
                     if advance:batch_current[0]=None
                     jobs.cancel()
@@ -606,10 +610,10 @@ class Window(QMainWindow):
                     job=jobs.active()
                     if job and token==job['id'] and job.get('fingerprint')==fingerprint and jobs.lock_path(job).exists():
                         from bridge_monitor import record_document
-                        record_document(job,kind,target)
-                        documents.setdefault(job['id'],{})[kind]=data
-                        write_file=jobs.root()/('docs-'+job['id']+'.json')
-                        jobs.write(write_file,sorted(documents[job['id']]))
+                        try:
+                            record_document(job,kind,target)
+                        except (OSError,sqlite3.Error) as exc:
+                            message='Bridge: PDF salvo, falha ao registrar no monitor — '+type(exc).__name__
                 bridge_status.setText(message); self.record(message)
                 from bridge_monitor import safe_event
                 safe_event('PDF arquivado' if evidence else 'PDF pendente',message)
@@ -735,11 +739,20 @@ class Window(QMainWindow):
 
     def reclassify_das_tests(self,enabled):
         if not hasattr(self,'das_rows'):return
+        selected={journal.key_for(self.das_rows[i.row()][0]) for i in self.das_table.selectedIndexes()}
+        selected.discard(None)
         entries=[(report.split('\nPendência: ',1)[0],self.das_table.item(i,0).text())
                  for i,(report,_) in enumerate(self.das_rows)]
         self.das_rows.clear()
         self.das_table.setRowCount(0)
-        for report,name in entries:self.add_das_row(report,name)
+        notes=journal.annotations()
+        for report,name in entries:self.add_das_row(report,name,rebuilding=True,notes=notes)
+        self.refresh_das_table()
+        for row,(report,_) in enumerate(self.das_rows):
+            if journal.key_for(report) in selected and not self.das_table.isRowHidden(row):
+                model=self.das_table.selectionModel()
+                model.select(self.das_table.model().index(row,0),model.SelectionFlag.Select|model.SelectionFlag.Rows)
+        self.update_das_totals()
 
     def change_das(self):
         import bridge_job as jobs
@@ -780,11 +793,11 @@ class Window(QMainWindow):
         for label,tile in self.das_metrics.items():
             tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
 
-    def add_das_row(self,report,name):
+    def add_das_row(self,report,name,*,rebuilding=False,notes=None):
         from decimal import Decimal
         match=re.search(r'^CNPJ: (\d{14})$',report,re.M)
         period=re.search(r'^Competência: (\d{2}/\d{4})$',report,re.M)
-        if match and period:
+        if not rebuilding and match and period:
             for i,(old,_) in enumerate(self.das_rows):
                 if re.search(r'^CNPJ: '+match[1]+r'$',old,re.M) and re.search(r'^Competência: '+re.escape(period[1])+r'$',old,re.M):
                     self.das_rows.pop(i);self.das_table.removeRow(i);break
@@ -793,7 +806,7 @@ class Window(QMainWindow):
         values=[fields.get(k) for k in keys]
         status='Bloqueado' if values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
         key=journal.key_for(report)
-        note=journal.annotations().get(key,{})
+        note=(journal.annotations() if notes is None else notes).get(key,{})
         if key:
             state=note.get('state','Automática')
             override={'Refazer':'Disponível para envio de DAS','Em revisão':'Pendente','Arquivado':'Bloqueado'}.get(state,state)
@@ -833,6 +846,9 @@ class Window(QMainWindow):
                 item.setText(' · '.join([status]+[v for v in (note['state'],note['label']) if v and v not in (status,'Automática')]))
                 item.setToolTip(item.text())
             self.das_table.setItem(row,col,item)
+        if not rebuilding:self.refresh_das_table()
+
+    def refresh_das_table(self):
         self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Disponível para envio de DAS','Divergência','Pendente','Bloqueado']]))
         for label,tile in self.das_metrics.items():tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
         if self.das_sort is not None:self.apply_das_sort()
@@ -924,7 +940,8 @@ class Window(QMainWindow):
                 self.audit_root=str(directory.parent.parent.parent)
         self.das_control=Control(); self.das_button.setEnabled(False); self.das_cancel.setEnabled(True)
         self.das_progress.setRange(0,0 if folder else len(paths)); self.das_progress.setValue(0); self.das_detail.clear(); self.das_band.setText('Faixa: —'); self.das_rate.setText('Alíquota efetiva: —'); self.das_summary.setText('Processando competência %02d/%d'%(period[1],period[0]))
-        cached=list(self.batch_results.values())+[self.result]
+        cached=sorted((x for x in [self.result,*self.batch_results.values()] if isinstance(x,dict)),
+                      key=lambda x:x.get('queried_at',0),reverse=True)
         def worker():
             seen=set()
             try:
@@ -977,15 +994,19 @@ class Window(QMainWindow):
             key=(data['cnpj'],data['year'],data['month'])
             if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
             seen.add(key)
-            result=next((x for x in cached if isinstance(x,dict) and x.get('complete') and (x.get('cnpj'),x.get('year'),x.get('month'))==key),None)
+            from safety import das_evidence
+            result=next((x for x in cached if x.get('env')=='Produção' and
+                         (x.get('cnpj'),x.get('year'),x.get('month'))==key),None)
+            if not das_evidence(result,key):result=None
             if cfg and result is None:
                 try:
                     result=run(dict(cfg,cnpj=data['cnpj'],year=str(data['year']),month=str(data['month']),nsu='0',env='Produção',format='CONSULTA'),lambda _:None,None,self.das_control)
+                except Cancelled:raise
                 except Exception as exc:
                     result=None
                     lines.append('Consulta NFS-e pendente: '+type(exc).__name__+'. Verifique conexão, certificado e disponibilidade da API; tente novamente.')
                     self.das_queue.put(('diagnostic', 'Conferência DAS: consulta NFS-e interrompida | '+type(exc).__name__))
-            if result and result.get('complete') and result.get('cnpj')==data['cnpj'] and result.get('month')==data['month'] and result.get('year')==data['year']:
+            if das_evidence(result,key):
                 actual=Decimal(str(result['totals']['NORMAL']))
                 normal=[n for n in result.get('rows',[]) if n.get('classification')=='NORMAL']
                 flags=[n.get('iss_retention','DESCONHECIDO') for n in normal]
@@ -1008,9 +1029,10 @@ class Window(QMainWindow):
                 elif actual==0 and not normal:
                     lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
                     lines.extend(['DAS calculado: 0.00','Diferença DAS: '+str(-data['due']),'Base do DAS Proposto: nenhuma NFS-e normal localizada; revisão obrigatória.'])
-            else:lines.append('Consulta NFS-e correspondente e completa não disponível.')
+            else:lines.append('Consulta de produção incompleta, indisponível ou com notas a conferir.')
 
             return '\n'.join(lines)
+        except Cancelled:raise
         except Exception as exc:
             return 'Conferência bloqueada ('+Path(path).name+'): '+(str(exc) if isinstance(exc,ValueError) else type(exc).__name__)
     def setup_terminal(self):
@@ -1183,11 +1205,11 @@ class Window(QMainWindow):
         def worker():
             try:
                 folder=self.base/'Atualizacoes'
-                path=download_installer(info,folder,lambda done,total:self.q.put(('update_progress',done,total)))
-                self.pending_tag=info['tag']; self.q.put(('update_ready',path))
+                path,digest=download_installer(info,folder,lambda done,total:self.q.put(('update_progress',done,total)),with_digest=True)
+                self.q.put(('update_ready',path,info['tag'],digest))
             except Exception as exc:self.q.put(('update_error',False,type(exc).__name__+': '+str(exc)[:220]))
         threading.Thread(target=worker,daemon=True).start()
-    def on_update_ready(self,path):
+    def on_update_ready(self,path,tag,digest):
         self.update_busy=False; self.update_button.setEnabled(True); self.check_now.setEnabled(True); self.update_progress.hide()
         self.statusBar().clearMessage(); self.record('Aplicativo: instalador validado por SHA-256')
         if self.busy:
@@ -1202,7 +1224,7 @@ class Window(QMainWindow):
                 if self.busy or bridge_job.active() or self.lot_pending() or not self.das_button.isEnabled():
                     QMessageBox.warning(self,'Atualização','Finalize o lote ou a consulta antes de instalar.');return
                 backup_settings(self.base)
-                update_runner.launch(path,self.pending_tag,self.base)
+                update_runner.launch(path,tag,self.base,digest)
             except OSError:
                 self.record('Falha técnica: não foi possível executar o instalador')
                 QMessageBox.warning(self,'Atualização','Não foi possível iniciar o instalador.')
@@ -1464,7 +1486,7 @@ class Window(QMainWindow):
                     if not m[1]:QMessageBox.warning(self,'Atualizações','Não foi possível consultar ou baixar a atualização. Tipo: '+m[2].split(':',1)[0]+'. Use Versões anteriores para instalação manual.')
                 elif m[0]=='update_progress':
                     done,total=m[1:]; self.update_progress.setRange(0,100 if total else 0); self.update_progress.setValue(min(100,int(done*100/total)) if total else 0)
-                elif m[0]=='update_ready':self.on_update_ready(m[1])
+                elif m[0]=='update_ready':self.on_update_ready(*m[1:])
                 elif m[0]=='batch':self.batch_update(*m[1:])
                 elif m[0]=='batch_done':self.batch_done(m[1])
                 elif m[0]=='report':self.result=m[1]; self.render()

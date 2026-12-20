@@ -28,13 +28,19 @@ def handle(msg):
             if not chunk or len(chunk)>24576 or offset!=size or size+len(chunk)>30*1024*1024:raise ValueError('Bloco inválido')
             with path.open('ab') as f:f.write(chunk)
             return {'ok':True}
-        if not path.is_file() or not path.read_bytes()[:5]==b'%PDF-':raise ValueError('PDF inválido')
+        with path.open('rb') as stream:
+            if stream.read(5)!=b'%PDF-':raise ValueError('PDF inválido')
         inbox=bridge_control.root().parent/'bridge-inbox'
         inbox.mkdir(parents=True,exist_ok=True)
         target=inbox/(uuid.uuid4().hex+'.json')
-        tmp=target.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'path':str(path),'job':job['id']}),encoding='utf-8')
-        tmp.replace(target)
+        # An abort/retry must never modify a file already queued.
+        frozen=path.with_name(path.stem+'-'+target.stem+'.pdf')
+        path.rename(frozen)
+        try:
+            bridge_control.write(target,{'path':str(frozen),'job':job['id']})
+        except Exception:
+            frozen.unlink(missing_ok=True)
+            raise
         return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='annotate':
         bridge_monitor.annotate(msg.get('id'),msg.get('label',''),msg.get('state'))
@@ -45,11 +51,15 @@ def handle(msg):
         import re
         if not p.is_absolute() or not re.fullmatch(r'(?:PGDASD-(?:DAS|RECIBO)-[0-9]+(?: \(\d+\))?|CCP_PGDAS_[a-f0-9]+_(?:DAS|RECIBO))\.pdf',p.name,re.I) or not p.is_file() or p.stat().st_size>30*1024*1024:return {'ok':False}
         kind='receipt' if 'RECIBO' in p.name.upper() else 'guide'
-        digest=hashlib.sha256(p.read_bytes()).digest()
+        if p.is_symlink() or msg.get('kind')!=kind:return {'ok':False}
         for d in bridge_monitor.documents():
+            if d['id']!=msg.get('id'):continue
             f=d['files'].get(kind)
-            if f and f['available'] and Path(f['path']).resolve()!=p.resolve() and hashlib.sha256(Path(f['path']).read_bytes()).digest()==digest:
-                return {'ok':True}
+            if not f or not f['available']:break
+            archived=Path(f['path'])
+            if archived.is_symlink() or archived.samefile(p) or archived.stat().st_size!=p.stat().st_size:break
+            with p.open('rb') as a,archived.open('rb') as b:
+                return {'ok':hashlib.file_digest(a,'sha256').digest()==hashlib.file_digest(b,'sha256').digest()}
         return {'ok':False}
     if isinstance(msg,dict) and msg.get('action')=='open-document':
         if msg.get('kind') not in ('receipt','guide'):raise ValueError('Tipo inválido')
@@ -65,10 +75,7 @@ def handle(msg):
         return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':bridge_monitor.documents(),'annotations':bridge_monitor.annotations(),'audits':bridge_monitor.audits()}
     if isinstance(msg,dict) and msg.get('action')=='job-poll':
         j=bridge_job.active()
-        docs=[]
-        if j:
-            path=bridge_control.root()/('docs-'+j['id']+'.json')
-            if path.exists():docs=json.loads(path.read_text(encoding='utf-8'))
+        docs=sorted(bridge_monitor.archived_kinds(j)) if j else []
         return {'job':j,'docs':docs,'status':bridge_job.status(j['id']) if j else None}
     if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'),msg.get('total'))}
     if isinstance(msg,dict) and msg.get("action")=="poll":return bridge_control.poll()
@@ -81,13 +88,11 @@ def handle(msg):
     root=Path(os.environ["LOCALAPPDATA"])/"CCP-NFSe"/"bridge-inbox"
     root.mkdir(parents=True,exist_ok=True)
     target=root/(uuid.uuid4().hex+".json")
-    tmp=target.with_suffix(".tmp")
     job=bridge_job.active()
     record={"path":str(p)}
     if job and msg.get('id')==job['id'] and bridge_job.lock_path(job).exists():
         record['job']=job['id']
-    tmp.write_text(json.dumps(record,ensure_ascii=False),encoding="utf-8")
-    tmp.replace(target)
+    bridge_control.write(target,record)
     return {"message":"PDF recebido na fila local — validação fiscal pendente"}
 
 def watch():

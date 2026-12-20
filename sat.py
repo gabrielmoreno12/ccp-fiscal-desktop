@@ -62,6 +62,7 @@ def sync(base,cert,password,cnpj,period,online=True):
         nsu,until,status=db.execute('SELECT nsu,until,status FROM state WHERE cnpj=?',(cnpj,)).fetchone() or (0,0,'Sem sincronização')
         def save(n,u,s):
             db.execute('INSERT OR REPLACE INTO state VALUES (?,?,?,?)',(cnpj,n,u,s))
+        refreshed=False
         if online and time.time()>=until:
             with requests.Session() as session:
                 session.mount('https://satnfe.sef.sc.gov.br/',Pkcs12Adapter(pkcs12_data=checked_pfx(cert,password),pkcs12_password=password))
@@ -105,8 +106,12 @@ def sync(base,cert,password,cnpj,period,online=True):
                         until=time.time()+43200 if len(docs)<50 else 0
                     else: until=time.time()+(3600 if code==110 else 43200)
                     save(nsu,until,status); db.commit()
-                    if code!=118 or len(docs)<50: break
-        if not online or not status.startswith('118'):
+                    if code!=118 or len(docs)<50:
+                        refreshed=code==118
+                        break
+                else:
+                    status='Limite de páginas atingido. Sincronização incompleta'
+        if not refreshed:
             status='CACHE — '+status+' | Atualização não confirmada'
         backup_database(db,base)
         rows=[]; cancelled=set(); authorized=set()

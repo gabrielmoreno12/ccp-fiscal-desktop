@@ -34,3 +34,13 @@ class IntegrityTests(unittest.TestCase):
         for url in ('http://github.com/file','https://example.org/file','https://github.com:444/file'):
             with self.assertRaises(ValueError):
                 ReleaseRedirect().redirect_request(Request('https://github.com/file'),None,302,'',{},url)
+
+class DistributionTests(unittest.TestCase):
+    def test_only_explicit_end(self):
+        from core import distribution_end
+        end={'Codigo':'E2220'}
+        self.assertTrue(distribution_end(404,[],[end],[]))
+        for messages in [[end,{'Codigo':'E2210'}],[{'Descricao':'E2220'}],[{'Codigo':'E22201'}],[],['E2220']]:
+            self.assertFalse(distribution_end(404,[],messages,[]))
+        self.assertFalse(distribution_end(302,[],[end],[]))
+        self.assertFalse(distribution_end(200,[{}],[end],[]))

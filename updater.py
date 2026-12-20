@@ -93,7 +93,7 @@ def check_latest(include_beta=False):
     return max(candidates, key=lambda x:x[0])[1] if candidates else None
 
 
-def download_installer(info, destination, progress=None):
+def download_installer(info, destination, progress=None, *, with_digest=False):
     """Baixa e valida SHA-256 antes de autorizar a execução do instalador."""
     expected_text = _fetch(info["hash"], limit=4096).decode("utf-8").strip()
     expected = expected_text.split()[0].lower() if expected_text else ""
@@ -127,7 +127,7 @@ def download_installer(info, destination, progress=None):
         if target.exists():
             target = root / (str(info["tag"]) + "-" + next(tempfile._get_candidate_names()) + "-" + INSTALLER)
         os.replace(tmp_name, target)
-        return str(target)
+        return (str(target),expected) if with_digest else str(target)
     finally:
         if os.path.exists(tmp_name):
             os.remove(tmp_name)

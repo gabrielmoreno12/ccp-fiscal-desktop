@@ -1,5 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const code=fs.readFileSync(__dirname+'/../chrome-bridge/monitor.js','utf8').split('/* Only enumerated')[1].split('*/').slice(1).join('*/');
+const code=fs.readFileSync(__dirname+'/../chrome-bridge/diagnostic.js','utf8');
 const els={},el=id=>els[id]??={textContent:''};
 let timers=[],blob,clicks=0,enabled=true,downloads;
 const listener={addListener(){}};

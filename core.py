@@ -10,6 +10,13 @@ HOSTS={'Produção':'https://adn.nfse.gov.br','Testes':'https://adn.producaorest
 def getfield(d,name,default=None):
     return next((v for k,v in d.items() if k.lower()==name.lower()),default)
 
+def distribution_end(status,docs,errors,alerts):
+    # Manual ADN, 1.1.2. Do not match the code inside another message.
+    if status not in (200,404) or docs or not isinstance(errors,list) or not isinstance(alerts,list):
+        return False
+    messages=errors+alerts
+    return bool(messages) and all(isinstance(m,dict) and getfield(m,'Codigo')=='E2220' for m in messages)
+
 def decode(s):
     b=base64.b64decode(s,validate=True)
     if b[:2]==b'\x1f\x8b':
@@ -86,9 +93,13 @@ def run_query(cfg,log,ask,staging,control=None):
             if not isinstance(data,dict):raise RuntimeError('Formato de resposta inesperado')
             errors=getfield(data,'Erros') or []; alerts=getfield(data,'Alertas') or []
             if errors or alerts:log('API retornou erros ou alertas; conferir situação fiscal.')
-            docs=getfield(data,'LoteDFe',[]) or []
-            if not docs and r.status_code in (200,404) and 'E2220' in str(errors)+str(alerts):complete=True;break
-            if not r.ok:log('Consulta interrompida por erro da API.');break
+            docs=getfield(data,'LoteDFe')
+            if docs is not None and not isinstance(docs,list):
+                raise ValueError('LoteDFe inválido')
+            if distribution_end(r.status_code,docs,errors,alerts):complete=True;break
+            if r.status_code!=200 or errors:
+                log('Consulta interrompida por erro da API.')
+                break
             if not docs:
                 if errors or alerts or getfield(data,'LoteDFe') is None:log('Consulta interrompida por erro da API.')
                 else:complete=True
@@ -137,6 +148,8 @@ def run_query(cfg,log,ask,staging,control=None):
             nsu=next_nsu
             wait(1)
     result=build_report(notes,events,cnpj,year,month,complete,counts['Falhas']+counts['Eventos ignorados'],nsu_start)
+    result['env']=cfg['env']
+    result['queried_at']=time.monotonic()
     from company import resolve
     historical=result['company'] or next((n['company'] for n in notes.values() if n['issuer']==cnpj and n['company']), '')
     company=resolve(cnpj,cfg['env'],historical,log,checkpoint)

@@ -38,10 +38,13 @@ try {
     exit 1
 }
 """
-def launch(path,tag,base):
+def launch(path,tag,base,expected):
+    with Path(path).open('rb') as stream:
+        if hashlib.file_digest(stream,'sha256').hexdigest()!=expected:
+            raise OSError('Instalador alterado após a verificação')
     import sys,uuid
     env=dict(os.environ,CCP_PID=str(os.getpid()),CCP_DIR=str(Path(sys.executable).parent),
              CCP_SETUP=str(path),CCP_TAG=tag,CCP_READY=str(base/('ready-'+uuid.uuid4().hex)),
-             CCP_HASH=hashlib.sha256(Path(path).read_bytes()).hexdigest())
+             CCP_HASH=expected)
     ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     subprocess.Popen([str(ps),'-NoProfile','-NonInteractive','-EncodedCommand',base64.b64encode(SCRIPT.encode('utf-16le')).decode()],cwd=str(base),env=env,close_fds=True,creationflags=subprocess.CREATE_NO_WINDOW)

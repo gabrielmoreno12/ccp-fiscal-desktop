@@ -20,6 +20,12 @@ jobs:
       - run: python -m pip install -r requirements.txt 'pyinstaller>=6,<7'
       - run: python -m compileall -q app.py core.py credentials.py report.py batch.py company.py updater.py das_tax.py das_report.py
       - run: python -m unittest discover -s tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/test_bridge_flow.js tests/test_bridge_diagnostic.js
+      - run: python -m pip install "playwright>=1.50,<2"
+      - run: python tests/slate_browser.py
       - shell: powershell
         run: ./tests/test_shortcut_icons.ps1
       - run: python -m PyInstaller --noconfirm --clean --windowed --hidden-import keyring.backends.Windows --onedir --name CCP-NFSe --icon ccp.ico --add-data 'ccp.ico;.' app.py

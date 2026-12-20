@@ -33,9 +33,15 @@ def archive(source,c,root,folders):
             if target.is_file() and target.read_bytes()==payload:return kind,data,target
             continue
         try:
-            with target.open('xb') as f:f.write(payload)
+            f=target.open('xb')
         except FileExistsError:
             continue
+        try:
+            with f:
+                if f.write(payload)!=len(payload):raise OSError('Gravação incompleta')
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
         return kind,data,target
     raise ValueError('Limite de revisões atingido')
 

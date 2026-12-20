@@ -9,8 +9,11 @@ def root():
 
 def write(path,data):
     tmp=path.with_name(uuid.uuid4().hex+'.tmp')
-    tmp.write_text(json.dumps(data),encoding='utf-8')
-    tmp.replace(path)
+    try:
+        tmp.write_text(json.dumps(data,allow_nan=False),encoding='utf-8')
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def request(action='ping',cnpj=None,period=None):
     if action not in ('ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'):raise ValueError('Comando não permitido')

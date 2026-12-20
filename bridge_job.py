@@ -20,7 +20,10 @@ def create(c,regime):
 def active():
     try:
         j=json.loads((root()/'job.json').read_text(encoding='utf-8'))
-        if time.time()>=j['expires']:return None
+        if not isinstance(j,dict) or not isinstance(j.get('expires'),(int,float)) or not time.time()<j['expires']<float('inf'):return None
+        if not re.fullmatch(r'[a-f0-9]{32}',j.get('id','')) or j.get('mode') not in ('pilot','pgdas-v2','documents-only'):return None
+        if not re.fullmatch(r'[0-9]{14}',j['cnpj']) or not re.fullmatch(r'(0[1-9]|1[0-2])/[0-9]{4}',j['period']):return None
+        if not isinstance(j.get('das'),str):return None
         return j
     except (OSError,ValueError,KeyError,TypeError):return None
 
@@ -33,7 +36,10 @@ def progress(token,stage,total=None):
     j=active()
     if not j or token!=j['id']:return False
     if j['mode'] in ('pgdas-v2','documents-only'):
-        if stage not in STAGES:return False
+        if not isinstance(stage,str) or stage not in STAGES:return False
+        if stage=='complete':
+            from bridge_monitor import archived_kinds
+            if archived_kinds(j)!={'receipt','guide'}:return False
     elif stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
     if not isinstance(total,str) or not re.fullmatch(r'[0-9]{1,15}\.[0-9]{2}',total):total=None
     previous=status(token)
@@ -45,7 +51,7 @@ def status(token):
     try:
         s=json.loads((root()/'job-status.json').read_text(encoding='utf-8'))
         return s if s['id']==token else None
-    except (OSError,ValueError,KeyError):return None
+    except (OSError,ValueError,KeyError,TypeError):return None
 
 def automatic_review(c):
     """Validate the report at the fiscal audit boundary."""
@@ -81,7 +87,10 @@ def eligible(report, test_mode=False):
     if 'Atividade mista:' in report or 'REVISÃO MANUAL OBRIGATÓRIA' in report or c['das']<=0:
         raise ValueError('Segregação ou DAS fora do escopo')
     old = History(root().parent/'pgdas_assisted.sqlite3').get(c)
-    if not test_mode and (lock_path(c).exists() or old and old[2]):
+    lock=lock_path(c)
+    # A confirmed repeat moves the previous lock aside. Cancellation, expiry
+    # or a crash before reserve() must not erase its production effect.
+    if not test_mode and (lock.exists() or old and old[2] or any(lock.parent.glob(lock.stem+'-historico-*.json'))):
         raise ValueError('Envio já registrado ou aguardando confirmação')
     return c
 

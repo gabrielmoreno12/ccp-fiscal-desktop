@@ -9,9 +9,19 @@ def connect():
     db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
     db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
+    try:
+        return initialize(db)
+    except Exception:
+        db.close()
+        raise
+
+def initialize(db):
+    if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
+        db.execute('BEGIN IMMEDIATE')
     if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
         db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
     db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
+    db.commit()
     return db
 
 def annotations():
@@ -24,7 +34,10 @@ def annotate(job,label,state):
         raise ValueError('Registro inválido')
     if state not in ('Automática','Em revisão','Refazer','Arquivado','Pendente','Bloqueado','Disponível para envio de DAS'):raise ValueError('Situação inválida')
     with closing(connect()) as db, db:
-        db.execute('INSERT OR REPLACE INTO annotations VALUES (?,?,?)',(job,str(label)[:120],state))
+        if label is None:
+            db.execute("INSERT INTO annotations VALUES (?,'',?) ON CONFLICT(job) DO UPDATE SET state=excluded.state",(job,state))
+        else:
+            db.execute('INSERT OR REPLACE INTO annotations VALUES (?,?,?)',(job,str(label)[:120],state))
 
 def record_document(job,kind,path):
     if kind not in ('receipt','guide'):raise ValueError('Tipo inválido')
@@ -32,9 +45,17 @@ def record_document(job,kind,path):
         db.execute('INSERT OR REPLACE INTO documents (job,kind,cnpj,period,das,path,stamp,company) VALUES (?,?,?,?,?,?,?,?)',
                    (job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),time.time(),job.get('companyName','')))
 
+def archived_kinds(job):
+    with closing(connect()) as db:
+        rows=db.execute('SELECT kind,path FROM documents WHERE job=? AND cnpj=? AND period=? AND das=?',
+                        (job['id'],job['cnpj'],job['period'],job['das'])).fetchall()
+    return {kind for kind,path in rows if Path(path).is_file() and not Path(path).is_symlink()}
+
 def documents():
     with closing(connect()) as db:
-        rows=db.execute('SELECT job,kind,cnpj,period,das,path,stamp,company FROM documents ORDER BY stamp DESC LIMIT 400').fetchall()
+        rows=db.execute('''SELECT job,kind,cnpj,period,das,path,stamp,company FROM documents
+            WHERE job IN (SELECT job FROM documents GROUP BY job ORDER BY MAX(stamp) DESC,job LIMIT 400)
+            ORDER BY stamp DESC,job''').fetchall()
     groups={}
     for job,kind,cnpj,period,das,path,stamp,company in rows:
         entry=groups.setdefault(job,dict(id=job,cnpj=cnpj,companyName=company,period=period,das=das,stamp=stamp,files={}))
@@ -76,7 +97,7 @@ def key_for(report):
 
 def set_state(report,state):
     key=key_for(report)
-    if key:annotate(key,annotations().get(key,{}).get('label',''),state)
+    if key:annotate(key,None,state)
 
 def audit_row(key,name='',das='',status=None):
     if not key:return

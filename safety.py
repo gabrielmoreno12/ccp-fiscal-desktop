@@ -3,6 +3,13 @@ import tempfile
 from pathlib import Path
 from datetime import datetime
 
+def das_evidence(result,key):
+    return (isinstance(result,dict) and result.get('env')=='Produção'
+            and result.get('complete') is True
+            and (result.get('cnpj'),result.get('year'),result.get('month'))==key
+            and isinstance(result.get('counts'),dict)
+            and result['counts'].get('A CONFERIR')==0)
+
 def fiscal_status(result):
     if not result['complete']:
         return 'Parcial — conferir'
