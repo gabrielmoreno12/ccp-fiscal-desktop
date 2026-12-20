@@ -16,7 +16,7 @@ class SlateTest(unittest.TestCase):
                     window.show()
                     self.assertEqual(window.stack.currentIndex(),8)
                     self.assertEqual(window.theme.currentText(),'Claro')
-                    self.assertEqual(window.stack.count(),14)
+                    self.assertEqual(window.stack.count(),15)
                     for index,button in window.nav.items():
                         button.click()
                         qt.processEvents()
@@ -27,7 +27,7 @@ class SlateTest(unittest.TestCase):
                     window.size.setCurrentText('11')
                     for theme in ('Escuro','Claro'):
                         window.theme.setCurrentText(theme)
-                        for target in (0,1,0,4,3,6,7,13,6,7,1):
+                        for target in (0,1,0,4,3,6,7,13,14,6,7,1):
                             window.nav[target].click()
                             qt.processEvents()
                             stack=window.stack

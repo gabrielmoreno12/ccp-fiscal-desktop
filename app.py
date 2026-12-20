@@ -1325,7 +1325,7 @@ class Window(QMainWindow):
         self.registry_search=QLineEdit(); self.registry_search.setPlaceholderText('Pesquisar código, apelido ou CNPJ'); layout.addWidget(self.registry_search)
         self.registry_table=QTableWidget(0,3); self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ']); self.registry_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.registry_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.registry_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); layout.addWidget(self.registry_table,1)
         buttons=QHBoxLayout(); layout.addLayout(buttons)
-        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Selecionar todas',self.registry_table.selectAll),('Limpar seleção',self.registry_table.clearSelection),('Excluir selecionadas',self.delete_registry),('Importar em lote',self.bulk_registry)]:
+        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Sugestões',lambda:self.issues.show_registry()),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Selecionar todas',self.registry_table.selectAll),('Limpar seleção',self.registry_table.clearSelection),('Excluir selecionadas',self.delete_registry),('Importar em lote',self.bulk_registry)]:
             b=QPushButton(label); b.clicked.connect(action); buttons.addWidget(b)
         self.registry_count=QLabel('0 selecionadas'); layout.addWidget(self.registry_count)
         self.registry_table.itemSelectionChanged.connect(lambda:self.registry_count.setText(f'{len(self.selected_registry_codes())} selecionadas'))
@@ -1335,8 +1335,8 @@ class Window(QMainWindow):
         try: rows=registry.load(self.registry_path)
         except Exception as e:
             QMessageBox.warning(self,'Cadastro',str(e)); return
-        term=self.registry_search.text().casefold()
-        rows=[r for r in rows if term in ' '.join(r.values()).casefold()]
+        from inconsistencies import matches
+        rows=[r for r in rows if matches(self.registry_search.text(),' '.join(r.values()),r['cnpj'])]
         self.registry_table.clearSelection()
         self.registry_table.setRowCount(len(rows))
         for i,r in enumerate(rows):
@@ -1349,20 +1349,39 @@ class Window(QMainWindow):
         if len(codes)!=1:
             QMessageBox.information(self,'Cadastro','Selecione uma única empresa para editar.'); return None
         return next(iter(codes))
-    def edit_registry(self,editing):
+    def edit_registry(self,editing,suggestion=None):
         if self.busy:return
         try:
             rows=registry.load(self.registry_path)
             code=self.selected_registry() if editing else None
             if editing and not code:return
             old=next((r for r in rows if r['code']==code),{})
+            if suggestion is not None:
+                previous=suggestion.original
+                if previous is not None:
+                    if previous not in rows:raise ValueError('Cadastro alterado. Atualize a lista.')
+                    code=previous['code']
+                    old=dict(previous)
+                else:
+                    used={int(r['code']) for r in rows}
+                    number=max(used,default=0)+1
+                    if number>999999999999:
+                        number=next(i for i in range(1,len(used)+2) if i not in used)
+                    old=dict(code=str(number),alias=suggestion.name if suggestion.name!=suggestion.cnpj else '')
+                if suggestion.cnpj:
+                    if any(r['cnpj']==suggestion.cnpj and r['code']!=code for r in rows):
+                        raise ValueError('CNPJ já cadastrado. Atualize a lista.')
+                    old['cnpj']=suggestion.cnpj
             dialog=QDialog(self); dialog.setWindowTitle('Cadastro de empresa'); form=QFormLayout(dialog)
+            if suggestion is not None:
+                form.addRow(QLabel('Confira código, apelido e CNPJ antes de salvar. O cadastro vale para todas as competências.'))
             fields={}
             for k,label in [('code','Código'),('alias','Apelido'),('cnpj','CNPJ (opcional)')]:
                 fields[k]=QLineEdit(old.get(k,'')); form.addRow(label,fields[k])
             buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); form.addRow(buttons)
             if not dialog.exec():return
             new=registry.entry(**{k:w.text() for k,w in fields.items()})
+            if self.busy or registry.load(self.registry_path)!=rows:raise ValueError('Cadastro ocupado ou alterado. Tente novamente.')
             registry.save(self.registry_path,[r for r in rows if r['code']!=code]+[new]); self.refresh_registry()
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def delete_registry(self):

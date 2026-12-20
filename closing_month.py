@@ -65,7 +65,7 @@ def build_row(r, attempt=None, active=None):
     return (name,cnpj or '—',notes,xml,state,pdf('receipt',receipt),pdf('guide',guide),action)
 
 
-def load_month(path,period):
+def load_month(path,period,*,review=False):
     entries=registry.load(path)
     rows={r['cnpj']:r for r in stats.read_data(path).get(period,[])}
     unlinked=[]
@@ -84,6 +84,9 @@ def load_month(path,period):
             rows.setdefault(cnpj,dict(name=cnpj,cnpj=cnpj,period=period))
             attempts[cnpj]=item
     active=bridge_job.active()
+    if review:
+        from inconsistencies import collect
+        return collect(entries,rows,attempts,active)
     result=[build_row(r,attempts.get(r['cnpj']),active) for r in [*rows.values(),*unlinked]]
     return sorted(result,key=lambda r:stats.normalized(r[0]))
 

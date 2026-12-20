@@ -22,7 +22,9 @@ def category(r):
     return 'review'
 
 
-class Monthly(QWidget):
+class PeriodPanel(QWidget):
+    review=False
+    title='Fechamento mensal'
     def __init__(self,host):
         super().__init__()
         self.host=host
@@ -35,7 +37,7 @@ class Monthly(QWidget):
         layout.setContentsMargins(22,18,22,16)
         layout.setSpacing(12)
         head=QHBoxLayout()
-        head.addWidget(label('Fechamento mensal','heading'))
+        head.addWidget(label(self.title,'heading'))
         head.addStretch()
         head.addWidget(label('Competência','statsMuted'))
         self.month=options([(f'{i:02d}',f'{i:02d}') for i in range(1,13)])
@@ -53,6 +55,67 @@ class Monthly(QWidget):
         self.notice=label('','statsMuted')
         self.notice.setWordWrap(True)
         layout.addWidget(self.notice)
+        self.layout_box=layout
+
+    def period(self):
+        return f'{self.month.currentText()}/{self.year.value()}'
+
+    def reload(self):
+        self.loaded=None
+        self.table.setRowCount(0)
+        self.rows=[]
+        self.reset_summary()
+        self.notice.setText('Conferindo o histórico e os arquivos locais…')
+        if self.timer.isActive():
+            self.reload_again=True
+            return
+        self.reload_again=False
+        period=self.period()
+        path=self.host.registry_path
+        output=self.inbox
+        review=self.review
+        def read():
+            try:output.put((period,closing.load_month(path,period,review=review),None))
+            except Exception as exc:output.put((period,[],type(exc).__name__))
+        self.refresh.setEnabled(False)
+        self.timer.start(65)
+        Thread(target=read,daemon=True).start()
+
+    def receive(self):
+        try:period,rows,error=self.inbox.get_nowait()
+        except Empty:return
+        self.timer.stop()
+        self.refresh.setEnabled(True)
+        if period!=self.period() or self.reload_again:
+            self.reload()
+            return
+        if error:
+            self.notice.setText(f'Falha ao verificar os dados locais ({error}). Confira o cadastro e clique em Atualizar.')
+            return
+        self.loaded=period
+        self.rows=rows
+        self.populate(rows)
+
+    def open_page(self,index,cnpj=''):
+        w=self.host
+        if index in (6,7):
+            w.das_year.setValue(self.year.value())
+            w.das_month.setCurrentText(self.month.currentText())
+            if w.current_period!=(self.year.value(),self.month.currentText()):
+                QMessageBox.warning(self,'Competência','Conclua a operação em andamento antes de mudar o período.')
+                return
+            if index==6:
+                w.das_search.setText(cnpj)
+                w.das_filter.setCurrentIndex(0)
+        if index==10:w.docs.search_box.setText(cnpj)
+        w.navigate(index)
+
+
+
+class Monthly(PeriodPanel):
+    def __init__(self,host):
+        super().__init__(host)
+        layout=self.layout_box
         cards=QHBoxLayout()
         self.values=[]
         for title in ['Empresas','PDFs localizados','Avaliar envio','Divergências','Outras pendências']:
@@ -114,44 +177,13 @@ class Monthly(QWidget):
         self.year.valueChanged.connect(self.reload)
         self.csv.setEnabled(False)
 
-    def period(self):
-        return f'{self.month.currentText()}/{self.year.value()}'
-
-    def reload(self):
-        self.loaded=None
-        self.table.setRowCount(0)
-        self.csv.setEnabled(False)
+    def reset_summary(self):
         self.footer.clear()
-        self.notice.setText('Conferindo o histórico e os arquivos locais…')
+        self.csv.setEnabled(False)
         for value in self.values:value.setText('—')
         self.progress.setValue(0)
-        if self.timer.isActive():
-            self.reload_again=True
-            return
-        self.reload_again=False
-        period=self.period()
-        path=self.host.registry_path
-        output=self.inbox
-        def read():
-            try:output.put((period,closing.load_month(path,period),None))
-            except Exception as exc:output.put((period,[],type(exc).__name__))
-        self.refresh.setEnabled(False)
-        self.timer.start(65)
-        Thread(target=read,daemon=True).start()
 
-    def receive(self):
-        try:period,rows,error=self.inbox.get_nowait()
-        except Empty:return
-        self.timer.stop()
-        self.refresh.setEnabled(True)
-        if period!=self.period() or self.reload_again:
-            self.reload()
-            return
-        if error:
-            self.notice.setText(f'Falha ao verificar os dados locais ({error}). Confira o cadastro e clique em Atualizar.')
-            return
-        self.loaded=period
-        self.rows=rows
+    def populate(self,rows):
         counts=[len(rows)]+[sum(category(r)==key for r in rows) for key in ('docs','ready','diff','review')]
         for widget,n in zip(self.values,counts):widget.setText(str(n))
         self.progress.setValue(int(counts[1]*100/max(1,len(rows))))
@@ -204,20 +236,6 @@ class Monthly(QWidget):
         if not path:return
         try:closing.export(path,self.loaded,self.visible())
         except OSError:QMessageBox.warning(self,'Fechamento','Não foi possível gravar o arquivo.')
-
-    def open_page(self,index,cnpj=''):
-        w=self.host
-        if index in (6,7):
-            w.das_year.setValue(self.year.value())
-            w.das_month.setCurrentText(self.month.currentText())
-            if w.current_period!=(self.year.value(),self.month.currentText()):
-                QMessageBox.warning(self,'Competência','Conclua a operação em andamento antes de mudar o período.')
-                return
-            if index==6:
-                w.das_search.setText(cnpj)
-                w.das_filter.setCurrentIndex(0)
-        if index==10:w.docs.search_box.setText(cnpj)
-        w.navigate(index)
 
     def go(self,row,col):
         r=self.at(row)
