@@ -1,0 +1,205 @@
+"""Local, versioned snapshots. Never include credentials or runnable Bridge commands."""
+from contextlib import closing
+from datetime import datetime
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import tempfile
+import time
+import uuid
+
+import bridge_control
+import invoice_queue
+import registry
+
+MONITOR='monitor.sqlite3'
+ASSISTED='pgdas_assisted.sqlite3'
+SAT='sat.sqlite'
+LEDGER='bloqueios.json'
+PREFS={'configuracoes.json':('out','env','cnpj'),'aparencia.json':('theme','size','channel','density')}
+LABELS={'empresas.json':'Cadastro de empresas', 'configuracoes.json':'Pasta, ambiente e CNPJ',
+        'aparencia.json':'Aparência', invoice_queue.FILE:'Fila de consultas NFS-e',
+        MONITOR:'Histórico, estatísticas e fila PGDAS-D', SAT:'Cache SAT',
+        ASSISTED:'Histórico de declarações assistidas',LEDGER:'Bloqueios de envio'}
+TABLES={MONITOR:('events','documents','annotations','audit','stats_das','stats_xml','stats_nfse'),
+        ASSISTED:('assisted',),SAT:('docs','doc_index','state')}
+LOCK=re.compile(r'envio-[0-9]{14}-(?:0[1-9]|1[0-2])-[0-9]{4}(?:-historico-[a-f0-9]{32})?\.json')
+MANIFEST='manifesto.json'
+
+
+def folder(base):
+    return base/'Backups'/'Fiscal'
+
+
+def digest(path):
+    result=sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''):result.update(chunk)
+    return result.hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def filtered(path):
+    data=read(path)
+    return {k:data[k] for k in PREFS[path.name] if k in data and type(data[k]) in (int,str)}
+
+
+def location(base,name):
+    return (base/'bridge-control' if name==MONITOR else base)/name
+
+
+def source_db(path):
+    db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)
+    db.execute('PRAGMA trusted_schema=OFF')
+    return db
+
+
+def database_copy(src,dst):
+    deadline=time.monotonic()+120
+    def progress(*args):
+        if time.monotonic()>deadline:raise TimeoutError('Banco ocupado')
+    with closing(source_db(src)) as source,closing(sqlite3.connect(dst)) as target:
+        source.backup(target,pages=512,progress=progress)
+        target.execute('PRAGMA journal_mode=DELETE')
+
+
+def verify(path):
+    header=read(path/MANIFEST)
+    files=header['files']
+    if not isinstance(files,dict) or header.get('format')!='ccp-1' or not files or not set(files)<=LABELS.keys() or LEDGER not in files:
+        raise ValueError('Formato de backup incompatível')
+    for name,expected in files.items():
+        file=path/name
+        if file.is_symlink() or not file.is_file() or digest(file)!=expected:
+            raise ValueError('Arquivo ausente ou alterado — '+name)
+        if name in TABLES:
+            with closing(source_db(file)) as db:
+                tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if (not set(TABLES[name])<=tables or db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]
+                    or db.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view')").fetchone()):
+                    raise ValueError('Banco de dados inválido')
+        elif name=='empresas.json':registry.load(file)
+        elif name==invoice_queue.FILE:invoice_queue.read(path)
+        elif name in PREFS:
+            if filtered(file)!=read(file):raise ValueError('Configurações inválidas')
+        elif name==LEDGER:
+            for key,value in read(file).items():
+                if not LOCK.fullmatch(key) or not isinstance(value,dict):raise ValueError('Bloqueio inválido')
+    return files
+
+
+def snapshot(base,kind='manual',destination=None,*,omit=None):
+    root=destination or folder(base)
+    root.mkdir(parents=True,exist_ok=True)
+    stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
+    final=root/f'{kind}-{stamp}-{uuid.uuid4().hex[:8]}'
+    with tempfile.TemporaryDirectory(dir=root,prefix='.criando-') as tmp:
+        work=Path(tmp)/'dados'
+        work.mkdir()
+        for name in LABELS:
+            src=location(base,name)
+            if name in (LEDGER,omit) or not src.is_file():continue
+            if src.is_symlink():raise ValueError('Link não permitido')
+            if name in TABLES:database_copy(src,work/name)
+            elif name in PREFS:bridge_control.write(work/name,filtered(src))
+            else:shutil.copyfile(src,work/name)
+        locks={}
+        for p in (base/'bridge-control').glob('envio-*.json'):
+            if LOCK.fullmatch(p.name):
+                if p.is_symlink():raise ValueError('Link não permitido')
+                locks[p.name]=read(p)
+        bridge_control.write(work/LEDGER,locks)
+        files={p.name:digest(p) for p in work.iterdir()}
+        bridge_control.write(work/MANIFEST,dict(format='ccp-1',files=files))
+        verify(work)
+        work.rename(final)
+    return final
+
+
+def daily(base):
+    root=folder(base)
+    today=datetime.now().strftime('%Y%m%d')
+    if any((p/MANIFEST).is_file() for p in root.glob('diario-'+today+'-*')):return
+    snapshot(base,'diario')
+    copies=sorted((p for p in root.glob('diario-*') if re.fullmatch(r'diario-\d{8}-\d{6}-[a-f0-9]{8}',p.name)
+                   and p.is_dir() and not p.is_symlink()),reverse=True)
+    for old in copies[7:]:
+        if getattr(old,'is_junction',lambda:False)():continue
+        if (old/MANIFEST).is_file() and all(f.name in {*LABELS,MANIFEST} and f.is_file() and not f.is_symlink() for f in old.iterdir()):
+            shutil.rmtree(old)
+
+
+def merge_locks(base,path):
+    root=base/'bridge-control'
+    root.mkdir(exist_ok=True)
+    for name,value in read(path/LEDGER).items():
+        if not LOCK.fullmatch(name):raise ValueError('Nome de bloqueio inválido')
+        try:
+            with (root/name).open('x',encoding='utf-8') as f:json.dump(value,f)
+        except FileExistsError:pass
+
+
+def merge_db(base,path,name):
+    """Copy data into application-owned schemas, retaining current keys and send history."""
+    from bridge_monitor import initialize
+    from pgdas_assisted import History
+    from sat_storage import sat_database
+    target=location(base,name)
+    if name==ASSISTED:History(target)
+    context=sat_database(base) if name==SAT else closing(sqlite3.connect(target,timeout=5))
+    with closing(source_db(path/name)) as src,context as db:
+        if name==MONITOR:initialize(db)
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            for table in TABLES[name]:
+                fields=[x[1] for x in db.execute(f'PRAGMA table_info({table})')]
+                if not fields or not all(re.fullmatch('[a-z_]+',x) for x in fields):raise ValueError('Tabela inválida')
+                cols=','.join(fields)
+                marks=','.join('?' for _ in fields)
+                sql=f'INSERT OR IGNORE INTO {table} ({cols}) VALUES ({marks})'
+                if table=='assisted':
+                    sql+= ' ON CONFLICT(cnpj,period) DO UPDATE SET transmitted=1 WHERE excluded.transmitted=1'
+                db.executemany(sql,src.execute(f'SELECT {cols} FROM {table}'))
+            if name==MONITOR and src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_lot'").fetchone():
+                from lot_store import SCHEMA
+                db.execute(SCHEMA)
+                if not db.execute('SELECT 1 FROM pending_lot').fetchone():
+                    # A historical snapshot cannot prove that a waiting item has never run.
+                    rows=src.execute("SELECT seq,cnpj,period,fingerprint,folder,CASE WHEN phase='waiting' THEN 'review' ELSE phase END,job,das FROM pending_lot")
+                    db.executemany('INSERT INTO pending_lot VALUES (?,?,?,?,?,?,?,?)',rows)
+
+
+def restore(base,path,name):
+    if name not in verify(path):raise ValueError('Item ausente no backup')
+    damaged=None
+    local=location(base,name)
+    if local.is_symlink():raise ValueError('Link não permitido')
+    if name in ('empresas.json', invoice_queue.FILE, 'aparencia.json') and local.exists():
+        try:
+            if name=='empresas.json':registry.load(local)
+            elif name==invoice_queue.FILE:invoice_queue.read(base)
+            else:filtered(local)
+        except (TypeError,AttributeError,ValueError,KeyError):
+            damaged=name
+            root=folder(base)/'Recuperacao'
+            root.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(local,root/(uuid.uuid4().hex+'-'+name))
+    if name==invoice_queue.FILE and not damaged:
+        saved=invoice_queue.read(base)
+        if saved and invoice_queue.pending(saved):raise ValueError('Há consultas pendentes. Conclua ou descarte a fila atual antes de restaurar.')
+    previous=snapshot(base,'anterior',omit=damaged)
+    if name in (MONITOR,ASSISTED,LEDGER):merge_locks(base,path)
+    if name in TABLES:merge_db(base,path,name)
+    elif name=='empresas.json':registry.save(base/name,registry.load(path/name))
+    elif name in PREFS:
+        current=read(base/name) if not damaged and (base/name).exists() else {}
+        current.update(filtered(path/name))
+        bridge_control.write(base/name,current)
+    elif name==invoice_queue.FILE:invoice_queue.save(base,invoice_queue.read(path))
+    return previous

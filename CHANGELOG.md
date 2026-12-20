@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v0.38-beta.1 — Recuperação de lotes, backups e simulação
+
+- Consulta em lote de NFS-e com retomada das pendências após reinício. Visualização da fila do PGDAS-D por empresa.
+- Backups diários e manuais, verificação de integridade e recuperação por componente.
+- Simulador local com dados fictícios ou totais sem identificação, divergência e falhas de gravação simuladas.
+- Consulte o [guia de recuperação](docs/recuperacao.md).
+
 ## v0.37-beta.1 — Fechamento mensal e retomada de lote
 
 - Nova [Central de fechamento mensal](docs/fechamento.md) com filtros, conferência de arquivos e exportação CSV.

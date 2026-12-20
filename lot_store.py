@@ -8,15 +8,18 @@ import bridge_monitor as journal
 from exercises import approved_period
 
 
+SCHEMA='''CREATE TABLE IF NOT EXISTS pending_lot (
+            seq INTEGER PRIMARY KEY, cnpj TEXT UNIQUE NOT NULL, period TEXT NOT NULL,
+            fingerprint TEXT NOT NULL, folder TEXT NOT NULL,
+            phase TEXT NOT NULL CHECK(phase IN ('waiting','review','done')), job TEXT, das TEXT)'''
+
+
 @contextmanager
 def transaction():
     with closing(journal.connect()) as db, db:
         db.row_factory = sqlite3.Row
         db.execute('BEGIN IMMEDIATE')
-        db.execute('''CREATE TABLE IF NOT EXISTS pending_lot (
-            seq INTEGER PRIMARY KEY, cnpj TEXT UNIQUE NOT NULL, period TEXT NOT NULL,
-            fingerprint TEXT NOT NULL, folder TEXT NOT NULL,
-            phase TEXT NOT NULL CHECK(phase IN ('waiting','review','done')), job TEXT, das TEXT)''')
+        db.execute(SCHEMA)
         yield db
 
 

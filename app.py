@@ -5,6 +5,8 @@ from datetime import date, datetime, timedelta
 from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent, QItemSelectionModel
 from PySide6.QtGui import QFont, QFontMetrics, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
+import backup_ui
+import invoice_queue as invoices
 import bridge_monitor as journal
 import credentials
 import registry
@@ -271,7 +273,7 @@ class Window(QMainWindow):
         except Exception: saved={}
         try: ap=json.loads(self.appearance.read_text(encoding='utf-8'))
         except Exception: ap={}
-        self.q=queue.Queue(); self.update_busy=False; self.busy=False; self.control=None; self.batch_results={}; self.failed=[]; self.batch_cfg=None; self.result=None; self.profiles=credentials.profiles(saved); self.active_profile=saved.get('active_profile','CCP'); self.active_profile=self.active_profile if self.active_profile in self.profiles else 'CCP'; self.saved_cert=self.profiles[self.active_profile].get('cert',''); self.fields={}
+        self.q=queue.Queue(); self.update_busy=False; self.busy=False; self.control=None; self.batch_results={}; self.failed=[]; self.result=None; self.profiles=credentials.profiles(saved); self.active_profile=saved.get('active_profile','CCP'); self.active_profile=self.active_profile if self.active_profile in self.profiles else 'CCP'; self.saved_cert=self.profiles[self.active_profile].get('cert',''); self.fields={}
         central=QWidget(); self.setCentralWidget(central); outer=QHBoxLayout(central); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
         side=QFrame(); self.sidebar=side; self.sidebar_collapsed=False; self.sidebar_expanded_width=205; side.setObjectName('sidebar'); side.setFixedWidth(205); sl=QVBoxLayout(side); sl.setContentsMargins(10,18,10,12)
         brand=QLabel('CCP | Fiscal'); brand.setObjectName('brand'); self.sidebar_brand=brand
@@ -335,7 +337,10 @@ class Window(QMainWindow):
         for frame in content.findChildren(QFrame,options=Qt.FindChildOption.FindDirectChildrenOnly):
             for label in frame.findChildren(QLabel):
                 if label.text() in ('Certificado A1','Senha','Pasta de destino','NSU inicial — NFS-e','Ambiente','Tema','Fonte (pt)','Canal de atualização'):label.setMinimumWidth(190)
-        savebar=QHBoxLayout(); savebar.addStretch(); b=QPushButton('Salvar configurações'); b.setObjectName('primary'); b.clicked.connect(self.save); savebar.addWidget(b); sections.addLayout(savebar); sections.addStretch()
+        savebar=QHBoxLayout(); backup_button=QPushButton('Backups e recuperação')
+        backup_button.clicked.connect(lambda:backup_ui.show(self))
+        savebar.addWidget(backup_button)
+        savebar.addStretch(); b=QPushButton('Salvar configurações'); b.setObjectName('primary'); b.clicked.connect(self.save); savebar.addWidget(b); sections.addLayout(savebar); sections.addStretch()
         diag=QWidget(); dl=QVBoxLayout(diag); dl.setContentsMargins(24,20,24,20); self.stack.addWidget(diag); h=QLabel('Funcionamento / erros'); h.setObjectName('heading'); dl.addWidget(h); self.log=QPlainTextEdit(); self.log.setReadOnly(True); dl.addWidget(self.log,1); b=QPushButton('Exportar diagnóstico'); b.clicked.connect(self.export); dl.addWidget(b)
         batch=QWidget(); bl=QVBoxLayout(batch); bl.setContentsMargins(24,20,24,20); self.stack.addWidget(batch)
         h=QLabel('Consulta em lote'); h.setObjectName('heading'); bl.addWidget(h)
@@ -353,6 +358,18 @@ class Window(QMainWindow):
         self.stop=QPushButton('Cancelar'); self.stop.setEnabled(False); self.stop.clicked.connect(self.cancel_batch); buttons.addWidget(self.stop); bl.addLayout(buttons)
         self.batch_progress=BlockProgress(); self.batch_progress.setFixedHeight(12); bl.addWidget(self.batch_progress); self.batch_status=QLabel('Aguardando'); bl.addWidget(self.batch_status)
         self.batch_indices={}
+        saved_bar=QHBoxLayout()
+        self.saved_batch=QLabel()
+        self.saved_batch.setWordWrap(True)
+        saved_bar.addWidget(self.saved_batch,1)
+        self.resume_batch_button=QPushButton('Retomar consultas')
+        self.resume_batch_button.clicked.connect(lambda:self.start_batch(True))
+        self.discard_batch_button=QPushButton('Descartar fila')
+        self.discard_batch_button.clicked.connect(self.discard_queries)
+        saved_bar.addWidget(self.resume_batch_button)
+        saved_bar.addWidget(self.discard_batch_button)
+        bl.addLayout(saved_bar)
+        self.refresh_queries()
         self.batch_table=QTableWidget(0,6); self.batch_table.setHorizontalHeaderLabels(['CNPJ','Empresa','Situação','Notas','XMLs gravados','Faturamento normal']); self.batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch);
         for i,w in [(0,165),(2,190),(3,65),(4,125),(5,175)]:self.batch_table.setColumnWidth(i,w)
         self.batch_table.setShowGrid(False); self.batch_table.setAlternatingRowColors(True); self.batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.batch_table.setMouseTracking(True); self.batch_table.cellEntered.connect(lambda row,col:self.batch_table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==5 else Qt.CursorShape.ArrowCursor)); self.batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.batch_table.cellDoubleClicked.connect(self.show_batch_result); self.batch_table.cellClicked.connect(lambda row,col:self.copy_cell(self.batch_table,row,col,5)); self.table.cellClicked.connect(lambda row,col:self.copy_cell(self.table,row,col,4)); bl.addWidget(self.batch_table,1)
@@ -369,6 +386,7 @@ class Window(QMainWindow):
         self.startup_update_timer.setSingleShot(True)
         self.startup_update_timer.timeout.connect(lambda:self.check_updates(silent=True))
         self.startup_update_timer.start(4000)
+        backup_ui.install(self)
     def build_pgdas(self):
         import bridge_job as jobs
         from pgdas_assisted import candidate
@@ -396,7 +414,17 @@ class Window(QMainWindow):
         second=QHBoxLayout()
         layout.addLayout(second)
         for button in (refresh,send,batch,stop):actions.addWidget(button)
-        for button in (recover,labels_button):second.addWidget(button)
+        simulate=QPushButton('Simular lote')
+        def practice():
+            if jobs.active() or self.lot_pending():
+                QMessageBox.information(self,'Simular lote','Finalize o processo real antes de simular.')
+                return
+            from practice import Practice
+            panel=Practice(self, [c['das'] for c in rows])
+            panel.exec()
+            panel.deleteLater()
+        simulate.clicked.connect(practice)
+        for button in (recover,labels_button,simulate):second.addWidget(button)
         second.addStretch()
         actions.addStretch()
         table=QTableWidget(0,6)
@@ -433,6 +461,27 @@ class Window(QMainWindow):
         resume=QPushButton('Retomar lote')
         discard=QPushButton('Descartar fila')
         bar.addWidget(lot_hint,1)
+        inspect=QPushButton('Ver fila')
+        def inspect_queue():
+            dialog=QDialog(self)
+            dialog.setWindowTitle('Situação do lote salvo')
+            dialog.resize(650,390)
+            box=QVBoxLayout(dialog)
+            box.addWidget(QLabel('Somente empresas a iniciar podem ser retomadas. Confira as tentativas no e-CAC.'))
+            grid=QTableWidget(len(saved[0]),3)
+            grid.setHorizontalHeaderLabels(['CNPJ','Competência','Situação'])
+            grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            for i,r in enumerate(saved[0]):
+                stage={'done':'PDFs registrados','review':'Conferir no e-CAC','waiting':'A iniciar'}[r['phase']]
+                for j,t in enumerate((r['cnpj'],r['period'],stage)):grid.setItem(i,j,QTableWidgetItem(t))
+            box.addWidget(grid)
+            box.addWidget(QLabel('Superpasta original'))
+            box.addWidget(QLineEdit(saved[0][0]['folder'],readOnly=True))
+            dialog.exec()
+            dialog.deleteLater()
+        inspect.clicked.connect(inspect_queue)
+        bar.addWidget(inspect)
         bar.addWidget(resume)
         bar.addWidget(discard)
         layout.insertWidget(3,lot_panel)
@@ -447,7 +496,7 @@ class Window(QMainWindow):
                 done=sum(r['phase']=='done' for r in records)
                 pending=len(records)-len(review)-done
                 message=f"Lote de {records[0]['period']} · {done} concluídas · {pending} a iniciar"
-                if review:message+=' · Conferir no e-CAC antes de repetir — '+', '.join(review)
+                if review:message+=' · Conferir no e-CAC — '+', '.join(review[:2])+('…' if len(review)>2 else '')
                 if pending:message+='\nReimporte a conferência e selecione a mesma superpasta para retomar.'
                 else:message+='\nApós conferir as tentativas, descarte a fila para liberar novos lotes.'
                 lot_hint.setText(message)
@@ -467,6 +516,7 @@ class Window(QMainWindow):
             batch.setEnabled(bool(rows and idle and saved[0]==[]))
             lot_panel.setVisible(saved[0]!=[] and not self.lot_pending())
             resume.setEnabled(bool(idle and saved[0] and any(r['phase']=='waiting' for r in saved[0])))
+            inspect.setEnabled(bool(saved[0]))
             discard.setEnabled(bool(idle and saved[0]))
             refresh.setEnabled(idle)
             bridge_choose.setEnabled(idle)
@@ -696,6 +746,7 @@ class Window(QMainWindow):
                 bridge_root.setText(folder); bridge_seen.clear()
         bridge_choose.clicked.connect(choose_bridge)
         def poll_bridge():
+            if isinstance(QApplication.activeModalWidget(),backup_ui.Backups):return
             while not bridge_results.empty():
                 message, evidence=bridge_results.get_nowait()
                 bridge_status.setText(message); self.record(message)
@@ -1336,6 +1387,9 @@ class Window(QMainWindow):
             QMessageBox.information(self,'Cadastro',f'{added} cadastradas; {updated} CNPJs vinculados; {len(incoming)-added-updated} existentes preservadas.')
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def check_updates(self, silent=False):
+        if silent and QApplication.activeModalWidget():
+            self.startup_update_timer.start(4000)
+            return
         if self.update_busy or self.busy:
             if not silent:QMessageBox.information(self,'Atualizações','Finalize a consulta atual antes de verificar atualizações.')
             return
@@ -1560,23 +1614,69 @@ class Window(QMainWindow):
             else:self.q.put(('done',True))
             finally:cfg['password']=''; self.q.put(f'Duração: {time.monotonic()-t:.1f} s')
         threading.Thread(target=worker,daemon=True).start()
+    def refresh_queries(self):
+        try:
+            data=invoices.read(self.base)
+            count=len(invoices.pending(data)) if data else 0
+            msg=(f"Consultas salvas · {data['month']}/{data['year']} · {data['profile']} · {data['env']} · "
+                 f"{data['format']} · {count} de {len(data['companies'])} pendentes") if count else ''
+            self.saved_batch.setToolTip(data['out'] if data else '')
+        except Exception:
+            msg='Fila ilegível. Verifique o backup antes de descartar.'
+            count=0
+        self.saved_batch.setText(msg)
+        self.saved_batch.setVisible(bool(msg))
+        self.resume_batch_button.setVisible(bool(count and not self.failed))
+        self.discard_batch_button.setVisible(bool(msg))
+
+    def discard_queries(self):
+        if self.busy or self.update_busy:return
+        if QMessageBox.question(self,'Descartar consultas','Remover a fila salva de NFS-e? Os XMLs e o histórico serão preservados.',
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+        try:(self.base/invoices.FILE).unlink(missing_ok=True)
+        except OSError:
+            QMessageBox.warning(self,'Consulta','Não foi possível remover a fila.')
+            return
+        self.failed=[]
+        self.retry.setEnabled(False)
+        self.refresh_queries()
+
     def start_batch(self,retry):
         if self.busy or self.update_busy:return
-        cfg=self.get_config()
         try:
-            companies=list(self.failed) if retry else parse_companies(self.batch_input.toPlainText())
+            cfg=self.get_config()
+            data=invoices.read(self.base)
+            if retry:
+                if not data:raise ValueError('Sem fila salva.')
+                cfg.update({k:data[k] for k in ('month','year','format')})
+                companies=invoices.check(data,cfg,self.active_profile)
+            else:
+                if data and invoices.pending(data):
+                    raise ValueError('Retome as consultas pendentes ou descarte a fila antes de iniciar outra.')
+                companies=parse_companies(self.batch_input.toPlainText())
+                cfg.update(month=self.batch_month.currentText(),year=str(self.batch_year.value()),format='XML' if self.batch_operation.currentIndex()==1 else 'CONSULTA')
             if not companies or not Path(cfg['cert']).is_file() or not cfg['password']:raise ValueError('Confira CNPJs e certificado.')
-        except ValueError as e:QMessageBox.warning(self,'Lote',str(e));return
-        if retry and self.batch_cfg:
-            cfg.update(self.batch_cfg)
-        else:
-            cfg.update(month=self.batch_month.currentText(),year=str(self.batch_year.value()),format='XML' if self.batch_operation.currentIndex()==1 else 'CONSULTA')
-            self.batch_indices.clear(); self.batch_results.clear(); self.batch_table.setRowCount(0); self.batch_cfg={k:cfg[k] for k in ('month','year','env','format','out')}
-        if cfg['format']=='XML':
-            try:
+            if cfg['format']=='XML':
                 if cfg['env']!='Produção':raise ValueError('Exportação de testes desabilitada.')
                 for c in companies:registry.target(cfg['out'],c,cfg['folders'])
-            except ValueError as e:QMessageBox.warning(self,'Cadastro',str(e));return
+            if retry:
+                message=(f"Consultar {len(companies)} pendência(s) de {data['month']}/{data['year']} "
+                         f"em {data['env']} com {data['profile']}?\n{data['format']} {data['out']}\n"
+                         +', '.join(companies[:4])+('…' if len(companies)>4 else ''))
+                if QMessageBox.question(self,'Retomar consultas',message,QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                                        QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+            else:
+                data=invoices.plan(cfg,companies,self.active_profile)
+                invoices.save(self.base,data)
+                self.batch_indices.clear()
+                self.batch_results.clear()
+                self.batch_table.setRowCount(0)
+        except Exception as exc:
+            QMessageBox.warning(self,'Consulta em lote',str(exc) if type(exc) is ValueError else 'Confira a fila, as pastas e o cadastro das empresas.')
+            return
+        self.saved_batch.hide()
+        self.resume_batch_button.hide()
+        self.discard_batch_button.hide()
         self.batch_month.setCurrentText(cfg['month']); self.batch_year.setValue(int(cfg['year'])); self.batch_operation.setCurrentIndex(int(cfg['format']=='XML'))
         for w in (self.batch_month,self.batch_year,self.batch_operation,self.batch_input):w.setEnabled(False)
         self.batch_run_label=f"{cfg['month']}/{cfg['year']} — {self.batch_operation.currentText()}"
@@ -1585,7 +1685,19 @@ class Window(QMainWindow):
         self.batch_progress.setRange(0,len(companies)); self.batch_progress.setValue(0); self.batch_status.setText('Processando… '+self.batch_run_label)
         for c in companies:self.batch_update(c,'Aguardando',None,0)
         def worker():
-            try: pending=execute(cfg,companies,self.control,self.q.put,run)
+            def query(config,*args):
+                result=run(config,*args)
+                if result['complete']:
+                    try:invoices.complete(self.base,data,config['cnpj'],result)
+                    except Exception:
+                        self.control.cancel()
+                        self.q.put('Falha técnica: gravação da fila de consultas. Confira o destino e o espaço livre.')
+                        raise
+                return result
+            try:pending=execute(cfg,companies,self.control,self.q.put,query)
+            except Exception:
+                pending=invoices.pending(data)
+                self.q.put('Falha técnica: lote interrompido. Confira a fila salva.')
             finally:cfg['password']=''
             self.q.put(('batch_done',pending))
         threading.Thread(target=worker,daemon=True).start()
@@ -1603,8 +1715,10 @@ class Window(QMainWindow):
         for i in range(6):
             item=self.batch_table.item(row,i); item.setToolTip(item.text())
     def batch_done(self,pending):
+        self.failed=pending
+        self.refresh_queries()
         for w in (self.batch_month,self.batch_year,self.batch_operation,self.batch_input):w.setEnabled(True)
-        self.failed=pending; self.busy=False; self.control=None; self.go.setEnabled(True); self.batch_go.setEnabled(True); self.retry.setEnabled(bool(pending)); self.pause.setEnabled(False); self.stop.setEnabled(False); self.batch_status.setText(f'Lote encerrado — {self.batch_run_label} — {len(pending)} pendência(s)')
+        self.busy=False; self.control=None; self.go.setEnabled(True); self.batch_go.setEnabled(True); self.retry.setEnabled(bool(pending)); self.pause.setEnabled(False); self.stop.setEnabled(False); self.batch_status.setText(f'Lote encerrado — {self.batch_run_label} — {len(pending)} pendência(s)')
     def toggle_pause(self):
         if self.control:
             paused=self.control.toggle(); self.pause.setText('Continuar' if paused else 'Pausar'); self.batch_status.setText('Pausa solicitada' if paused else 'Processando…')
@@ -1643,6 +1757,12 @@ class Window(QMainWindow):
                     self.busy=False; self.sat_download.setEnabled(getattr(self,'sat_export_confirmed',False) and any(st=='Recebida' for _,st in (self.sat_result or []))); self.sat_progress.hide()
                     if m[1]:QMessageBox.information(self,'SAT',f'{m[2]} XMLs disponíveis na pasta de destino.')
                     else:QMessageBox.warning(self,'SAT','Exportação interrompida: '+m[2]+'. Arquivos existentes preservados; confira a pasta.')
+                elif m[0]=='backup_end':
+                    self.backup_running=False
+                    if not m[1]:
+                        self.record('Falha técnica: backup diário. Confira o espaço disponível e a integridade dos dados.')
+                        self.statusBar().showMessage('Backup diário falhou. Confira Configurações → Backups e recuperação.',30000)
+                        self.daily_timer.setInterval(300000)
                 elif m[0]=='update_check':self.on_update_check(m[1],m[2])
                 elif m[0]=='update_error':
                     self.update_busy=False; self.update_button.setEnabled(True); self.check_now.setEnabled(True); self.update_progress.hide(); self.statusBar().clearMessage(); self.record('Falha técnica: atualização | '+m[2].split(':',1)[0])
@@ -1725,6 +1845,7 @@ class Window(QMainWindow):
             QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')
             e.ignore()
         else:
+            self.daily_timer.stop()
             self.startup_update_timer.stop()
             e.accept()
 if __name__=='__main__':
