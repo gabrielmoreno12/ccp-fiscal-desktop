@@ -12,7 +12,7 @@ import bridge_monitor as journal
 from slate_icons import SVG
 
 GROUPS = [
-    ('', [(8,'Visão geral')]),
+    ('', [(8,'Visão geral'),(12,'Estatísticas')]),
     ('Consultas', [(0,'NFS-e Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em lote')]),
     ('Apuração', [(6,'Conferência de DAS'),(7,'PGDAS-D Beta'),(9,'Histórico de envios')]),
     ('Gerenciamento', [(5,'Cadastro de empresas'),(10,'Documentos'),(2,'Diagnóstico')]),
@@ -184,6 +184,9 @@ def build(w):
     row.addStretch()
     updates.addLayout(row)
     updates.addStretch()
+    from stats_ui import Dashboard
+    w.analytics=Dashboard(w)
+    w.stack.addWidget(w.analytics)
     for index in range(w.stack.count()):
         content=w.stack.widget(index)
         content.setBackgroundRole(QPalette.ColorRole.Window)
@@ -217,6 +220,9 @@ def open_pdf(w,row,col):
 def refresh(w):
     import bridge_job, registry
     index=w.stack.currentIndex()
+    if index==12:
+        w.analytics.refresh()
+        return
     if index==11:
         w.channel_hint.setText('Canal atual · '+w.update_channel.currentText())
         w.check_now.setEnabled(w.update_button.isEnabled())
@@ -305,6 +311,8 @@ def apply(w,dark,size):
     QLabel#heading,QLabel#brand {{font-size:{size+6}pt;font-weight:600}}
     QFrame#metric,QGroupBox {{border:1px solid {line};border-radius:7px;background:{bg}}}
     QLabel#metricValue {{font-family:"JetBrains Mono","Consolas",monospace;font-size:{size+5}pt;font-weight:600;color:{accent}}}
+    QLabel#statsMuted {{font-size:{max(9,size-1)}pt;color:{muted}}}
+    QLabel#statsTitle {{font-weight:600;font-size:{size+1}pt}}
     QLabel#stat {{font-size:{size+6}pt;font-weight:600;color:{fg}}}
     QLabel#highlight {{background:{side};border:1px solid {line};color:{fg};padding:7px;font-weight:600;border-radius:5px}}
     QPushButton,QLineEdit,QComboBox,QSpinBox,QToolButton {{background:{bg};border:1px solid {line};border-radius:5px;padding:{pad}px 8px;color:{fg}}}
@@ -337,7 +345,7 @@ def apply(w,dark,size):
     w.compact.setText(' Confortável' if compact else ' Compactar')
     w.icon_color=fg
     for i,b in [*w.nav.items(),(13 if dark else 12,w.night),(14,w.compact),(19,w.quick),(16 if w.sidebar_collapsed else 15,w.sidebar_toggle)]:
-        b.setIcon(icon(i,fg))
+        b.setIcon(icon(20 if b is w.nav[12] else i,fg))
         b.setIconSize(QSize(16,16))
     for row in range(w.das_table.rowCount()):
         for col in range(w.das_table.columnCount()):

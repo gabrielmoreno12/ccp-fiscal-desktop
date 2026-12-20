@@ -16,7 +16,7 @@ class SlateTest(unittest.TestCase):
                     window.show()
                     self.assertEqual(window.stack.currentIndex(),8)
                     self.assertEqual(window.theme.currentText(),'Claro')
-                    self.assertEqual(window.stack.count(),12)
+                    self.assertEqual(window.stack.count(),13)
                     for index,button in window.nav.items():
                         button.click()
                         qt.processEvents()

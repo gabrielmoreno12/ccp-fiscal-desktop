@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v0.36-beta.10 — Estatísticas fiscais
+
+- Adiciona o painel Estatísticas com filtros por competência, empresa e situação, evolução de seis meses e ranking por indicador.
+- Mostra receita SN, DAS proposto, diferenças, notas emitidas, cancelamentos, ISS retido e registros de PDFs por empresa.
+- Guarda resumos locais de novas conferências e consultas completas de produção. Meses sem dados ficam em branco no gráfico. A variação percentual exige o mesmo conjunto de empresas e uma base anterior positiva.
+- Veja [o guia e as telas com dados fictícios](docs/estatisticas.md).
+
 ## v0.36-beta.9 — Estabilidade e Confiabilidade
 
 - Bridge 0.10.1. A conclusão exige recibo e guia arquivados. Recuperações ambíguas exigem revisão.

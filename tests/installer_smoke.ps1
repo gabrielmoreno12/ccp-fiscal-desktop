@@ -17,14 +17,14 @@ $dir = Join-Path $env:RUNNER_TEMP 'CCP Fiscal Test'
 $exe = Join-Path $dir 'CCP-NFSe.exe'
 $tag = (& python -c 'from updater import APP_TAG;print(APP_TAG)').Trim()
 $initial = $setup
-$migrate = $tag -eq 'v0.36-beta.9'
+$migrate = $tag -eq 'v0.36-beta.10'
 if ($migrate) {
-    $initial = Join-Path $env:RUNNER_TEMP 'CCP beta8.exe'
-    Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.36-beta.8/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120
-    if ((Get-FileHash -LiteralPath $initial).Hash -ne '954337080421afb8453fdf07a99e4cd96308cf3b5f4e1d6a24ced27cbf2f41ef') {
+    $initial = Join-Path $env:RUNNER_TEMP 'CCP beta9.exe'
+    Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.36-beta.9/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120
+    if ((Get-FileHash -LiteralPath $initial).Hash -ne '894f686b35da001c15862b3f8f34ee654872ffe092db20f5c59fe5cc0331e08e') {
         throw 'Unexpected previous installer digest'
     }
-    Write-Host 'Verified official v0.36-beta.8 installer'
+    Write-Host 'Verified official v0.36-beta.9 installer'
 }
 $install = Start-Process -FilePath $initial -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$dir+'"') -PassThru -Wait
 if ($install.ExitCode -ne 0 -or !(Test-Path $exe)) { throw "Install failed $($install.ExitCode)" }
@@ -36,8 +36,8 @@ function Test-BridgeInstallation([switch]$Previous) {
     }
     $installed = Get-Content -LiteralPath (Join-Path $dir 'bridge/extension-update/manifest.json') -Raw | ConvertFrom-Json
     if ($Previous) {
-        if ($installed.version -ne '0.10.0') { throw 'Unexpected baseline Bridge' }
-        Write-Host 'Installed v0.36-beta.8 with Bridge 0.10.0'
+        if ($installed.version -ne '0.10.1') { throw 'Unexpected baseline Bridge' }
+        Write-Host 'Installed v0.36-beta.9 with Bridge 0.10.1'
         return
     }
     $probe = @'

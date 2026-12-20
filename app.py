@@ -825,7 +825,8 @@ class Window(QMainWindow):
                 status=AVAILABLE
             except Exception as exc:
                 report+='\nPendência: '+str(exc)
-        journal.audit_row(key,name,fields.get('DAS calculado',''),status)
+        journal.audit_row(key,name,fields.get('DAS calculado',''),status,
+                          revenue=fields.get('Receita Domínio'),declared=fields.get('DAS Domínio'))
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)).removeprefix('R$').strip() if v is not None else '—' for v in values]+[status]
         row_kind=slate.das_row_kind(fields,status)

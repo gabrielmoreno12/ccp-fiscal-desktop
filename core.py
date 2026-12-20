@@ -171,6 +171,11 @@ def run_query(cfg,log,ask,staging,control=None):
                 counts['Falhas']+=1;result['complete']=False;log('Falha ao gravar XML na pasta de destino.')
         log('XMLs gravados na pasta cadastrada código-apelido.')
     result['imported']=counts['XML']; result['download']=download
+    try:
+        from fiscal_stats import save_invoices
+        save_invoices(result)
+    except Exception as exc:
+        log('Falha ao guardar estatísticas locais de NFS-e · '+type(exc).__name__)
     log(('report',result))
     log(('Fim da distribuição.' if result['complete'] else 'Consulta incompleta.')+' Último NSU: '+str(nsu))
     log(str(counts))

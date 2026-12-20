@@ -21,6 +21,8 @@ def initialize(db):
         if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
             db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
     db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
+    db.execute('CREATE TABLE IF NOT EXISTS stats_das (key TEXT PRIMARY KEY, revenue TEXT, declared TEXT, stamp REAL)')
+    db.execute('CREATE TABLE IF NOT EXISTS stats_nfse (key TEXT PRIMARY KEY, name TEXT, normal TEXT, issued INTEGER, valid INTEGER, cancelled INTEGER, retained INTEGER, stamp REAL)')
     db.commit()
     return db
 
@@ -105,11 +107,16 @@ def set_state(report,state):
     key=key_for(report)
     if key:annotate(key,None,state)
 
-def audit_row(key,name='',das='',status=None):
+def audit_row(key,name='',das='',status=None,*,revenue=None,declared=None):
     if not key:return
     with closing(connect()) as db, db:
-        if status is None:db.execute('DELETE FROM audit WHERE key=?',(key,))
-        else:db.execute('INSERT OR REPLACE INTO audit VALUES(?,?,?,?,?)',(key,name,das,status,time.time()))
+        if status is None:
+            db.execute('DELETE FROM audit WHERE key=?',(key,))
+            db.execute('DELETE FROM stats_das WHERE key=?',(key,))
+        else:
+            stamp=time.time()
+            db.execute('INSERT OR REPLACE INTO audit VALUES(?,?,?,?,?)',(key,name,das,status,stamp))
+            db.execute('INSERT OR REPLACE INTO stats_das VALUES(?,?,?,?)',(key,revenue,declared,stamp))
 
 def audits():
     with closing(connect()) as db:
