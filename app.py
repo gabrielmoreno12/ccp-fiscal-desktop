@@ -364,7 +364,11 @@ class Window(QMainWindow):
         self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status)
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(self.size.count()-1,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('10'))
-        self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); slate.build(self); self.update_status(); self.apply(); self.navigate(8); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo '+APP_TAG+' | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self); QTimer.singleShot(4000,lambda:self.check_updates(silent=True))
+        self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); slate.build(self); self.update_status(); self.apply(); self.navigate(8); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo '+APP_TAG+' | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self)
+        self.startup_update_timer=QTimer(self)
+        self.startup_update_timer.setSingleShot(True)
+        self.startup_update_timer.timeout.connect(lambda:self.check_updates(silent=True))
+        self.startup_update_timer.start(4000)
     def build_pgdas(self):
         import bridge_job as jobs
         from pgdas_assisted import candidate
@@ -1720,7 +1724,9 @@ class Window(QMainWindow):
         if self.busy or self.archiving() or not self.das_button.isEnabled():
             QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')
             e.ignore()
-        else:e.accept()
+        else:
+            self.startup_update_timer.stop()
+            e.accept()
 if __name__=='__main__':
     app=QApplication(sys.argv); app.setStyle('Fusion')
     icon_path=Path(sys.executable).resolve().parent/'icons'/'ccp-fiscal-brand-v3.ico'

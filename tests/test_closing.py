@@ -209,6 +209,21 @@ class ClosingTests(unittest.TestCase):
             panel.deleteLater()
             qt.processEvents()
 
+    def test_close_cancels_startup_update(self):
+        from PySide6.QtWidgets import QApplication
+        from app import Window
+        qt=QApplication.instance() or QApplication([])
+        with patch.object(Window,'check_updates') as check:
+            w=Window()
+            timer=w.startup_update_timer
+            self.assertIs(timer.parent(),w)
+            self.assertTrue(timer.isActive() and timer.isSingleShot())
+            self.assertTrue(w.close())
+            self.assertFalse(timer.isActive())
+            w.deleteLater()
+            qt.processEvents()
+            check.assert_not_called()
+
     def test_desktop_restart_rechecks_saved_queue(self):
         from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton
         from app import Window

@@ -6,6 +6,7 @@
 - Prévia de receitas para 2027. O cálculo do DAS e a transmissão continuam bloqueados nesse exercício. Nenhuma alíquota alterada.
 - Fila local persistente e retomada com confirmação apenas para empresas ainda não iniciadas.
 - Simulação separada com dados fictícios e PDFs temporários, sem acesso ao portal.
+- Cancela a verificação inicial de atualizações ao fechar a janela, evitando acesso a controles já destruídos.
 
 ## v0.36-beta.10 — Estatísticas fiscais
 
