@@ -66,22 +66,44 @@ def recover_documents(c,root,folders):
     stem=name+' '+month+'-'+year[-2:]
     found={}
     for kind,prefix in [('receipt','RECIBO PGDAS '),('guide','GUIA DAS ')]:
-        base=dest/(prefix+stem+'.pdf')
-        matches=[base] if base.is_file() else []
+        # The counters belong to each type separately. Never infer a pair
+        # from matching suffixes, file dates or directory enumeration order.
+        pattern=re.compile(re.escape(prefix+stem)+r'(?: - REV [0-9]{2,3})?\.pdf',re.I)
+        matches=[p for p in dest.iterdir() if pattern.fullmatch(p.name)]
         if not matches:return False
-        path=matches[0]
-        text=read_text(path)
-        data=receipt(text,c) if kind=='receipt' else guide(text,c)
-        if (kind=='receipt' and (data['revenue']!=c['revenue'] or data['debt']!=c['das'])) or (kind=='guide' and data['principal']!=c['das']):
-            raise ValueError('Documento arquivado divergente')
-        found[kind]=path
-    from bridge_monitor import record_document
+        for path in matches:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size>30*1024*1024:
+                raise ValueError('Arquivo de revisão inválido')
+            with path.open('rb') as f:
+                if f.read(5)!=b'%PDF-':raise ValueError('PDF inválido')
+            try:
+                text=read_text(path)
+            except Exception as exc:
+                raise ValueError('PDF arquivado ilegível') from exc
+            try:
+                data=receipt(text,c) if kind=='receipt' else guide(text,c)
+            except ValueError:
+                continue
+            if kind=='receipt' and (data['revenue']!=c['revenue'] or data['debt']!=c['das']):continue
+            if kind=='guide' and data['principal']!=c['das']:continue
+            if kind in found:raise ValueError('Múltiplas revisões compatíveis. Confira os documentos.')
+            found[kind]=path
+        if kind not in found:raise ValueError('Documento arquivado divergente')
+    from bridge_monitor import record_documents
     import bridge_job
     lock=bridge_job.lock_path(c)
-    try: token=json.loads(lock.read_text(encoding='utf-8'))['id']
-    except (OSError,ValueError,KeyError):token=uuid.uuid5(uuid.NAMESPACE_OID,c['cnpj']+c['period']).hex
-    job=dict(id=token,cnpj=c['cnpj'],period=c['period'],das=str(c['das']),companyName=name)
-    for kind,path in found.items():record_document(job,kind,path)
+    try:
+        state=json.loads(lock.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        token=uuid.uuid5(uuid.NAMESPACE_OID,c['cnpj']+c['period']).hex
+    else:
+        if (not isinstance(state,dict) or not isinstance(state.get('id'),str)
+                or not re.fullmatch('[0-9a-f]{32}',state['id'])
+                or state.get('das')!=format(c['das'],'.2f')):
+            raise ValueError('Registro de envio incompatível com os documentos')
+        token=state['id']
+    job=dict(id=token,cnpj=c['cnpj'],period=c['period'],das=format(c['das'],'.2f'),companyName=name)
+    record_documents(job,found)
     return True
 
 def cleanup_snapshot(source,target,token,kind,entry):

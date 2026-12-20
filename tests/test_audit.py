@@ -196,3 +196,37 @@ class AuditTests(unittest.TestCase):
         for invalid in ('', 'NaN', '-1', '3600000.01'):
             with self.assertRaisesRegex(ValueError,'RBT12'):
                 jobs.eligible(self.report.replace('RBT12: 100','RBT12: '+invalid))
+
+    def test_recover_unique_revision_or_require_review(self):
+        from bridge_archive import recover_documents
+        from test_pgdas_documents import C, RECEIPT, GUIDE
+        dest=self.base/'01 - Exemplo'/'2026'/'11-2026'
+        dest.mkdir(parents=True)
+        folders={C['cnpj']:'1-Exemplo'}
+        def put(name,txt):
+            (dest/(name+'.pdf')).write_bytes(b'%PDF-'+txt.encode())
+        put('RECIBO PGDAS Exemplo 11-26',RECEIPT)
+        put('GUIA DAS Exemplo 11-26',GUIDE)
+        put('RECIBO PGDAS Exemplo 11-26 - REV 01',RECEIPT.replace('202611001','202611002'))
+        with patch('bridge_archive.read_text',side_effect=lambda p:p.read_bytes()[5:].decode()):
+            with self.assertRaisesRegex(ValueError,'revisões'):
+                recover_documents(C,self.base,folders)
+            self.assertEqual(monitor.documents(),[])
+            put('RECIBO PGDAS Exemplo 11-26',RECEIPT.replace('8.400,00','7.000,00'))
+            self.assertTrue(recover_documents(C,self.base,folders))
+            row=monitor.documents()[0]
+            self.assertIn('REV 01',row['files']['receipt']['path'])
+            self.assertTrue(row['files']['guide']['available'])
+            jobs.lock_path(C).write_text('null')
+            with self.assertRaises(ValueError):
+                recover_documents(C,self.base,folders)
+
+    def test_pair_write_rolls_back(self):
+        import sqlite3
+        with closing(monitor.connect()) as db,db:
+            db.execute("""CREATE TRIGGER stop_guide BEFORE INSERT ON documents
+                WHEN new.kind='guide' BEGIN SELECT RAISE(ABORT,'simulated'); END""")
+        job=dict(id='e'*32,cnpj='12345678000199',period='11/2026',das='6.00')
+        with self.assertRaises(sqlite3.IntegrityError):
+            monitor.record_documents(job,{'receipt':'one.pdf','guide':'two.pdf'})
+        self.assertEqual(monitor.documents(),[])

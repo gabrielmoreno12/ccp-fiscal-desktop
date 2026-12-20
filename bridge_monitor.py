@@ -40,10 +40,16 @@ def annotate(job,label,state):
             db.execute('INSERT OR REPLACE INTO annotations VALUES (?,?,?)',(job,str(label)[:120],state))
 
 def record_document(job,kind,path):
-    if kind not in ('receipt','guide'):raise ValueError('Tipo inválido')
+    record_documents(job,{kind:path})
+
+def record_documents(job,files):
+    """Commit a recovered pair together so a failed write cannot mix revisions."""
+    if not files or not set(files)<={'receipt','guide'}:raise ValueError('Tipo inválido')
+    stamp=time.time()
     with closing(connect()) as db, db:
-        db.execute('INSERT OR REPLACE INTO documents (job,kind,cnpj,period,das,path,stamp,company) VALUES (?,?,?,?,?,?,?,?)',
-                   (job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),time.time(),job.get('companyName','')))
+        db.executemany('INSERT OR REPLACE INTO documents (job,kind,cnpj,period,das,path,stamp,company) VALUES (?,?,?,?,?,?,?,?)',
+                       [(job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),stamp,job.get('companyName',''))
+                        for kind,path in files.items()])
 
 def archived_kinds(job):
     with closing(connect()) as db:
