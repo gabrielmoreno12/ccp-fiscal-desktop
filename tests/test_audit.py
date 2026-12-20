@@ -181,3 +181,18 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(cleanup_snapshot(snapshot,archive,job,'receipt',entry))
         self.assertTrue(archive.exists())
         self.assertFalse(snapshot.exists())
+
+    def test_distribution_cap_cross_check(self):
+        from das_tax import calculate, check_iss_distribution
+        rbt=Decimal(3600000)
+        revenue=Decimal(10000)
+        expected=dict(zip(('IRPJ','CSLL','COFINS','PIS','CPP','ISS'),
+                          map(Decimal, ('75.31','65.80','241.19','52.29','816.40','500.00'))))
+        check_iss_distribution(revenue,rbt,expected)
+        with self.assertRaisesRegex(ValueError,'partilha'):
+            check_iss_distribution(revenue,rbt,calculate(revenue,rbt,2026)['amounts'])
+        with self.assertRaisesRegex(ValueError,'partilha'):
+            jobs.eligible(self.report.replace('RBT12: 100','RBT12: 3600000'),test_mode=True)
+        for invalid in ('', 'NaN', '-1', '3600000.01'):
+            with self.assertRaisesRegex(ValueError,'RBT12'):
+                jobs.eligible(self.report.replace('RBT12: 100','RBT12: '+invalid))

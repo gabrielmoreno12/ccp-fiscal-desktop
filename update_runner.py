@@ -11,10 +11,18 @@ try {
     Write-UpdateLog "Aguardando Desktop PID $env:CCP_PID"
     $old=Get-Process -Id $env:CCP_PID -ErrorAction SilentlyContinue
     if ($old -and !$old.WaitForExit(60000)) { throw 'Desktop ainda aberto' }
-    if ((Get-FileHash -LiteralPath $env:CCP_SETUP -Algorithm SHA256).Hash -ne $env:CCP_HASH) { throw 'Instalador alterado' }
-    $exe=Join-Path $env:CCP_DIR 'CCP-NFSe.exe'
-    $argsSetup='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$env:CCP_DIR+'" /LOG="'+$root+'\setup.log"'
-    $setup=Start-Process -FilePath $env:CCP_SETUP -ArgumentList $argsSetup -Wait -PassThru
+    # A Windows PowerShell child can inherit a module path without Get-FileHash.
+    # Keep the verified file open for reading until setup has finished.
+    $stream=[IO.File]::Open($env:CCP_SETUP,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $sha=[System.Security.Cryptography.SHA256]::Create()
+        try { $digest=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+        finally { $sha.Dispose() }
+        if ($digest -ne $env:CCP_HASH) { throw 'Instalador alterado' }
+        $exe=Join-Path $env:CCP_DIR 'CCP-NFSe.exe'
+        $argsSetup='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$env:CCP_DIR+'" /LOG="'+$root+'\setup.log"'
+        $setup=Start-Process -FilePath $env:CCP_SETUP -ArgumentList $argsSetup -Wait -PassThru
+    } finally { $stream.Dispose() }
     Write-UpdateLog "Instalador retornou $($setup.ExitCode)"
     if ($setup.ExitCode -ne 0) { throw "Falha de instalacao $($setup.ExitCode)" }
     $app=Start-Process -FilePath $exe -WorkingDirectory $env:CCP_DIR -PassThru

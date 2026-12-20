@@ -62,6 +62,10 @@ def automatic_review(c):
     shares=tax_shares(c)
     if not shares:raise ValueError('Partilha incompleta ou divergente')
     fields=dict(line.split(': ',1) for line in c['report'].splitlines() if ': ' in line)
+    from das_tax import check_iss_distribution
+    try:rbt12=Decimal(fields['RBT12'])
+    except (KeyError,ArithmeticError):raise ValueError('RBT12 ausente ou inválida') from None
+    check_iss_distribution(c['revenue'],rbt12,{k:v[1] for k,v in shares.items()})
     if fields.get('ISS nos XMLs')!='Sem retenção explícita':raise ValueError('Consulte NFS-e: retenção não comprovada')
     if any(line.startswith('Atenção:') for line in c['report'].splitlines()):raise ValueError('Competência das notas não conciliada')
     if fields.get('Base do DAS Proposto')!='receita NFS-e; RBT12 informado pelo Domínio.':raise ValueError('Execute conferência DAS com consulta NFS-e completa')

@@ -66,3 +66,24 @@ def calculate_commerce(revenue,rbt12,year,*,icms_st=False,monophase=False):
         if monophase:excluded.update(("PIS","COFINS"))
         amounts={k:D("0.00") if k in excluded else (revenue*effective*D(v)/100).quantize(CENT,rounding=ROUND_HALF_UP) for k,v in zip(COMMERCE_TAXES,shares)}
         return dict(band=band,effective=effective,amounts=amounts,total=sum(amounts.values()))
+
+
+def check_iss_distribution(revenue, rbt12, proposed):
+    """Cross-check Annex III before automatic submission, without changing the proposal."""
+    if not rbt12.is_finite() or not 0 <= rbt12 <= 3600000:
+        raise ValueError("RBT12 fora do escopo de envio automático")
+    if rbt12 <= 1800000:
+        return
+    # LC 123, Anexo III, nota da 5ª faixa. Published percentages for the
+    # federal portion can differ from normalizing the original shares.
+    with localcontext() as ctx:
+        ctx.prec = 40
+        effective = (rbt12 * D(RULES[4][1]) - RULES[4][2]) / rbt12
+        if effective <= D("0.1492537"):
+            return
+        federal = (effective - D("0.05")) * revenue
+        amounts = [(federal * D(p) / 100).quantize(CENT, rounding=ROUND_HALF_UP)
+                   for p in ("6.02", "5.26", "19.28", "4.18", "65.26")]
+        amounts.append((revenue * D("0.05")).quantize(CENT, rounding=ROUND_HALF_UP))
+        if proposed != dict(zip(TAXES, amounts)):
+            raise ValueError("Revisão manual da partilha na 5ª faixa com ISS limitado a 5%")
