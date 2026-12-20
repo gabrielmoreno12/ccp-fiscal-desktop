@@ -16,6 +16,19 @@ class UpdaterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             updater.version_tuple('v0.22-beta.1')
 
+    def test_beta_upgrade_only_in_beta_channel(self):
+        tag = updater.APP_TAG
+        self.assertGreater(updater.release_key(tag), updater.release_key('v0.36-beta.8'))
+        prefix = f'https://github.com/{updater.REPO}/releases/download/{tag}/'
+        release = dict(tag_name=tag, draft=False, prerelease=True,
+                       assets=[dict(name=k,browser_download_url=prefix+k)
+                               for k in (updater.INSTALLER,updater.HASHFILE)])
+        with patch.object(updater, '_fetch', return_value=json.dumps([release]).encode()):
+            with patch.object(updater, 'APP_TAG', 'v0.36-beta.8'):
+                self.assertIsNone(updater.check_latest(False))
+                self.assertEqual(updater.check_latest(True)['tag'],tag)
+            self.assertIsNone(updater.check_latest(True))
+
     def test_no_new_release(self):
         release = {'tag_name': 'v0.29-beta.1', 'draft': False, 'prerelease': True}
         with patch.object(updater, '_fetch', return_value=json.dumps(release).encode()):

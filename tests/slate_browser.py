@@ -7,7 +7,7 @@ with sync_playwright() as p:
  page.on("pageerror",lambda e: errors.append(str(e)))
  page.add_init_script("""window.chrome=window.chrome||{};window.chrome.storage={local:{get:async()=>({}),set:async()=>{}},onChanged:{addListener(){}}};
  chrome.tabs={onUpdated:{addListener(){}}};chrome.downloads={onChanged:{addListener(){}}};
- chrome.runtime={getManifest:()=>({version:'0.10.0'}),sendNativeMessage:async()=>({events:[],pending:[],documents:[{id:'test',cnpj:'00000000000000',companyName:'Exemplo',period:'11/2026',files:{receipt:{available:true},guide:{available:true}},das:'100.00'}]})};""")
+ chrome.runtime={getManifest:()=>({version:'0.10.1'}),sendNativeMessage:async()=>({events:[],pending:[],documents:[{id:'test',cnpj:'00000000000000',companyName:'Exemplo',period:'11/2026',files:{receipt:{available:true},guide:{available:true}},das:'100.00'}]})};""")
  for name in ['monitor','popup']:
     page.goto(Path('chrome-bridge/'+name+'.html').resolve().as_uri())
     page.wait_for_timeout(300)

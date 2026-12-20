@@ -16,20 +16,47 @@ $setup = (Resolve-Path 'release/CCP_Fiscal_Setup.exe').Path
 $dir = Join-Path $env:RUNNER_TEMP 'CCP Fiscal Test'
 $exe = Join-Path $dir 'CCP-NFSe.exe'
 $tag = (& python -c 'from updater import APP_TAG;print(APP_TAG)').Trim()
-$install = Start-Process -FilePath $setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$dir+'"') -PassThru -Wait
+$initial = $setup
+$migrate = $tag -eq 'v0.36-beta.9'
+if ($migrate) {
+    $initial = Join-Path $env:RUNNER_TEMP 'CCP beta8.exe'
+    Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.36-beta.8/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120
+    if ((Get-FileHash -LiteralPath $initial).Hash -ne '954337080421afb8453fdf07a99e4cd96308cf3b5f4e1d6a24ced27cbf2f41ef') {
+        throw 'Unexpected previous installer digest'
+    }
+    Write-Host 'Verified official v0.36-beta.8 installer'
+}
+$install = Start-Process -FilePath $initial -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$dir+'"') -PassThru -Wait
 if ($install.ExitCode -ne 0 -or !(Test-Path $exe)) { throw "Install failed $($install.ExitCode)" }
-function Test-BridgeInstallation {
+function Test-BridgeInstallation([switch]$Previous) {
     $manifest = (Get-Item $key).GetValue('')
     $hostData = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if (!(Test-Path -LiteralPath $hostData.path) -or $hostData.allowed_origins -notcontains 'chrome-extension://gmahcldhgmealkkmlomhdpinadjejiih/') {
         throw 'Host not registered'
     }
+    $installed = Get-Content -LiteralPath (Join-Path $dir 'bridge/extension-update/manifest.json') -Raw | ConvertFrom-Json
+    if ($Previous) {
+        if ($installed.version -ne '0.10.0') { throw 'Unexpected baseline Bridge' }
+        Write-Host 'Installed v0.36-beta.8 with Bridge 0.10.0'
+        return
+    }
+    $probe = @'
+import json,struct,subprocess,sys
+query=json.dumps({'action':'installed-version'}).encode()
+out=subprocess.run([sys.argv[1]], input=struct.pack('<I',len(query))+query, stdout=subprocess.PIPE, check=True, timeout=30).stdout
+assert len(out)>4 and struct.unpack('<I',out[:4])[0]==len(out)-4
+info=json.loads(out[4:])
+assert info['version']==sys.argv[2] and not info['active']
+print('Native messaging OK, Bridge', info['version'])
+'@
+    & python -c $probe $hostData.path $installed.version
+    if ($LASTEXITCODE -ne 0) { throw 'Bridge receiver did not respond' }
     foreach ($file in Get-ChildItem 'chrome-bridge' -File | Where-Object { $_.Extension -in '.css','.html','.js','.json' }) {
         $dest = Join-Path $dir ('bridge/extension-update/'+$file.Name)
         if ((Get-FileHash $dest).Hash -ne (Get-FileHash $file.FullName).Hash) { throw $file.Name }
     }
 }
-Test-BridgeInstallation
+Test-BridgeInstallation -Previous:$migrate
 New-Item -ItemType Directory $root -Force | Out-Null
 $marker = Join-Path $root 'synthetic.txt'
 Set-Content $marker 'fixture'
@@ -53,7 +80,7 @@ try {
         if ((Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch "Desktop iniciado $tag" -Quiet)) {
             Test-BridgeInstallation
             if ((Get-Content $marker) -ne 'fixture') { throw 'Marker lost' }
-            Write-Host "Install, local host, extension files, reinstall and relaunch OK $tag"
+            Write-Host "Install, local host, extension files, update and relaunch OK $tag"
             return
         }
     } while ((Get-Date) -lt $end)

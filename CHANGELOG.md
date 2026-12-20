@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## v0.36-beta.9 — Estabilidade e Confiabilidade
+
+- Bridge 0.10.1. A conclusão exige recibo e guia arquivados. Recuperações ambíguas exigem revisão.
+- Mantém a reserva de envio ao cancelar uma repetição. Melhora a validação do relatório SN, origem das consultas, fila de PDFs e histórico.
+- Confere a partilha na quinta faixa do Anexo III com ISS limitado. Diferenças exigem análise contábil, sem alterar a proposta exibida.
+- Preserva seleção na Conferência de DAS e reduz as alocações no relatório de NFS-e.
+- Verifica o instalador com SHA-256 no Windows sem depender do comando Get-FileHash no lançador. Se a versão anterior não iniciar a atualização, execute o instalador oficial desta beta manualmente.
+- Apenas para homologação. O modo de testes do produto não impede transmissões reais. Ver AUDITORIA.md.
+
+
 ## 0.24 — beta
 - Linear Slate global, contraste monetário, seleção de linhas suave e progresso arredondado.
 - Mantém tema escuro e preferências locais.
