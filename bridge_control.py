@@ -66,6 +66,6 @@ def response(token):
     try:
         p=json.loads((root()/'response.json').read_text(encoding='utf-8'))
         return p if p['id']==token else None
-    except (OSError,ValueError,KeyError):return None
+    except (OSError,ValueError,KeyError,TypeError):return None
 
 def answered(token):return bool(response(token))

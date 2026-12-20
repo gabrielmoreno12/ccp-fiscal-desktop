@@ -68,7 +68,9 @@ class DasTableTests(unittest.TestCase):
                 for i,(report,status) in enumerate(w.das_rows):
                     self.assertEqual(tuple(t.item(i,0).data(DAS_RECORD)),(report,status))
                 w.add_das_row('CNPJ: 12345678000199\nCompetência: 11/2026\nReceita Domínio: 100','Perfil fictício')
-                t.selectRow(next(i for i,(r,_) in enumerate(w.das_rows) if '12345678000199' in r))
+                idx=next(i for i,(r,_) in enumerate(w.das_rows) if '12345678000199' in r)
+                t.selectionModel().select(t.model().index(idx,0),QItemSelectionModel.SelectionFlag.ClearAndSelect|QItemSelectionModel.SelectionFlag.Rows)
+                self.assertEqual({i.row() for i in t.selectedIndexes()},{idx})
                 with patch.object(w,'refresh_das_table',wraps=w.refresh_das_table) as refreshed:
                     w.reclassify_das_tests(False)
                     refreshed.assert_called_once()

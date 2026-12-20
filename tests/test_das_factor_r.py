@@ -21,6 +21,13 @@ Valor Diferido: 0,00
 Valor Fixo ICMS: 0,00
 Valor Fixo ISS: 0,00
 Simples Nacional a recolher: 60,00'''
+                for conflict in ('CNPJ: 22.222.222/0001-22','Período: 10/2026',
+                                 'Valor: 1,00 2,00 3,00 4,00 5,00 6,00',
+                                 'Simples Nacional a recolher: 80,00'):
+                    with self.subTest(conflict=conflict),self.assertRaises(ValueError):
+                        parse(text+'\n'+conflict)
+                with self.assertRaises(ValueError):
+                    parse(text.replace('1.000,00','1..000,00'))
                 result=parse(text)['calculation']
                 self.assertEqual(result['total'],Decimal('60.00'))
                 self.assertEqual(result['factor_r'],table.startswith('1'))

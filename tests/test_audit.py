@@ -17,7 +17,6 @@ import bridge_monitor as monitor
 import report
 import safety
 import update_runner
-import updater
 from test_bridge_capture import native
 import test_bridge_job as fixtures
 
@@ -123,6 +122,8 @@ class AuditTests(unittest.TestCase):
                 (control.root()/name).write_text(s)
             self.assertIsNone(jobs.active())
             self.assertIsNone(jobs.status('x'))
+            (control.root()/'response.json').write_text(s)
+            self.assertIsNone(control.response('x'))
 
     def test_das_requires_production_and_reviewed_notes(self):
         k=('0'*14,2026,11)
@@ -143,6 +144,16 @@ class AuditTests(unittest.TestCase):
         with patch('update_runner.subprocess.Popen') as run,self.assertRaises(OSError):
             update_runner.launch(p,'v0.36',self.base,hashlib.sha256(b'original').hexdigest())
         run.assert_not_called()
+
+    def test_bulk_classification(self):
+        notes={str(i):dict(issuer='0'*14,date='2026-11-08',number=str(i),company='Fictícia',desc='Serviço',
+                           key=str(i),status='100',competence='2026-11',replaces='',taker='Exemplo',
+                           taxid='',amount=Decimal('10.00')) for i in range(20000)}
+        events={str(i):{'CANCELADA'} for i in range(0,len(notes),5)}
+        result=report.build_report(notes,events,'0'*14,2026,11,True,0,0)
+        self.assertEqual(result['totals']['NORMAL'],Decimal('160000.00'))
+        self.assertEqual(result['counts']['CANCELADA'],4000)
+        self.assertEqual(len(result['rows']),20000)
 
     def test_near_tax_band_boundaries(self):
         from das_tax import calculate

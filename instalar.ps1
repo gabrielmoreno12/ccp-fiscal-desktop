@@ -13,7 +13,7 @@ function FindPython {
     $candidates = @()
     $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
     if ($launcher) {
-        foreach ($v in @('-3.13','-3.12','-3.11','-3.10')) {
+        foreach ($v in @('-3.13','-3.12','-3.11')) {
             $p = & $launcher.Source $v -c 'import sys; print(sys.executable)' 2>$null
             if ($LASTEXITCODE -eq 0 -and $p) { $candidates += $p }
         }
@@ -23,7 +23,7 @@ function FindPython {
     if ($cmd -and $cmd.Source -notlike '*WindowsApps*') { $candidates += $cmd.Source }
     foreach ($p in $candidates) {
         if (Test-Path -LiteralPath $p) {
-            & $p -c 'import sys, tkinter, venv, ensurepip; assert (3,10) <= sys.version_info[:2] <= (3,13)' 2>$null
+            & $p -c 'import sys, tkinter, venv, ensurepip; assert (3,11) <= sys.version_info[:2] <= (3,13)' 2>$null
             if ($LASTEXITCODE -eq 0) { return $p }
         }
     }
@@ -42,7 +42,10 @@ try {
         if (-not $python) { throw 'Python instalado mas nao localizado. Execute o instalador novamente.' }
     }
     Write-Host '[2/5] Preparando arquivos...'
-    foreach ($f in @('app.py','core.py','credentials.py','report.py','batch.py','company.py','requirements.txt','ccp.ico')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $install -Force }
+    # Build from the current source tree and include the local host.
+    $source = $PSScriptRoot
+    $bridge = Join-Path $source 'chrome-bridge'
+    Copy-Item -LiteralPath (Join-Path $source 'requirements.txt') -Destination $install -Force
     Set-Location $install
     $venv = Join-Path $install '.venv'
     Run $python @('-m','venv','--clear',$venv)
@@ -50,14 +53,28 @@ try {
     Write-Host '[3/5] Instalando dependencias...'
     Run $vp @('-m','pip','install','--disable-pip-version-check','-r','requirements.txt','pyinstaller>=6,<7')
     Write-Host '[4/5] Criando aplicativo...'
-    Run $vp @('-m','PyInstaller','--noconfirm','--clean','--windowed','--hidden-import','keyring.backends.Windows','--onedir','--name','CCP-NFSe','--icon','ccp.ico','app.py')
+    Set-Location $source
+    $dist = Join-Path $install 'dist'
+    $work = Join-Path $install 'build'
+    Run $vp @('-m','PyInstaller','--distpath',$dist,'--workpath',$work,'--specpath',$install,'--add-data',((Join-Path $source 'ccp.ico')+';.'),'--noconfirm','--clean','--windowed','--hidden-import','keyring.backends.Windows','--onedir','--name','CCP-NFSe','--icon',(Join-Path $source 'ccp.ico'),(Join-Path $source 'app.py'))
     $exe = Join-Path $install 'dist\CCP-NFSe\CCP-NFSe.exe'
     if (-not (Test-Path $exe)) { throw 'Executavel nao encontrado.' }
+    $target = Join-Path (Split-Path $exe) 'bridge'
+    $ext = Join-Path $target 'extension-update'
+    New-Item -ItemType Directory -Force $ext | Out-Null
+    $hostName = 'CCP-Bridge-' + (Get-Date -Format 'yyyyMMddHHmmss')
+    Run $vp @('-m','PyInstaller','--distpath',$target,'--workpath',$work,'--specpath',$install,'--clean','--onefile','--console','--paths',$source,'--name',$hostName,(Join-Path $bridge 'native_host.py'))
+    foreach ($file in Get-ChildItem -LiteralPath $bridge -File | Where-Object { $_.Extension -in '.js','.css','.html','.json' }) {
+        Copy-Item -LiteralPath $file.FullName -Destination $ext -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $bridge 'register-host.ps1') -Destination $target -Force
+    & (Join-Path $target 'register-host.ps1') -HostName ($hostName+'.exe')
     Write-Host '[5/5] Criando atalho...'
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'CCP NFS-e.lnk'))
     $shortcut.TargetPath = $exe
     $shortcut.WorkingDirectory = Split-Path $exe
+    $shortcut.IconLocation = "$exe,0"
     $shortcut.Save()
     Start-Process -FilePath $exe
     Write-Host 'Instalacao concluida.'

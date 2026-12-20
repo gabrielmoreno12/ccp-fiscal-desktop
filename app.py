@@ -742,7 +742,7 @@ class Window(QMainWindow):
 
     def reclassify_das_tests(self,enabled):
         if not hasattr(self,'das_rows'):return
-        selected={journal.key_for(self.das_rows[i.row()][0]) for i in self.das_table.selectedIndexes()}
+        selected={journal.key_for(self.das_rows[i.row()][0]) for i in self.das_table.selectionModel().selectedRows()}
         selected.discard(None)
         entries=[(report.split('\nPendência: ',1)[0],self.das_table.item(i,0).text())
                  for i,(report,_) in enumerate(self.das_rows)]

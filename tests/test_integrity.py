@@ -36,6 +36,17 @@ class IntegrityTests(unittest.TestCase):
                 ReleaseRedirect().redirect_request(Request('https://github.com/file'),None,302,'',{},url)
 
 class DistributionTests(unittest.TestCase):
+    def test_batch_order_retry_cancel(self):
+        from batch import parse_companies,execute,Control
+        from unittest.mock import Mock
+        companies=parse_companies('12.345.678/0001-95\n12345678000195')
+        self.assertEqual(companies,['12345678000195'])
+        control=Control()
+        control.cancel()
+        run=Mock()
+        self.assertEqual(execute({},companies,control,lambda _:None,run),companies)
+        run.assert_not_called()
+
     def test_only_explicit_end(self):
         from core import distribution_end
         end={'Codigo':'E2220'}

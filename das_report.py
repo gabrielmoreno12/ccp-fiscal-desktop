@@ -4,13 +4,18 @@ from das_tax import calculate
 
 NUM = r"\d[\d.]*,\d+"
 def number(s):
+    if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+),[0-9]+',s):
+        raise ValueError("Valor com separadores inválidos no relatório SN")
     return Decimal(s.replace(".","").replace(",","."))
 
 def parse(text):
     def match(pattern):
-        m = re.search(pattern,text,re.I)
+        matches=re.finditer(pattern,text,re.I)
+        m=next(matches,None)
         if not m:
             raise ValueError("Campo obrigatório ausente: "+pattern)
+        if any(other.groups()!=m.groups() for other in matches):
+            raise ValueError('Campos conflitantes no relatório SN. Confira as páginas e a empresa.')
         return m
     period = match(r"Período:\s*(\d{2})/(\d{4})")
     cnpj = re.sub(r"\D","",match(r"CNPJ:\s*([\d./-]+)")[1])
@@ -72,7 +77,8 @@ def parse(text):
                 if no_ret==ret:
                     raise ValueError("Modalidade de ISS fora do escopo")
             base=re.search(r'Receita Tributada Total:\s*('+NUM+r')',block,re.I)
-            vals=re.search(r'(?m)^[ \t]*Valor:[ \t]+'+r'\s+'.join(['('+NUM+')']*6),block)
+            partitions=list(re.finditer(r'(?m)^[ \t]*Valor:[ \t]+'+r'\s+'.join(['('+NUM+')']*6),block))
+            vals=partitions[0] if len(partitions)==1 else None
             if not base or not vals or len(re.findall(r'Receita Tributada Total:',block,re.I))!=1:
                 raise ValueError("Partilha da segregação ausente ou ambígua")
             amount=number(base[1]); segregated+=amount

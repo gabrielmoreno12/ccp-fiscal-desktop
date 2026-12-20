@@ -1,4 +1,6 @@
-CCP Fiscal Desktop 0.21 — BETA
+CCP Fiscal Desktop — instalação do código-fonte para desenvolvimento
+Para uso normal, prefira o instalador oficial do canal aprovado.
+A instalação pelo código-fonte exige o projeto completo e Python 3.11 a 3.13.
 Extraia todos os arquivos e execute INSTALAR.bat no Windows 10/11.
 Feche a versão anterior antes de instalar. O instalador usa Python e WinGet, internet necessária.
 Configurações: certificado, senha, pasta, ambiente, NSU, tema e fonte.

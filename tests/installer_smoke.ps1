@@ -3,6 +3,12 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires a disposable GitHub hosted Windows runner'
 }
+foreach ($file in 'instalar.ps1','chrome-bridge/register-host.ps1','installer/update-shortcut-icons.ps1') {
+    $tokens=$null
+    $parseErrors=$null
+    [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$parseErrors)
+    if ($parseErrors) { throw ($parseErrors | Out-String) }
+}
 $root = Join-Path $env:LOCALAPPDATA 'CCP-NFSe'
 $key = 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\br.com.ccp.fiscal_bridge'
 if ((Test-Path $root) -or (Test-Path $key)) { throw 'Existing installation or host registration' }

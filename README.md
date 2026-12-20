@@ -4,8 +4,7 @@ Aplicativo Windows para consulta de NFS-e Nacional com certificado A1 e procura�
 
 ## Versões
 
-- `main`: versão de referência V0.21.
-- `develop/v0.22`: alterações da V0.22, verificador de atualizações e build Windows.
+- Confira a versão do Desktop em `updater.py` e a da extensão em `chrome-bridge/manifest.json`. A branch de desenvolvimento conjunto é `develop/pgdas-bridge`.
 - [Instaladores e notas de versão](https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases).
 
 ## Compilação automatizada
