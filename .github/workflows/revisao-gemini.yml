@@ -1,5 +1,8 @@
 name: Revisão Gemini sob demanda
 on:
+  push:
+    branches: [test/gemini-conexao]
+    paths: ['.github/workflows/revisao-gemini.yml']
   workflow_dispatch:
     inputs:
       issue:
@@ -34,10 +37,10 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ inputs.issue }}
-          REVISAO: ${{ inputs.revisao }}
-          ARQUIVOS: ${{ inputs.arquivos }}
-          TAREFA: ${{ inputs.tarefa }}
+          ISSUE: ${{ inputs.issue || '3' }}
+          REVISAO: ${{ inputs.revisao || '9a4068422e1af997e5bedb5eae45ca21244e61d7' }}
+          ARQUIVOS: ${{ inputs.arquivos || 'fiscal_backup.py,invoice_queue.py' }}
+          TAREFA: ${{ inputs.tarefa || 'Revise recuperacao de filas e backups. Aponte bugs verificaveis, riscos, trechos e testes.' }}
           REPO: ${{ github.repository }}
         shell: bash
         run: |
