@@ -36,6 +36,12 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/CCP.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash release/CCP_Fiscal_Setup.exe -Algorithm SHA256).Hash.ToLower() | Set-Content release/CCP_Fiscal_Setup.sha256
+      - name: Testar instalação e reinício em VM descartável
+        timeout-minutes: 6
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: ./tests/installer_smoke.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: CCP-Fiscal-Windows

@@ -153,3 +153,20 @@ class AuditTests(unittest.TestCase):
                 self.assertEqual(sum(x['amounts'].values()),x['total'])
         self.assertEqual(calculate(10000,3600000,2026)['amounts']['ISS'],Decimal('500.00'))
         with self.assertRaises(ValueError):calculate(10000,'3600000.01',2026)
+
+    def test_snapshot_cleanup_only_after_archive(self):
+        from bridge_archive import cleanup_snapshot
+        folder=control.root().parent/'bridge-staging'
+        folder.mkdir()
+        job,entry='a'*32,'b'*32
+        snapshot=folder/f'{job}-receipt-{entry}.pdf'
+        archive=self.base/'final.pdf'
+        snapshot.write_bytes(b'%PDF-one')
+        archive.write_bytes(b'%PDF-two')
+        self.assertFalse(cleanup_snapshot(snapshot,archive,job,'receipt',entry))
+        archive.write_bytes(snapshot.read_bytes())
+        self.assertFalse(cleanup_snapshot(snapshot,archive,job,'guide',entry))
+        self.assertFalse(cleanup_snapshot(archive,snapshot,job,'receipt',entry))
+        self.assertTrue(cleanup_snapshot(snapshot,archive,job,'receipt',entry))
+        self.assertTrue(archive.exists())
+        self.assertFalse(snapshot.exists())

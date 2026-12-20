@@ -10,7 +10,6 @@ import credentials
 import registry
 from core import run, HOSTS, valid_cnpj
 from report import money
-import sqlite3
 from batch import Control, Cancelled, parse_companies, execute
 from updater import check_latest, download_installer, APP_VERSION, APP_TAG
 from safety import fiscal_status, backup_settings
@@ -352,6 +351,7 @@ class Window(QMainWindow):
         self.pause=QPushButton('Pausar'); self.pause.setEnabled(False); self.pause.clicked.connect(self.toggle_pause); buttons.addWidget(self.pause)
         self.stop=QPushButton('Cancelar'); self.stop.setEnabled(False); self.stop.clicked.connect(self.cancel_batch); buttons.addWidget(self.stop); bl.addLayout(buttons)
         self.batch_progress=BlockProgress(); self.batch_progress.setFixedHeight(12); bl.addWidget(self.batch_progress); self.batch_status=QLabel('Aguardando'); bl.addWidget(self.batch_status)
+        self.batch_indices={}
         self.batch_table=QTableWidget(0,6); self.batch_table.setHorizontalHeaderLabels(['CNPJ','Empresa','Situação','Notas','XMLs gravados','Faturamento normal']); self.batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch);
         for i,w in [(0,165),(2,190),(3,65),(4,125),(5,175)]:self.batch_table.setColumnWidth(i,w)
         self.batch_table.setShowGrid(False); self.batch_table.setAlternatingRowColors(True); self.batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.batch_table.setMouseTracking(True); self.batch_table.cellEntered.connect(lambda row,col:self.batch_table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==5 else Qt.CursorShape.ArrowCursor)); self.batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.batch_table.cellDoubleClicked.connect(self.show_batch_result); self.batch_table.cellClicked.connect(lambda row,col:self.copy_cell(self.batch_table,row,col,5)); self.table.cellClicked.connect(lambda row,col:self.copy_cell(self.table,row,col,4)); bl.addWidget(self.batch_table,1)
@@ -524,7 +524,7 @@ class Window(QMainWindow):
         def run_next():
             if jobs.active():return
             while queue_ids:
-                key=queue_ids.pop(0)
+                key,approved=queue_ids.pop(0)
                 index=next((i for i,c in enumerate(rows) if (c['cnpj'],c['period'])==key),None)
                 if index is None:
                     queue_ids.clear();summary.setText('Lote interrompido. Empresa removida da conferência.');return
@@ -532,6 +532,7 @@ class Window(QMainWindow):
                     self.sync_states(False)
                     if (rows[index]['report'],jobs.AVAILABLE) not in self.das_rows or key[1]!=self.das_month.currentText()+'/'+str(self.das_year.value()):raise ValueError('Conferência alterada')
                     c=jobs.eligible(rows[index]['report'])
+                    if c['fingerprint']!=approved:raise ValueError('Relatório alterado após aprovação do lote')
                     from bridge_archive import destination
                     destination(c,bridge_root.text(),self.get_config()['folders'])
                     table.selectRow(index)
@@ -553,7 +554,7 @@ class Window(QMainWindow):
             for c in rows:
                 try:jobs.eligible(c['report'])
                 except ValueError:continue
-                keys.append((c['cnpj'],c['period']))
+                keys.append(((c['cnpj'],c['period']),c['fingerprint']))
             if not keys:
                 summary.setText('Nenhuma empresa liberada para um novo envio.');return
             if not bridge_root.text():
@@ -596,6 +597,7 @@ class Window(QMainWindow):
         self.pilot_timer.start(1000)
         bridge_results=queue.Queue()
         bridge_active=[False]
+        self.archiving=lambda:bridge_active[0] or not bridge_results.empty()
         bridge_seen=set()
         def choose_bridge():
             folder=QFileDialog.getExistingDirectory(self,'Superpasta das empresas',bridge_root.text())
@@ -605,15 +607,6 @@ class Window(QMainWindow):
         def poll_bridge():
             while not bridge_results.empty():
                 message, evidence=bridge_results.get_nowait()
-                if evidence:
-                    token,fingerprint,kind,data,target=evidence
-                    job=jobs.active()
-                    if job and token==job['id'] and job.get('fingerprint')==fingerprint and jobs.lock_path(job).exists():
-                        from bridge_monitor import record_document
-                        try:
-                            record_document(job,kind,target)
-                        except (OSError,sqlite3.Error) as exc:
-                            message='Bridge: PDF salvo, falha ao registrar no monitor — '+type(exc).__name__
                 bridge_status.setText(message); self.record(message)
                 from bridge_monitor import safe_event
                 safe_event('PDF arquivado' if evidence else 'PDF pendente',message)
@@ -634,7 +627,11 @@ class Window(QMainWindow):
                             record=json.loads(p.read_text(encoding='utf-8'))
                             source=record['path']
                             successes=[]; errors=[]
+                            job=jobs.active() if record.get('job') else None
+                            if record.get('job') and (not job or job['id']!=record['job'] or not jobs.lock_path(job).exists()):
+                                raise ValueError('Pacote inativo. Confira os documentos arquivados.')
                             for c in candidates:
+                                if job and c['fingerprint']!=job.get('fingerprint'):continue
                                 try:
                                     kind,data,target=archive(source,c,root,folders)
                                     successes.append((target,c['fingerprint'],kind,data))
@@ -642,7 +639,13 @@ class Window(QMainWindow):
                                 except ValueError as exc:errors.append(str(exc)); continue
                             if successes:
                                 target,fingerprint,kind,data=successes[0]
-                                p.unlink(); bridge_results.put(('Bridge: arquivado '+str(target),(record.get('job'),fingerprint,kind,data,target)))
+                                if job:
+                                    journal.record_document(job,kind,target)
+                                p.unlink()
+                                bridge_results.put(('Bridge: arquivado '+str(target),True))
+                                if job:
+                                    from bridge_archive import cleanup_snapshot
+                                    cleanup_snapshot(source,target,job['id'],kind,p.stem)
                             else:
                                 bridge_seen.add(p); bridge_results.put(('Bridge: pendente — '+' | '.join(dict.fromkeys(errors)),None))
                         except Exception as exc:
@@ -751,7 +754,7 @@ class Window(QMainWindow):
         for row,(report,_) in enumerate(self.das_rows):
             if journal.key_for(report) in selected and not self.das_table.isRowHidden(row):
                 model=self.das_table.selectionModel()
-                model.select(self.das_table.model().index(row,0),model.SelectionFlag.Select|model.SelectionFlag.Rows)
+                model.select(self.das_table.model().index(row,0),QItemSelectionModel.SelectionFlag.Select|QItemSelectionModel.SelectionFlag.Rows)
         self.update_das_totals()
 
     def change_das(self):
@@ -800,6 +803,7 @@ class Window(QMainWindow):
         if not rebuilding and match and period:
             for i,(old,_) in enumerate(self.das_rows):
                 if re.search(r'^CNPJ: '+match[1]+r'$',old,re.M) and re.search(r'^Competência: '+re.escape(period[1])+r'$',old,re.M):
+                    self.das_override.pop(old.split('\nPendência: ',1)[0],None)
                     self.das_rows.pop(i);self.das_table.removeRow(i);break
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
         keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
@@ -964,7 +968,8 @@ class Window(QMainWindow):
                 self.das_queue.put(('done',))
         threading.Thread(target=worker,daemon=True).start()
     def poll_das(self):
-        while not self.das_queue.empty():
+        for _ in range(25):
+            if self.das_queue.empty():break
             item=self.das_queue.get_nowait()
             if item[0]=='report':
                 self.das_output.appendPlainText(item[1]+'\n'); self.add_das_row(item[1],item[3] if len(item)>3 else item[1].split(':')[0]); self.das_progress.setValue(item[2]); self.record('Conferência DAS: relatório processado')
@@ -1221,7 +1226,7 @@ class Window(QMainWindow):
         if answer==QMessageBox.StandardButton.Yes:
             try:
                 import bridge_job,update_runner
-                if self.busy or bridge_job.active() or self.lot_pending() or not self.das_button.isEnabled():
+                if self.busy or self.archiving() or bridge_job.active() or self.lot_pending() or not self.das_button.isEnabled():
                     QMessageBox.warning(self,'Atualização','Finalize o lote ou a consulta antes de instalar.');return
                 backup_settings(self.base)
                 update_runner.launch(path,tag,self.base,digest)
@@ -1411,7 +1416,7 @@ class Window(QMainWindow):
             cfg.update(self.batch_cfg)
         else:
             cfg.update(month=self.batch_month.currentText(),year=str(self.batch_year.value()),format='XML' if self.batch_operation.currentIndex()==1 else 'CONSULTA')
-            self.batch_results.clear(); self.batch_table.setRowCount(0); self.batch_cfg={k:cfg[k] for k in ('month','year','env','format','out')}
+            self.batch_indices.clear(); self.batch_results.clear(); self.batch_table.setRowCount(0); self.batch_cfg={k:cfg[k] for k in ('month','year','env','format','out')}
         if cfg['format']=='XML':
             try:
                 if cfg['env']!='Produção':raise ValueError('Exportação de testes desabilitada.')
@@ -1430,8 +1435,11 @@ class Window(QMainWindow):
             self.q.put(('batch_done',pending))
         threading.Thread(target=worker,daemon=True).start()
     def batch_update(self,cnpj,status,result,done):
-        row=next((i for i in range(self.batch_table.rowCount()) if self.batch_table.item(i,0).text()==cnpj),-1)
-        if row<0:row=self.batch_table.rowCount(); self.batch_table.insertRow(row)
+        row=self.batch_indices.get(cnpj)
+        if row is None:
+            row=self.batch_table.rowCount()
+            self.batch_table.insertRow(row)
+            self.batch_indices[cnpj]=row
         if result:self.batch_results[cnpj]=result
         else:self.batch_results.pop(cnpj,None)
         vals=[cnpj,(result['company'] or 'Razão social indisponível') if result else 'Aguardando identificação',status,str(len(result['rows'])) if result else '—',str(result['imported']) if result else '—',money(result['totals']['NORMAL']) if result else '—']
@@ -1558,7 +1566,9 @@ class Window(QMainWindow):
         try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size,channel=self.update_channel.currentText(),density=self.density.currentText())),encoding='utf-8')
         except OSError:pass
     def closeEvent(self,e):
-        if self.busy:QMessageBox.information(self,'Consulta','Aguarde o término da consulta.'); e.ignore()
+        if self.busy or self.archiving() or not self.das_button.isEnabled():
+            QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')
+            e.ignore()
         else:e.accept()
 if __name__=='__main__':
     app=QApplication(sys.argv); app.setStyle('Fusion')

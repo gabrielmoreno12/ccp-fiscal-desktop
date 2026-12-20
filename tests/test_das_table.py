@@ -67,6 +67,13 @@ class DasTableTests(unittest.TestCase):
                 self.assertEqual([t.item(i,7).text() for i in range(3)],['Divergência','Pendente','Pendente'])
                 for i,(report,status) in enumerate(w.das_rows):
                     self.assertEqual(tuple(t.item(i,0).data(DAS_RECORD)),(report,status))
+                w.add_das_row('CNPJ: 12345678000199\nCompetência: 11/2026\nReceita Domínio: 100','Perfil fictício')
+                t.selectRow(next(i for i,(r,_) in enumerate(w.das_rows) if '12345678000199' in r))
+                with patch.object(w,'refresh_das_table',wraps=w.refresh_das_table) as refreshed:
+                    w.reclassify_das_tests(False)
+                    refreshed.assert_called_once()
+                self.assertEqual({t.item(i.row(),0).text() for i in t.selectedIndexes()},{'Perfil fictício'})
+                t.clearSelection()
                 # Enough records to test pixel-based vertical synchronization.
                 for i in range(30):add(f'Empresa {i:02d}',str(200+i),'0')
                 qt.processEvents()

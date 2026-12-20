@@ -17,12 +17,12 @@ class Control:
         self.ready.set(); return False
     def cancel(self):self.stop.set(); self.ready.set()
 def parse_companies(text):
-    out=[]
+    out=[]; seen=set()
     for line in text.splitlines():
         if not line.strip():continue
         c=re.sub(r'\D','',line)
         if not valid_cnpj(c):raise ValueError('CNPJ inválido na lista. Use um CNPJ por linha.')
-        if c not in out:out.append(c)
+        if c not in seen:seen.add(c);out.append(c)
     return out
 
 def execute(cfg,companies,control,emit,run):

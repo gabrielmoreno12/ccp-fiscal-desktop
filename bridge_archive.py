@@ -83,3 +83,21 @@ def recover_documents(c,root,folders):
     job=dict(id=token,cnpj=c['cnpj'],period=c['period'],das=str(c['das']),companyName=name)
     for kind,path in found.items():record_document(job,kind,path)
     return True
+
+def cleanup_snapshot(source,target,token,kind,entry):
+    """Delete only this inbox item's private, already archived snapshot."""
+    from bridge_control import root
+    source,target=Path(source),Path(target)
+    folder=root().parent/'bridge-staging'
+    if kind not in ('receipt','guide') or not all(re.fullmatch('[a-f0-9]{32}',v) for v in (token,entry)):
+        return False
+    if source!=folder/f'{token}-{kind}-{entry}.pdf' or folder.is_symlink() or source.is_symlink() or target.is_symlink():
+        return False
+    try:
+        if source.samefile(target) or source.stat().st_size!=target.stat().st_size:return False
+        with source.open('rb') as a,target.open('rb') as b:
+            if hashlib.file_digest(a,'sha256').digest()!=hashlib.file_digest(b,'sha256').digest():return False
+        source.unlink()
+        return True
+    except OSError:
+        return False
