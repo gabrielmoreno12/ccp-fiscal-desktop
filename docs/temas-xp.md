@@ -1,19 +1,22 @@
-# Temas do CCP Fiscal Desktop
+# Interface XP do CCP Fiscal Desktop e do Bridge
 
-Disponíveis a partir da versão v0.99-beta.2, no canal Beta.
+O Desktop 0.99 Beta 3 e o Bridge 0.11.0 oferecem dois temas. A lua alterna para **Retro Black** e o sol para **Luna Blue**. Os ícones ficam no canto superior direito.
 
-Acesse **Sistema → Configurações → Aparência → Tema**. Escolha **Windows XP – Retro Black** ou **Windows XP – Luna Blue**. O aplicativo grava a escolha neste computador e mantém as opções **Claro** e **Escuro**.
+- No Desktop, escolha o tema em **Sistema → Configurações → Aparência**. A opção antiga Claro passa para Luna Blue e Escuro passa para Retro Black.
+- No monitor do Bridge, use **Configurações → Aparência e interface**. A preferência vale também para o pop-up no mesmo perfil do Chrome. O Desktop e o Chrome salvam suas preferências separadamente.
 
-Nos temas XP, a barra superior permite trocar o tema e a densidade. O botão **Painel** recolhe ou expande o menu lateral. Clique no título de uma categoria para ocultar os atalhos desse grupo. Para encontrar uma tela, use **Ctrl + K**. Para ajustar o tamanho da fonte, use **Ctrl + roda do mouse**. **Ctrl + 0** restaura 10 pontos.
+## Teclado
 
-Em **Consulta em lote**, os CNPJs e os registros ficam lado a lado. A barra verde indica a proporção de empresas já processadas, inclusive as que exigem revisão. Confira a coluna **Situação** para identificar as pendências e falhas. A troca de aparência preserva a fila.
+**Ctrl + Tab** avança na ordem do menu lateral e **Ctrl + Shift + Tab** volta. Se o navegador usar esses atalhos para suas próprias abas, use **Alt + ↓** ou **Alt + ↑** no monitor do Bridge.
 
-As capturas abaixo mostram o aplicativo em um perfil de teste com dados fictícios. O Windows controla a moldura externa e os botões da janela.
+No Desktop, **Painel** recolhe o menu, **Ctrl + K** busca uma tela, **Ctrl + roda do mouse** ajusta a fonte e **Ctrl + 0** restaura 10 pontos.
 
-## Windows XP – Retro Black
+## Seleção de empresas
 
-![Consulta em lote em grafite com títulos azuis e console preto](xp-retro-black.png)
+Use **Ctrl + clique** para incluir ou retirar uma linha e **Shift + clique** para marcar um intervalo. **Selecionar todas** considera apenas os registros visíveis. As linhas ocultas pelo filtro saem da seleção. Confira a contagem e os totais antes de aplicar uma ação.
 
-## Windows XP – Luna Blue
+No monitor do Bridge, abra **Detalhes** com uma empresa selecionada ou dê um duplo clique na linha. Para abrir um documento arquivado, use **Abrir PDF**. A seleção múltipla soma o DAS dos registros marcados e mantém a edição de etiquetas individual.
 
-![Consulta em lote com barra azul, painéis claros e botões em relevo](xp-luna-blue.png)
+## Progresso e conferência
+
+As barras verdes indicam a fração processada quando o total é conhecido. Os blocos em movimento indicam uma operação sem total definido. Confira a situação de cada registro para identificar as pendências. Em Luna Blue, as divergências aparecem em vermelho com texto branco no Fechamento mensal e na Conferência de DAS.
