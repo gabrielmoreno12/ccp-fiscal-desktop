@@ -43,6 +43,8 @@ A auditoria de dependências é separada. A instalação requer acesso às orige
 
 Interromper a liberação em caso de valor fiscal incorreto, envio repetido ou indevido, perda de dados, mistura de empresas ou competências, exposição de credenciais, atualização sem reinício confirmado ou qualquer outra falha crítica. Corrigir e repetir o cenário e a suíte. A aprovação dos testes locais por si só não autoriza a publicação da v1.0.
 
-## Correção incluída
+## Correções incluídas
 
 A fila permitia gravar duas vezes a mesma conclusão ou registrar uma empresa alheia ao lote. Na reinicialização, a leitura rejeitava o arquivo e a retomada ficava comprometida. A gravação agora valida a empresa antes de mudar a fila. A regressão confere os bytes do arquivo anterior e a única pendência após a releitura. Filas já danificadas precisam ser avaliadas separadamente.
+
+Na primeira execução da suíte no Windows, uma janela fechada ainda chamou a sincronização de situações durante outro teste. O Qt registrou uma exceção fora do controle do teste. O fechamento aceito agora encerra os temporizadores da janela, inclusive o avanço adiado do lote. O fechamento recusado mantém a sincronização ativa. O teste da simulação também exige explicitamente zero chamadas ao banco.

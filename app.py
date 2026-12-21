@@ -546,7 +546,7 @@ class Window(QMainWindow):
                     summary.setText(job['cnpj']+' | '+job['period']+' — Guia e recibo arquivados.')
                     if advance:
                         if queue_ids:
-                            QTimer.singleShot(500,lambda:run_next() if queue_ids else None)
+                            self.next_company_timer.start(500)
                         else:
                             summary.setText('Há tentativas para conferir no e-CAC.' if saved[0] else 'Lote concluído. Guias e recibos arquivados.')
                 elif batch_current[0]==job['id'] and stage in ('blocked','existing','identity','payroll','divergent','unknown','cancelled'):
@@ -657,6 +657,9 @@ class Window(QMainWindow):
                     queue_ids.clear();batch_current[0]=None
                     load_checkpoint()
                     summary.setText('Lote interrompido — '+str(exc));return
+        self.next_company_timer=QTimer(self)
+        self.next_company_timer.setSingleShot(True)
+        self.next_company_timer.timeout.connect(run_next)
         def start_batch():
             if jobs.active() or queue_ids or batch_current[0]:return
             # Production eligibility is enforced for every item, including in test mode.
@@ -707,6 +710,7 @@ class Window(QMainWindow):
         resume.clicked.connect(resume_lot)
         discard.clicked.connect(drop_lot)
         def stop_job():
+            self.next_company_timer.stop()
             queue_ids.clear();batch_current[0]=None
             jobs.cancel()
             load_checkpoint()
@@ -1874,9 +1878,13 @@ class Window(QMainWindow):
             QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')
             e.ignore()
         else:
+            # close() can leave the window alive until Qt processes deferred deletion.
+            # Stop polling and pending batch advances before releasing the profile.
+            QApplication.instance().removeEventFilter(self)
+            self.slide.stop()
+            for timer in self.findChildren(QTimer):
+                timer.stop()
             self.homologacao.shutdown()
-            self.daily_timer.stop()
-            self.startup_update_timer.stop()
             e.accept()
 if __name__=='__main__':
     app=QApplication(sys.argv); app.setStyle('Fusion')

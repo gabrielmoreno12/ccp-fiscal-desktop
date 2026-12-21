@@ -233,6 +233,36 @@ class ClosingTests(unittest.TestCase):
             qt.processEvents()
             check.assert_not_called()
 
+    def test_close_only_stops_monitor_and_batch_on_accept(self):
+        from PySide6.QtWidgets import QApplication,QMessageBox
+        from PySide6.QtTest import QTest
+        from app import Window
+        qt=QApplication.instance() or QApplication([])
+        with patch.object(Window,'check_updates'),patch.object(QMessageBox,'information'):
+            w=Window()
+            try:
+                w.show()
+                w.busy=True
+                self.assertFalse(w.close())
+                self.assertTrue(w.sync_timer.isActive())
+                self.assertTrue(w.bridge_timer.isActive())
+                w.busy=False
+                w.next_company_timer.start(20)
+                w.sync_timer.start(20)
+                self.assertTrue(w.close())
+                for t in (w.timer,w.pilot_timer,w.next_company_timer,w.bridge_timer,w.sync_timer,
+                          w.das_timer,w.daily_timer,w.refresh_timer,w.results_timer,w.startup_update_timer):
+                    self.assertFalse(t.isActive())
+                with patch('bridge_monitor.annotations') as sync, patch('bridge_job.active') as active:
+                    QTest.qWait(80)
+                    sync.assert_not_called()
+                    active.assert_not_called()
+            finally:
+                w.busy=False
+                w.close()
+                w.deleteLater()
+                qt.processEvents()
+
     def test_desktop_restart_rechecks_saved_queue(self):
         from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton
         from app import Window
@@ -254,10 +284,8 @@ class ClosingTests(unittest.TestCase):
             self.assertTrue(btn.isEnabled(),title)
             btn.click()
         def close_window(w):
-            w.pilot_timer.stop()
-            w.bridge_timer.stop()
-            w.sync_timer.stop()
-            w.close()
+            self.assertTrue(w.close())
+            self.assertFalse(any(t.isActive() for t in (w.pilot_timer,w.bridge_timer,w.sync_timer)))
             w.deleteLater()
             qt.processEvents()
         ids=[str(i).zfill(14) for i in range(1000,2000) if valid_cnpj(str(i).zfill(14))][:2]
