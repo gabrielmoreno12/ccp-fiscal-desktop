@@ -116,6 +116,12 @@ class ArchiveTests(unittest.TestCase):
         report_pdf(target,panel.scope_rows()*60)
         reader = PdfReader(target)
         self.assertGreater(len(reader.pages),1)
-        self.assertEqual(sum(p.extract_text().count(CNPJ) for p in reader.pages),60)
+        import pdfplumber
+        with pdfplumber.open(target) as pdf:
+            pages = [p.extract_text() or '' for p in pdf.pages]
+        self.assertEqual(sum(''.join(page.split()).count(CNPJ) for page in pages),60,repr(pages[0][:550]))
+        self.assertEqual(sum(page.count('11/2026') for page in pages),60,repr(pages[0][:550]))
+        self.assertEqual(sum(page.count('504,00') for page in pages),60,repr(pages[0][:550]))
+        self.assertTrue(all('CNPJ' in p.extract_text() for p in reader.pages),repr(reader.pages[0].extract_text()[:500]))
         panel.deleteLater()
         app.processEvents()

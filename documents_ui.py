@@ -31,13 +31,20 @@ def report_pdf(path, rows):
         created = datetime.now().strftime('%d/%m/%Y %H:%M')
         navy, muted = QColor('#193854'), QColor('#475569')
         def text(x, y, w, value, size=9, bold=False, right=False, color=navy):
-            font = QFont('Segoe UI', size)
+            font = QFont('Segoe UI')
+            font.setPixelSize(size * 2)
             font.setBold(bold)
             painter.setFont(font)
             painter.setPen(color)
             align = Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft
-            line = painter.fontMetrics().elidedText(value, Qt.TextElideMode.ElideRight, w-16)
-            painter.drawText(QRect(x+8,y,w-16,42), align | Qt.AlignmentFlag.AlignVCenter, line)
+            if painter.fontMetrics().horizontalAdvance(value) > w-16 and value.isdigit():
+                font.setPixelSize(max(10, (w-16)*font.pixelSize()//painter.fontMetrics().horizontalAdvance(value)))
+                painter.setFont(font)
+            line = value if value.isdigit() else painter.fontMetrics().elidedText(value, Qt.TextElideMode.ElideRight, w-16)
+            if value.isdigit():
+                painter.drawText(x+8, y+27, line)
+            else:
+                painter.drawText(QRect(x+8,y,w-16,42), align | Qt.AlignmentFlag.AlignVCenter, line)
 
         def line(y, values, heading=False):
             x = 0
