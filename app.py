@@ -1917,6 +1917,10 @@ class Window(QMainWindow):
             self.slide.stop()
             for timer in self.findChildren(QTimer):
                 timer.stop()
+            # The history reader uses only SQLite and the queue. Let it close
+            # monitor.sqlite3 before Windows releases this profile on exit.
+            if self.history_reader is not None and self.history_reader.is_alive():
+                self.history_reader.join(timeout=3.5)
             self.homologacao.shutdown()
             e.accept()
 if __name__=='__main__':

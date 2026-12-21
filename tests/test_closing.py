@@ -250,6 +250,8 @@ class ClosingTests(unittest.TestCase):
                 w.next_company_timer.start(20)
                 w.sync_timer.start(20)
                 self.assertTrue(w.close())
+                self.assertIsNotNone(w.history_reader)
+                self.assertFalse(w.history_reader.is_alive())
                 for t in (w.timer,w.pilot_timer,w.next_company_timer,w.bridge_timer,w.sync_timer,
                           w.das_timer,w.daily_timer,w.refresh_timer,w.results_timer,w.startup_update_timer):
                     self.assertFalse(t.isActive())

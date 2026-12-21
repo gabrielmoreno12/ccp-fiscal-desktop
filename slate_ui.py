@@ -197,6 +197,7 @@ def build(w):
     w.xp_bar=xp_ui.Chrome(w)
     w.incoming=SimpleQueue()
     w.reading=False
+    w.history_reader=None
     w.results_timer=QTimer(w)
     w.results_timer.timeout.connect(lambda:consume(w))
     w.refresh_timer=QTimer(w)
@@ -247,7 +248,8 @@ def refresh(w):
     def read():
         try:queue.put((index,journal.events(),None))
         except Exception as e:queue.put((index,[],type(e).__name__))
-    Thread(target=read,daemon=True).start()
+    w.history_reader=Thread(target=read,daemon=True)
+    w.history_reader.start()
     w.results_timer.start(100)
 
 def consume(w):
