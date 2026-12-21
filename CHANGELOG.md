@@ -1,3 +1,12 @@
+# v0.99-beta.4 • Bridge 0.12.0
+
+- Bloqueia resumo com subtotal ambíguo e guia sem competência. Exige o Desktop ativo para transmitir e preserva a reserva depois de uma interrupção.
+- Confirma o encerramento no Desktop, conserva a etapa ao pausar e sincroniza o resultado antes da conclusão. Confira o e-CAC antes de refazer uma tentativa incerta.
+- Valida o conteúdo arquivado, reconcilia a recuperação de PDFs com a tentativa e alerta sobre diferenças de composição da guia. A conferência prévia continua pelo total.
+- Usa uma conexão por PDF e limita as anotações às empresas exibidas. O monitor agrupa tentativas por empresa e competência. O histórico anterior está nos detalhes.
+- A captura de documentos fora de envios é opcional em Configurações. O instalador registra a extensão oficial.
+- Abra o Bridge e confira a versão 0.12.0 antes de iniciar um envio. Se necessário, recarregue a extensão em chrome://extensions. Homologação com dados simulados, sem transmissão real.
+
 # Histórico de versões
 
 ## v0.99 Beta 3 — Desktop e Bridge 0.11.0 (v0.99-beta.3)

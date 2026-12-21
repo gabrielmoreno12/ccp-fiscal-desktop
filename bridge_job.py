@@ -6,6 +6,26 @@ from bridge_control import root, write
 from pgdas_assisted import tax_shares
 from bridge_monitor import safe_event
 
+TERMINAL={'blocked','cancelled','divergent','identity','unknown','complete','existing','payroll'}
+
+def heartbeat(job):
+    path=root()/('live-'+job['id'])
+    path.touch()
+
+def desktop_ready(job):
+    if not job.get('desktopRequired'):return True
+    try:return 0 <= time.time()-(root()/('live-'+job['id'])).stat().st_mtime < 12
+    except OSError:return False
+
+def publish(job):
+    # Serialize the final check and publication, including competing Desktop processes.
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(root()/'publisher.sqlite3',timeout=3)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if active():raise ValueError('Já existe um envio em andamento')
+        write(root()/'job.json',job)
+
 def create(c,regime):
     shares=tax_shares(c)
     if c['annex']!='III' or c['retained']!=0 or not shares or regime!='competencia':
@@ -14,7 +34,7 @@ def create(c,regime):
         raise ValueError('Identidade ou competência inválida')
     if active():raise ValueError('Já existe pacote ativo; encerre antes de criar outro')
     job={'id':uuid.uuid4().hex,'cnpj':c['cnpj'],'period':c['period'],'regime':regime,'regime_verified':False,'annex':'III','revenue':str(c['revenue']),'das':str(c['das']),'shares':{k:str(v[1]) for k,v in shares.items()},'expires':time.time()+900,'mode':'pilot'}
-    write(root()/'job.json',job)
+    publish(job)
     safe_event('Pacote criado',job['cnpj']+' | '+job['period'],job['id'])
     return job
 
@@ -31,9 +51,21 @@ def active():
 def cancel():
     j=active()
     (root()/'job.json').unlink(missing_ok=True)
+    if j:
+        (root()/('live-'+j['id'])).unlink(missing_ok=True)
+        for kind in ('receipt','guide'):
+            try:(root().parent/'bridge-staging'/(j['id']+'-'+kind+'.pdf')).unlink(missing_ok=True)
+            except OSError:pass
     if j:safe_event('Pacote encerrado','Encerrado no Desktop',j['id'])
 
 def progress(token,stage,total=None):
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(root()/'publisher.sqlite3',timeout=3)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        return _progress(token,stage,total)
+
+def _progress(token,stage,total):
     j=active()
     if not j or token!=j['id']:return False
     if j['mode'] in ('pgdas-v2','documents-only'):
@@ -44,6 +76,11 @@ def progress(token,stage,total=None):
     elif stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
     if not isinstance(total,str) or not re.fullmatch(r'[0-9]{1,15}\.[0-9]{2}',total):total=None
     previous=status(token)
+    if previous and previous.get('stage') in TERMINAL:
+        return previous['stage']==stage
+    if stage=='complete' and j.get('originalId'):
+        from bridge_monitor import reconcile_recovery
+        reconcile_recovery(j)
     if not previous or previous.get('stage')!=stage:safe_event(stage,j['cnpj']+' | '+j['period']+(' | DAS e-CAC '+total if total else ''),token)
     write(root()/'job-status.json',{'id':token,'stage':stage,'time':time.time(),'total':total})
     return True
@@ -99,7 +136,7 @@ def eligible(report, test_mode=False):
         raise ValueError('Envio já registrado ou aguardando confirmação')
     return c
 
-def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, before_publish=None):
+def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, before_publish=None, desktop_required=False):
     c = eligible(report, test_mode=test_mode)
     if active():
         raise ValueError('Já existe um envio em andamento')
@@ -121,34 +158,43 @@ def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, 
                regime='competencia', annex='III', factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])
+    if desktop_required:
+        job['desktopRequired']=True
+        heartbeat(job)
     if before_publish is not None:
         before_publish(job)
-    write(root()/'job.json',job)
+    publish(job)
     safe_event('Envio solicitado',job['cnpj']+' | '+job['period'],job['id'])
     return job
 
 def reserve(token, total):
     """One durable attempt per CNPJ/period, even after a crash or an expired job."""
     job=active()
-    if not job or job['mode']!='pgdas-v2' or token!=job['id'] or total!=job['das']:
+    if not job or not desktop_ready(job) or job['mode']!='pgdas-v2' or token!=job['id'] or total!=job['das']:
         return False
     last=status(token) or {}
     if last.get('stage')!='summary' or last.get('total')!=total:
         return False
     try:
         with lock_path(job).open('x',encoding='utf-8') as f:
-            json.dump({'id':token,'das':total,'time':time.time()},f)
+            json.dump({'id':token,'das':total,'time':time.time(),'fingerprint':job['fingerprint']},f)
     except FileExistsError:
         return False
     return progress(token,'submitting')
 
-def documents_only(c,name):
+def documents_only(c,name,*,desktop_required=False):
     if active():raise ValueError('Existe um pacote ativo')
     lock=json.loads(lock_path(c).read_text(encoding='utf-8'))
     if lock.get('das')!=format(c['das'],'.2f'):raise ValueError('DAS diferente da tentativa anterior')
-    job=dict(id=uuid.uuid4().hex,mode='documents-only',cnpj=c['cnpj'],period=c['period'],
+    if not re.fullmatch('[a-f0-9]{32}',lock.get('id','')) or lock.get('fingerprint',c['fingerprint'])!=c['fingerprint']:
+        raise ValueError('Relatório diferente da tentativa original')
+    job=dict(id=uuid.uuid4().hex,originalId=lock['id'],mode='documents-only',cnpj=c['cnpj'],period=c['period'],
              companyName=name,regime='competencia',annex='III',factor=False,allowRectification=False,
              revenue=format(c['revenue'],'.2f'),das=lock['das'],expires=time.time()+900,fingerprint=c['fingerprint'])
-    write(root()/'job.json',job)
+    if desktop_required:
+        job['desktopRequired']=True
+        heartbeat(job)
+    publish(job)
     safe_event('Somente documentos',c['cnpj']+' | '+c['period'],job['id'])
+    return job
 

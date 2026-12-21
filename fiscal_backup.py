@@ -195,7 +195,10 @@ def merge_db(base,path,name):
         if name==MONITOR:initialize(db)
         with db:
             db.execute('BEGIN IMMEDIATE')
-            for table in TABLES[name]:
+            tables=TABLES[name]
+            if name==MONITOR and src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='validated_pdf'").fetchone():
+                tables+=('validated_pdf',)
+            for table in tables:
                 fields=[x[1] for x in db.execute(f'PRAGMA table_info({table})')]
                 if not fields or not all(re.fullmatch('[a-z_]+',x) for x in fields):raise ValueError('Tabela inválida')
                 cols=','.join(fields)

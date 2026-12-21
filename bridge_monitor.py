@@ -1,5 +1,5 @@
 """Local monitoring journal; no portal commands."""
-import os, sqlite3, time, json
+import os, sqlite3, time, json, hashlib
 from pathlib import Path
 from contextlib import closing
 from bridge_control import root
@@ -26,12 +26,21 @@ def initialize(db):
     db.execute('CREATE TABLE IF NOT EXISTS stats_das (key TEXT PRIMARY KEY, revenue TEXT, declared TEXT, stamp REAL)')
     db.execute('CREATE TABLE IF NOT EXISTS stats_xml (key TEXT PRIMARY KEY, exported INTEGER)')
     db.execute('CREATE TABLE IF NOT EXISTS stats_nfse (key TEXT PRIMARY KEY, name TEXT, normal TEXT, issued INTEGER, valid INTEGER, cancelled INTEGER, retained INTEGER, stamp REAL)')
+    db.execute('CREATE TABLE IF NOT EXISTS validated_pdf (job TEXT,kind TEXT,digest TEXT,PRIMARY KEY(job,kind))')
     db.commit()
     return db
 
-def annotations():
+def annotations(keys=None):
     with closing(connect()) as db:
-        return {job:dict(label=label,state=state) for job,label,state in db.execute('SELECT job,label,state FROM annotations')}
+        sql='SELECT job,label,state FROM annotations'
+        if keys is None:rows=db.execute(sql)
+        else:
+            ids=list(keys)
+            rows=[]
+            for start in range(0,len(ids),500):
+                batch=ids[start:start+500]
+                rows.extend(db.execute(sql+' WHERE job IN ('+','.join('?' for _ in batch)+')',batch))
+        return {job:dict(label=label,state=state) for job,label,state in rows}
 
 def annotate(job,label,state):
     import re
@@ -44,14 +53,25 @@ def annotate(job,label,state):
         else:
             db.execute('INSERT OR REPLACE INTO annotations VALUES (?,?,?)',(job,str(label)[:120],state))
 
-def record_document(job,kind,path):
-    record_documents(job,{kind:path})
+def digest(path):
+    try:
+        if not accessible(path):return None
+        with Path(path).open('rb') as src:
+            return hashlib.file_digest(src,'sha256').hexdigest()
+    except OSError:return None
 
-def record_documents(job,files):
+def record_document(job,kind,path,expected=None):
+    record_documents(job,{kind:path},expected={kind:expected} if expected else None)
+
+def record_documents(job,files,expected=None):
     """Commit a recovered pair together so a failed write cannot mix revisions."""
     if not files or not set(files)<={'receipt','guide'}:raise ValueError('Tipo inválido')
     stamp=time.time()
+    digests={kind:digest(path) for kind,path in files.items()}
+    if expected and (not all(digests.values()) or digests!=expected):raise ValueError('PDF modificado após validação')
     with closing(connect()) as db, db:
+        db.executemany('INSERT OR REPLACE INTO validated_pdf VALUES(?,?,?)',
+                       [(job['id'],k,v) for k,v in digests.items()])
         db.executemany('INSERT OR REPLACE INTO documents (job,kind,cnpj,period,das,path,stamp,company) VALUES (?,?,?,?,?,?,?,?)',
                        [(job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),stamp,job.get('companyName',''))
                         for kind,path in files.items()])
@@ -60,7 +80,24 @@ def archived_kinds(job):
     with closing(connect()) as db:
         rows=db.execute('SELECT kind,path FROM documents WHERE job=? AND cnpj=? AND period=? AND das=?',
                         (job['id'],job['cnpj'],job['period'],job['das'])).fetchall()
-    return inspect_pair(dict(rows), header=True)[0]
+        saved=dict(db.execute('SELECT kind,digest FROM validated_pdf WHERE job=?',(job['id'],)))
+    paths=dict(rows)
+    valid=inspect_pair(paths,header=True)[0]
+    return {k for k in valid if saved.get(k) and digest(paths[k])==saved[k]}
+
+def reconcile_recovery(job):
+    original=job.get('originalId')
+    if not original or archived_kinds(job)!={'receipt','guide'}:return False
+    with closing(connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_lot'").fetchone():return False
+        row=db.execute("SELECT folder FROM pending_lot WHERE phase='review' AND job=? AND cnpj=? AND period=? AND das=? AND fingerprint=?",
+          (original,job['cnpj'],job['period'],job['das'],job['fingerprint'])).fetchone()
+        if not row:return False
+        files=db.execute('SELECT d.path FROM documents d WHERE d.job=?',(job['id'],)).fetchall()
+        if len(files)!=2 or not all(Path(p).resolve().is_relative_to(Path(row[0]).resolve()) for p, in files):return False
+        db.execute("UPDATE pending_lot SET job=? WHERE job=? AND phase='review'",(job['id'],original))
+        return True
 
 
 def document_path(job_id, kind):
@@ -69,28 +106,37 @@ def document_path(job_id, kind):
         return None
     with closing(connect()) as db:
         row = db.execute('SELECT path FROM documents WHERE job=? AND kind=?', (job_id,kind)).fetchone()
-    if row and accessible(row[0], header=True):
+        saved=db.execute('SELECT digest FROM validated_pdf WHERE job=? AND kind=?',(job_id,kind)).fetchone()
+    if row and accessible(row[0], header=True) and (not saved or digest(row[0])==saved[0]):
         return Path(row[0])
     return None
 
 
-def documents():
+def documents(*,header=False):
     with closing(connect()) as db:
         rows=db.execute('''SELECT job,kind,cnpj,period,das,path,stamp,company FROM documents
             WHERE job IN (SELECT job FROM documents GROUP BY job ORDER BY MAX(stamp) DESC,job LIMIT 400)
             ORDER BY stamp DESC,job''').fetchall()
+        ids=list({row[0] for row in rows})
+        checks={(j,k):d for j,k,d in db.execute(
+            'SELECT job,kind,digest FROM validated_pdf WHERE job IN ('+','.join('?' for _ in ids)+')',ids)} if ids else {}
     groups={}
     for job,kind,cnpj,period,das,path,stamp,company in rows:
         entry=groups.setdefault(job,dict(id=job,cnpj=cnpj,companyName=company,period=period,das=das,stamp=stamp,files={}))
-        entry['files'][kind]={'path':path,'available':False}
+        entry['files'][kind]={'path':path,'available':False,'stamp':stamp}
         if (cnpj,period,das) != (entry['cnpj'],entry['period'],entry['das']):
             entry['conflict']=True
     for entry in groups.values():
         if not entry.get('conflict'):
             files=entry['files']
-            valid,_=inspect_pair({k:v['path'] for k,v in files.items()})
+            valid,_=inspect_pair({k:v['path'] for k,v in files.items()},header=header)
             for kind in valid:
-                files[kind]['available']=True
+                file=files[kind]
+                saved=checks.get((entry['id'],kind))
+                try:
+                    changed=Path(file['path']).stat().st_mtime>file['stamp']
+                    file['available']=not saved or not changed or digest(file['path'])==saved
+                except OSError:pass
     return list(groups.values())
 
 def event(stage,detail='',job=''):

@@ -15,9 +15,9 @@ const labels={received:'Recebido',waiting:'Mantenha uma única aba do e-CAC aber
  badge.textContent=!e.checked?'Desativado':stopped?'Inativo':paused?'Pausado':terminal?(current.stage==='complete'?'Concluído':'Verificar'):'Em andamento';
  badge.className='badge '+(running?'b-blue':!e.checked||stopped?'b-gray':paused?'b-yellow':current.stage==='complete'?'b-green':'b-red');
  document.getElementById('activity').hidden=!running;
- document.getElementById('pause').disabled=stopped||v.pilotPaused===current.id;
- document.getElementById('resume').disabled=stopped||v.pilotPaused!==current.id;
- document.getElementById('stop').disabled=stopped;
+ document.getElementById('pause').disabled=!!terminal||stopped||v.pilotPaused===current.id;
+ document.getElementById('resume').disabled=!!terminal||stopped||v.pilotPaused!==current.id;
+ document.getElementById('stop').disabled=!!terminal||stopped;
 }
 e.addEventListener('change',()=>chrome.storage.local.set({enabled:e.checked}));
 document.getElementById('pause').onclick=()=>current&&chrome.storage.local.set({pilotPaused:current.id});

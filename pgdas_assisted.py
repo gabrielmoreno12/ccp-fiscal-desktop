@@ -60,6 +60,7 @@ class History:
         self.path=Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS assisted (cnpj TEXT, period TEXT, fingerprint TEXT, official TEXT, transmitted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(cnpj,period))')
+            db.execute('BEGIN IMMEDIATE')
             columns={row[1] for row in db.execute('PRAGMA table_info(assisted)')}
             if 'shares' not in columns:db.execute("ALTER TABLE assisted ADD COLUMN shares TEXT NOT NULL DEFAULT '{}'")
     def get(self,c):

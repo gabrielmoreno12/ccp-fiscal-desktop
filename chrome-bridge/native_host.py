@@ -5,6 +5,12 @@ import bridge_control
 import bridge_job
 import bridge_monitor
 
+def send(response):
+    data=json.dumps(response).encode('utf-8')
+    if len(data)>1000000:data=b'{"error":"response-too-large"}'
+    sys.stdout.buffer.write(struct.pack('<I',len(data))+data)
+    sys.stdout.buffer.flush()
+
 def handle(msg):
     if isinstance(msg,dict) and msg.get("action")=="installed-version":
         folder=Path(sys.executable).parent/"extension-update"
@@ -14,13 +20,16 @@ def handle(msg):
         import base64, re
         job=bridge_job.active()
         kind=msg.get('kind')
+        if msg['action']=='pdf-abort' and re.fullmatch('[a-f0-9]{32}',msg.get('id','')) and kind in ('receipt','guide'):
+            (bridge_control.root().parent/'bridge-staging'/(msg['id']+'-'+kind+'.pdf')).unlink(missing_ok=True)
+            return {'ok':True}
+        if job and (not bridge_job.desktop_ready(job) or (bridge_job.status(job['id']) or {}).get('stage') in bridge_job.TERMINAL|{'paused'}):
+            raise ValueError('Captura suspensa')
         if not job or msg.get('id')!=job['id'] or not re.fullmatch(r'[a-f0-9]{32}',job['id']) or kind not in ('receipt','guide') or not bridge_job.lock_path(job).exists():
             raise ValueError('Pacote inválido')
         folder=bridge_control.root().parent/'bridge-staging'
         folder.mkdir(parents=True,exist_ok=True)
         path=folder/(job['id']+'-'+kind+'.pdf')
-        if msg['action']=='pdf-abort':
-            path.unlink(missing_ok=True);return {'ok':True}
         if msg['action']=='pdf-chunk':
             chunk=base64.b64decode(msg['data'],validate=True)
             offset=msg['offset']
@@ -49,7 +58,7 @@ def handle(msg):
         import hashlib
         p=Path(msg.get('path',''))
         import re
-        if not p.is_absolute() or not re.fullmatch(r'(?:PGDASD-(?:DAS|RECIBO)-[0-9]+(?: \(\d+\))?|CCP_PGDAS_[a-f0-9]+_(?:DAS|RECIBO))\.pdf',p.name,re.I) or not p.is_file() or p.stat().st_size>30*1024*1024:return {'ok':False}
+        if not p.is_absolute() or not re.fullmatch(r'(?:PGDASD-(?:DAS|RECIBO)-[0-9]+(?: \(\d+\))?|CCP_PGDAS_[a-f0-9]+_(?:DAS|RECIBO)(?: \(\d+\))?)\.pdf',p.name,re.I) or not p.is_file() or p.stat().st_size>30*1024*1024:return {'ok':False}
         kind='receipt' if 'RECIBO' in p.name.upper() else 'guide'
         if p.is_symlink() or msg.get('kind')!=kind:return {'ok':False}
         archived=bridge_monitor.document_path(msg.get('id'),kind)
@@ -64,12 +73,19 @@ def handle(msg):
         os.startfile(str(path))
         return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='reserve':
+        if msg.get('protocol')!=12:return {'ok':False}
         return {'ok':bridge_job.reserve(msg.get('id'),msg.get('total'))}
     if isinstance(msg,dict) and msg.get('action')=='monitor':
         j=bridge_job.active()
-        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':bridge_monitor.documents(),'annotations':bridge_monitor.annotations(),'audits':bridge_monitor.audits()}
+        docs=bridge_monitor.documents(header=True)
+        audits=bridge_monitor.audits()
+        keys={k for d in docs+audits+([j] if j else []) for k in (d['id'],d['cnpj']+'|'+d['period'])}
+        notes=bridge_monitor.annotations(keys)
+        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':docs,'annotations':notes,'audits':audits}
     if isinstance(msg,dict) and msg.get('action')=='job-poll':
         j=bridge_job.active()
+        if j and j.get('desktopRequired') and (msg.get('protocol')!=12 or not bridge_job.desktop_ready(j)):
+            return {'error':'Abra o Desktop e atualize o Bridge para 0.12.0.'}
         docs=sorted(bridge_monitor.archived_kinds(j)) if j else []
         return {'job':j,'docs':docs,'status':bridge_job.status(j['id']) if j else None}
     if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'),msg.get('total'))}
@@ -85,8 +101,13 @@ def handle(msg):
     target=root/(uuid.uuid4().hex+".json")
     job=bridge_job.active()
     record={"path":str(p)}
-    if job and msg.get('id')==job['id'] and bridge_job.lock_path(job).exists():
+    if msg.get('id') is not None:
+        if (not job or job['id']!=msg['id'] or not bridge_job.lock_path(job).exists()
+                or not bridge_job.desktop_ready(job) or (bridge_job.status(job['id']) or {}).get('stage') not in ('confirmed','documents')):
+            return {'ok':False,'message':'Captura interrompida ou pacote inativo'}
         record['job']=job['id']
+    elif job or not msg.get('manual'):
+        return {'ok':False,'message':'Captura manual não autorizada'}
     bridge_control.write(target,record)
     return {"message":"PDF recebido na fila local — validação fiscal pendente"}
 
@@ -113,14 +134,18 @@ def main():
         if not 0<n<=65536:return
         data=sys.stdin.buffer.read(n)
         if len(data)!=n:return
+        msg=None
         try:
             msg=json.loads(data)
             if isinstance(msg,dict) and msg.get('action')=='watch':return watch()
             response=handle(msg)
         except Exception:response={"message":"Documento não recebido: entrada inválida ou falha local"}
-        out=json.dumps(response).encode("utf-8")
-        sys.stdout.buffer.write(struct.pack("<I",len(out))+out)
-        sys.stdout.buffer.flush()
+        if isinstance(msg,dict) and msg.get('action')=='monitor' and msg.get('stream'):
+            # ASCII JSON allows safe chunk boundaries even for surrogate pairs.
+            payload=json.dumps(response,ensure_ascii=True,separators=(',',':'))
+            for index in range(0,len(payload),400000):
+                send(dict(part=payload[index:index+400000],done=index+400000>=len(payload)))
+        else:send(response)
 
 if __name__=="__main__":main()
 

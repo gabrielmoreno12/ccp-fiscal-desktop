@@ -5,9 +5,7 @@ from pgdas_documents import read_text, guide, receipt
 
 from das_scan import company_code
 
-def archive(source,c,root,folders):
-    if c['annex']!='III' or c['retained']!=0:
-        raise ValueError('Fora do escopo')
+def parse_snapshot(source):
     source=Path(source)
     if not source.is_file() or source.stat().st_size>30*1024*1024:
         raise ValueError('PDF indisponível ou muito grande')
@@ -16,12 +14,20 @@ def archive(source,c,root,folders):
     with tempfile.TemporaryDirectory() as tmp:
         snapshot=Path(tmp)/'document.pdf'; snapshot.write_bytes(payload)
         text=read_text(snapshot)
+    return payload,text
+
+def archive(source,c,root,folders,*,parsed=None):
+    if c['annex']!='III' or c['retained']!=0:raise ValueError('Fora do escopo')
+    payload,text=parsed if parsed is not None else parse_snapshot(source)
     if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' in text:
         kind='receipt'; data=receipt(text,c)
         if data['revenue']!=c['revenue'] or data['debt']!=c['das']:raise ValueError('Recibo divergente')
     else:
         kind='guide'; data=guide(text,c)
         if data['principal']!=c['das']:raise ValueError('Guia divergente')
+        from pgdas_assisted import shares_match
+        data['review_shares']=not shares_match(c,data['shares'])
+    data['digest']=hashlib.sha256(payload).hexdigest()
     dest,name=destination(c,root,folders)
     month,year=c['period'].split('/')
     target=dest/(('GUIA DAS ' if kind=='guide' else 'RECIBO PGDAS ')+name+' '+month+'-'+year[-2:]+'.pdf')
@@ -64,7 +70,7 @@ def recover_documents(c,root,folders):
     dest,name=destination(c,root,folders)
     month,year=c['period'].split('/')
     stem=name+' '+month+'-'+year[-2:]
-    found={}
+    found={};digests={}
     for kind,prefix in [('receipt','RECIBO PGDAS '),('guide','GUIA DAS ')]:
         # The counters belong to each type separately. Never infer a pair
         # from matching suffixes, file dates or directory enumeration order.
@@ -77,6 +83,7 @@ def recover_documents(c,root,folders):
             with path.open('rb') as f:
                 if f.read(5)!=b'%PDF-':raise ValueError('PDF inválido')
             try:
+                before=hashlib.sha256(path.read_bytes()).hexdigest()
                 text=read_text(path)
             except Exception as exc:
                 raise ValueError('PDF arquivado ilegível') from exc
@@ -88,6 +95,7 @@ def recover_documents(c,root,folders):
             if kind=='guide' and data['principal']!=c['das']:continue
             if kind in found:raise ValueError('Múltiplas revisões compatíveis. Confira os documentos.')
             found[kind]=path
+            digests[kind]=before
         if kind not in found:raise ValueError('Documento arquivado divergente')
     from bridge_monitor import record_documents
     import bridge_job
@@ -103,7 +111,7 @@ def recover_documents(c,root,folders):
             raise ValueError('Registro de envio incompatível com os documentos')
         token=state['id']
     job=dict(id=token,cnpj=c['cnpj'],period=c['period'],das=format(c['das'],'.2f'),companyName=name)
-    record_documents(job,found)
+    record_documents(job,found,expected=digests)
     return True
 
 def cleanup_snapshot(source,target,token,kind,entry):

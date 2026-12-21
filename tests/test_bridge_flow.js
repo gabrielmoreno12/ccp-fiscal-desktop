@@ -273,7 +273,7 @@ test('Captura de downloads vincula apenas PDF oficial, recente e do pacote atual
   x.stored.downloadItem.startTime=new Date().toISOString();
   x.stored.downloadItem.url='https://example.com/test.pdf';
   await handler({id:3,state:{current:'complete'}});assert.equal(x.downloads.length,1);
-  x.stored.downloadItem.url='https://sinac.cav.receita.fazenda.gov.br/document';
+  x.stored.downloadItem.url='https://sinac.cav.receita.fazenda.gov.br/pgdasd2018.app/Das/Imprimir';
   x.stored.downloadItem.filename='C:/Downloads/document';
   const name=await new Promise(resolve=>x.listeners.filename[0](x.stored.downloadItem,resolve));
   assert.equal(name.filename,'CCP_PGDAS_fixture_DAS.pdf');
@@ -328,4 +328,73 @@ test('Reserva recusada pelo Desktop interrompe a transmissão mesmo quando o val
   assert.ok(!x.clicks.includes('Transmitir'));
   assert.equal(x.events.at(-1),'existing');
   assert.deepEqual(x.docs,[]);
+});
+
+test('Subtotal, rótulo em outra tabela e guia sem período não permitem clique',()=>{
+  const f=fixture();
+  const h=['IRPJ','ISS','Total'],v=['50,00','10,00','60,00'];
+  for(const table of [
+    f.table('Total geral da empresa',h,v,['5,00','5,00','10,00'],['55,00','15,00','70,00']),
+    f.table('Subtotal',h,v)
+  ]){
+    f.page(summary+' Total geral da empresa',['Transmitir'],[],[],[table,f.revenue]);
+    assert.ok(f.step(job,'summary',true).error);
+  }
+  f.page('CNPJ da Matriz 12.345.678/0001-99 Geração de DAS Principal: 60,00',['Gerar DAS']);
+  assert.ok(f.step(job,'guideSummary',true).error);
+  assert.deepEqual(f.clicks,[]);
+});
+test('Pausa antes do primeiro Salvar mantém a fase e retoma sem duplicar',async()=>{
+  const x=runtimeFixture(),rt=x.context.chrome.runtime,send=rt.sendNativeMessage;
+  rt.sendNativeMessage=async(n,m)=>{
+    const response=await send(n,m);
+    if(m.stage==='revenue')x.stored.pilotPaused=x.j.id;
+    return response;
+  };
+  await vm.runInContext('runJob()',x.context);
+  assert.equal(x.stored.pilot.phase,'rpa');assert.equal(x.clicks.length,0);
+  delete x.stored.pilotPaused;rt.sendNativeMessage=send;
+  await vm.runInContext('runJob()',x.context);
+  assert.equal(x.stored.pilot.stage,'complete');
+  assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
+});
+test('Confirmação perdida não conclui localmente nem repete transmissão',async()=>{
+  const x=runtimeFixture(),rt=x.context.chrome.runtime,send=rt.sendNativeMessage;
+  rt.sendNativeMessage=async(n,m)=>m.stage==='complete'?{ok:false}:send(n,m);
+  await assert.rejects(vm.runInContext('runJob()',x.context));
+  assert.notEqual(x.stored.pilot.stage,'complete');
+  rt.sendNativeMessage=send;
+  await vm.runInContext('runJob()',x.context);
+  assert.equal(x.stored.pilot.stage,'complete');
+  assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
+});
+test('Erro local não apaga o estado e pausa impede capturas',async()=>{
+  const x=runtimeFixture();
+  x.context.chrome.runtime.sendNativeMessage=async()=>({message:'erro'});
+  await assert.rejects(vm.runInContext('runJob()',x.context));
+  assert.equal(x.stored.pilot.id,x.j.id);
+  x.stored.pilotPaused=x.j.id;
+  x.stored.pilot.phase='files';x.stored.pilot.actionTime=Date.now()-500;
+  x.stored.downloadItem={url:'https://sinac.cav.receita.fazenda.gov.br/pgdasd2018.app/Recibo',filename:'recibo.pdf',startTime:new Date().toISOString()};
+  let count=0;x.context.chrome.runtime.sendNativeMessage=async()=>{count++};
+  await x.listeners.downloadChanged[0]({id:1,state:{current:'complete'}});
+  delete x.stored.pilotPaused;
+  x.stored.downloadItem.url='https://cav.receita.fazenda.gov.br/comprovante.pdf';
+  await x.listeners.downloadChanged[0]({id:2,state:{current:'complete'}});
+  assert.equal(count,0);
+});
+test('Uma conexão para 1 MiB, blocos íntegros e encerramento',async()=>{
+  const x=runtimeFixture(),chunks=[];let ports=0,closed=0;
+  await new Promise(setImmediate); // Allow the independent Desktop watcher to initialize.
+  const bytes=Buffer.alloc(1024*1024,0x41);bytes.write('%PDF-');
+  x.context.chrome.scripting.executeScript=async()=>[{result:bytes.toString('base64')}];
+  Object.assign(x.context,{setTimeout,clearTimeout});
+  x.context.chrome.runtime.connectNative=()=>{
+    ports++;let cb;
+    return {onMessage:{addListener(f){cb=f}},onDisconnect:{addListener(){}},disconnect(){closed++},
+      postMessage(m){if(m.action==='pdf-chunk')chunks.push(Buffer.from(m.data,'base64'));cb({ok:true})}};
+  };
+  await vm.runInContext("capturePdf(1,'frame','local','guide','fixture')",x.context);
+  assert.equal(ports,1);assert.equal(closed,1);assert.equal(chunks.length,43);
+  assert.deepEqual(Buffer.concat(chunks),bytes);
 });

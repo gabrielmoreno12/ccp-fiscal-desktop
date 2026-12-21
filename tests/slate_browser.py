@@ -17,7 +17,7 @@ with sync_playwright() as p:
     window.calls=[];
     chrome.storage={local:{get:async()=>prefs,set:async v=>Object.assign(prefs,v),remove:async k=>delete prefs[k]},onChanged:{addListener(){}}};
     chrome.tabs={onUpdated:{addListener(){}}};chrome.downloads={onChanged:{addListener(){}}};
-    chrome.runtime={getManifest:()=>({version:'0.11.0'}),sendNativeMessage:async(_,msg)=>{
+    chrome.runtime={getManifest:()=>({version:'0.12.0'}),sendNativeMessage:async(_,msg)=>{
         calls.push(msg.action);
         if(msg.action!=='monitor')return {ok:true};
         if(window.offline)throw Error('Teste offline');

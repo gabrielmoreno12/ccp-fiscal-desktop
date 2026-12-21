@@ -4,7 +4,17 @@ const revenueOrigin=s=>{try {
 }catch{return false;}};
 const fiscalPdf=item=>item&&[item.url,item.finalUrl,item.referrer].some(revenueOrigin)&&
   (/\.pdf$/i.test(item.filename)||/^application\/pdf(?:;|$)/i.test(item.mime||''));
-const downloadFor=(p,item)=>p&&['downloadGuide','files'].includes(p.phase)&&!stopped.has(p.stage)&&
+const officialDocument=(item,phase)=>{
+  const url=item.finalUrl||item.url;
+  if(!revenueOrigin(url))return false;
+  const path=new URL(url).pathname;
+  const name=item.filename.split(/[\\/]/).pop();
+  const type=phase==='files'?'RECIBO':'DAS';
+  return (/^PGDASD-(DAS|RECIBO)-\d+(?: \(\d+\))?\.pdf$/i.exec(name)?.[1]?.toUpperCase()===type)||
+    (/pgdasd2018/i.test(path)&&!/pagar|pagamento|pix|transmitir/i.test(path)&&
+     (phase==='files'?/recibo/i:/imprimirdas|visualizardas|\/das\/(imprimir|visualizar)/i).test(path));
+};
+const downloadFor=(p,item)=>p&&p.stage!=='paused'&&officialDocument(item,p.phase)&&['downloadGuide','files'].includes(p.phase)&&!stopped.has(p.stage)&&
   Number.isFinite(Date.parse(item.startTime))&&Date.parse(item.startTime)>=p.actionTime&&
   Date.parse(item.startTime)<p.expires*1000;
 // Some responses provide a PDF MIME type without a .pdf suffix. Preserve
@@ -12,33 +22,42 @@ const downloadFor=(p,item)=>p&&['downloadGuide','files'].includes(p.phase)&&!sto
 // validate and name the final document from its contents.
 chrome.downloads.onDeterminingFilename.addListener((item,suggest)=>{
   if(!fiscalPdf(item)||/\.pdf$/i.test(item.filename)){suggest();return;}
-  chrome.storage.local.get(['enabled','pilot','pilotCancelled']).then(({enabled=true,pilot,pilotCancelled})=>{
-    if(enabled&&downloadFor(pilot,item)&&pilot.id!==pilotCancelled)
+  chrome.storage.local.get(['enabled','pilot','pilotCancelled','pilotPaused','manualCapture']).then(({enabled=true,pilot,pilotCancelled,pilotPaused,manualCapture})=>{
+    if(enabled&&downloadFor(pilot,item)&&pilot.id!==pilotCancelled&&pilot.id!==pilotPaused)
       suggest({filename:'CCP_PGDAS_'+pilot.id+'_'+(pilot.phase==='downloadGuide'?'DAS':'RECIBO')+'.pdf',conflictAction:'uniquify'});
     else suggest();
   }).catch(()=>suggest());
   return true;
 });
+let tracking=Promise.resolve();
+function serializeTracking(fn){
+  const task=tracking.then(fn);
+  tracking=task.catch(()=>{});
+  return task;
+}
 chrome.downloads.onChanged.addListener(async delta => {
   if(delta.state?.current !== 'complete') return;
   const [item] = await chrome.downloads.search({id:delta.id});
   if(!item || !/\.pdf$/i.test(item.filename)) return;
   if(!fiscalPdf(item))return;
-  const {enabled=true,pilot,pilotCancelled}=await chrome.storage.local.get(['enabled','pilot','pilotCancelled']); if(!enabled)return;
+  const {enabled=true,pilot,pilotCancelled,pilotPaused,manualCapture}=await chrome.storage.local.get(['enabled','pilot','pilotCancelled','pilotPaused','manualCapture']); if(!enabled)return;
   // Do not link downloads from a previous company or an abandoned attempt
   // to a new job. Manual capture remains available with no active job.
-  const id=downloadFor(pilot,item)&&pilot.id!==pilotCancelled?pilot.id:null;
+  const id=downloadFor(pilot,item)&&pilot.id!==pilotCancelled&&pilot.id!==pilotPaused?pilot.id:null;
   if(pilot&&!id)return;
+  if(!pilot&&(!manualCapture||!['files','downloadGuide'].some(phase=>officialDocument(item,phase))))return;
   if(id){
     const name=item.filename.split(/[\\/]/).pop();
     const kind=/(?:-|_)RECIBO\b/i.test(name)?'receipt':/(?:-|_)DAS\b/i.test(name)?'guide':null;
     if(kind){
+      await serializeTracking(async()=>{
       const {trackedDownloads={}}=await chrome.storage.local.get('trackedDownloads');
-      trackedDownloads[delta.id]={id,kind};
+      trackedDownloads[delta.id]={id,kind,added:Date.now()};
       await chrome.storage.local.set({trackedDownloads});
+      });
     }
   }
-  chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'download',id,path:item.filename},async response=>{
+  chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'download',id,manual:!id,path:item.filename},async response=>{
     const error=chrome.runtime.lastError?.message;
     await chrome.storage.local.set({status:error||response?.message||'Sem resposta do componente local'});
   });
@@ -49,14 +68,12 @@ chrome.downloads.onChanged.addListener(async delta => {
 async function cleanArchivedDownloads(){
   const {trackedDownloads={}}=await chrome.storage.local.get('trackedDownloads');
   if(!Object.keys(trackedDownloads).length)return;
-  const monitor=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'monitor'});
-  if(!Array.isArray(monitor?.documents))return;
   for(const [downloadId,entry] of Object.entries(trackedDownloads)){
-    const doc=monitor.documents.find(d=>d.id===entry.id)?.files?.[entry.kind];
-    if(!doc?.available)continue;
     try{
+      entry.added??=Date.now();
+      if(Date.now()-entry.added>86400000){delete trackedDownloads[downloadId];continue;}
       const [item]=await chrome.downloads.search({id:Number(downloadId)});
-      if(item && item.filename!==doc.path){
+      if(item && item.exists!==false){
         const verified=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'verify-copy',path:item.filename,id:entry.id,kind:entry.kind});
         if(!verified?.ok)continue;
         await chrome.downloads.removeFile(Number(downloadId));
@@ -68,7 +85,7 @@ async function cleanArchivedDownloads(){
   await chrome.storage.local.set({trackedDownloads});
 }
 chrome.alarms.create('cleanup-archived',{periodInMinutes:1});
-chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cleanup-archived')cleanArchivedDownloads().catch(()=>{});});
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cleanup-archived')serializeTracking(cleanArchivedDownloads).catch(()=>{});});
 let polling=false;
 const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'];
 async function pollControl(){
@@ -224,7 +241,7 @@ async function setupAlarm(){if(!await chrome.alarms.get('ccp-control'))await chr
 chrome.runtime.onInstalled.addListener(setupAlarm);
 chrome.runtime.onStartup.addListener(setupAlarm);
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')pollControl();});
-chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled?.newValue)pollControl();});
+chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&(c.enabled?.newValue||c.pilotCancelled||c.pilotPaused))pollControl();});
 setupAlarm();
 
 // Runs in an isolated world. Probe first, then re-evaluate inside the same document.
@@ -371,6 +388,7 @@ function portalStep(j, phase, execute=false, expected=null) {
   }
   if(phase==='guideSummary'){
     if(!/geracao de das/.test(body))return null;
+    if(!periods.length||[...body.matchAll(/principal:/g)].length!==1)return block('identity');
     const principal=body.match(/principal:\s*([\d.,]+)/);
     if(!principal||cash(principal[1])!==j.das)return block('divergent');
     return documentLink(button(/^gerar das$/),'guide','downloadGuide','documents');
@@ -477,8 +495,18 @@ function portalStep(j, phase, execute=false, expected=null) {
     const content=norm(table.innerText);
     for(let i=0;i<rows.length-1;i++){
       const header=rows[i],values=rows[i+1];
-      if((content.includes('total geral da empresa')||body.includes('total geral da empresa'))&&header.at(-1)==='total'&&header.includes('irpj')&&header.includes('iss')&&values.length===header.length)
+      if(header.at(-1)==='total'&&header.includes('irpj')&&header.includes('iss')){
+        // Never borrow the total label from another table, or pick a subtotal.
+        const title=/^total geral da empresa(?:\s*\(r\$\))?:?$/;
+        const after=rows.slice(i+1).filter(row=>row.some(Boolean));
+        if(after.length!==1||values.length!==header.length)return block('identity');
+        const rowLabel=values.slice(0,-1).some(x=>title.test(x));
+        const section=rows.slice(0,i).some(row=>row.length===1&&title.test(row[0]))||
+          title.test(norm(table.caption?.innerText))||title.test(content)||
+          title.test(norm(table.previousElementSibling?.innerText));
+        if(!rowLabel&&!section)return block('identity');
         totals.push(cash(values.at(-1)));
+      }
       const idx=header.findIndex(h=>/^receita do pa/.test(h));
       if(idx>=0&&idx===header.length-1){
         const total=one(rows.slice(i+1).filter(row=>row[0]==='total'));
@@ -494,7 +522,33 @@ function portalStep(j, phase, execute=false, expected=null) {
 }
 
 const hostName='br.com.ccp.fiscal_bridge';
-const native=message=>chrome.runtime.sendNativeMessage(hostName,message);
+async function native(message){
+  const result=await chrome.runtime.sendNativeMessage(hostName,{protocol:12,...message});
+  if(message.action==='job-poll'&&(!result||!Object.hasOwn(result,'job')||result.job===undefined))
+    throw Error(result?.error||'Receptor indisponível. Estado preservado.');
+  return result;
+}
+function pdfChannel(){
+  if(!chrome.runtime.connectNative)return {request:native,close(){}};
+  const port=chrome.runtime.connectNative(hostName);
+  let pending,closed=false;
+  port.onMessage.addListener(r=>pending?.resolve(r));
+  port.onDisconnect.addListener(()=>{
+    closed=true;
+    pending?.reject(Error(chrome.runtime.lastError?.message||'Conexão interrompida'));
+  });
+  return {
+    request(message){
+      if(closed)return Promise.reject(Error('Canal fechado'));
+      return new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('Tempo esgotado na captura')),15000);
+        pending={resolve:r=>{clearTimeout(timer);resolve(r)},reject:e=>{clearTimeout(timer);reject(e)}};
+        port.postMessage(message);
+      });
+    },
+    close(){if(!closed)port.disconnect();}
+  };
+}
 const stopped=new Set(['blocked','cancelled','divergent','identity','unknown','complete','existing','payroll']);
 async function openMonitor(){
   const url=chrome.runtime.getURL('monitor.html');
@@ -512,7 +566,7 @@ async function capturePdf(tabId,documentId,url,kind,jobId){
     func:async (url)=>{
       const u=new URL(url);
       if(u.origin!==location.origin)return null;
-      const response=await fetch(u.href,{credentials:'include',redirect:'error',cache:'no-store'});
+      const response=await fetch(u.href,{signal:AbortSignal.timeout(30000),credentials:'include',redirect:'error',cache:'no-store'});
       if(!response.ok||new URL(response.url).origin!==location.origin)return null;
       const reader=response.body.getReader(),parts=[];let size=0;
       while(true){
@@ -528,34 +582,53 @@ async function capturePdf(tabId,documentId,url,kind,jobId){
   });
   const encoded=result?.result;
   if(typeof encoded!=='string'||!encoded.length)throw Error('Portal não retornou PDF autenticado');
-  const bytes=atob(encoded);
-  await native({action:'pdf-abort',id:jobId,kind});
+  const transfer=pdfChannel();
   try{
-    for(let offset=0;offset<bytes.length;offset+=24576){
-      const reply=await native({action:'pdf-chunk',id:jobId,kind,offset,data:btoa(bytes.slice(offset,offset+24576))});
+    if(!(await transfer.request({action:'pdf-abort',id:jobId,kind}))?.ok)throw Error('Falha ao preparar captura');
+    for(let i=0;i<encoded.length;i+=32768){
+      const flags=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled']);
+      if(flags.enabled===false||flags.pilotPaused===jobId||flags.pilotCancelled===jobId)throw Error('Captura suspensa');
+      const reply=await transfer.request({action:'pdf-chunk',id:jobId,kind,offset:i/4*3,data:encoded.slice(i,i+32768)});
       if(!reply?.ok)throw Error('Falha ao gravar bloco local');
     }
-    if(!(await native({action:'pdf-finish',id:jobId,kind}))?.ok)throw Error('Falha ao finalizar PDF');
-  }catch(e){await native({action:'pdf-abort',id:jobId,kind}).catch(()=>{});throw e;}
+    if(!(await transfer.request({action:'pdf-finish',id:jobId,kind}))?.ok)throw Error('Falha ao finalizar PDF');
+  }catch(e){
+    await native({action:'pdf-abort',id:jobId,kind}).catch(()=>{});
+    throw e;
+  }finally{transfer.close();}
 }
 async function runJob(){
   const initial=await native({action:'job-poll'});
   const j=initial.job;
-  if(!j){await chrome.storage.local.remove('pilot');return false;}
+  if(j===null){await chrome.storage.local.remove('pilot');return false;}
+  if(!j?.id)throw Error('Resposta local incompleta');
   if(!['pgdas-v2','documents-only'].includes(j.mode)||j.annex!=='III'||j.regime!=='competencia'||j.factor!==false||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
      ![j.revenue,j.das].every(v=>/^\d+\.\d\d$/.test(v)&&v!=='0.00'))return true;
   const {pilot}=await chrome.storage.local.get('pilot');
   let state=pilot?.id===j.id?pilot:{...j,phase:j.mode==='documents-only'?'success':'start',rectifying:j.mode==='documents-only',tabId:null};
   const report=async(stage,extra={})=>{
-    state={...state,...extra,stage};
+    const proposed={...state,...extra,stage};
+    delete proposed.pendingReport;
+    // Persist the intent, but expose a terminal stage only after native acknowledgement.
+    await chrome.storage.local.set({pilot:{...state,pendingReport:proposed}});
+    const result=await native({action:'job-progress',id:j.id,stage,total:proposed.total});
+    if(!result?.ok)throw Error('Confirmação pendente. Confira o Desktop.');
+    state=proposed;
     await chrome.storage.local.set({pilot:state});
-    const result=await native({action:'job-progress',id:j.id,stage,total:state.total});
-    if(!result?.ok)throw Error('Processo expirado ou encerrado');
     return true;
   };
+  if(stopped.has(initial.status?.stage)){
+    if(state.stage!==initial.status.stage||state.pendingReport)
+      await chrome.storage.local.set({pilot:{...state,stage:initial.status.stage,pendingReport:null}});
+    return true;
+  }
+  if((await chrome.storage.local.get('pilotCancelled')).pilotCancelled===j.id)return report('cancelled');
+  if(state.pendingReport){
+    const pending=state.pendingReport;
+    await report(pending.stage,pending);
+  }
   if(stopped.has(state.stage))return true;
-  if(initial.status&&stopped.has(initial.status.stage))return true;
   if(!state.stage){
     if(initial.status)return report('unknown');
     await report('received');
@@ -565,21 +638,30 @@ async function runJob(){
     const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled']);
     if(v.pilotCancelled===j.id){await report('cancelled');return false;}
     if(v.enabled===false||v.pilotPaused===j.id){
+      if(state.stage==='submitting'){await report('unknown');return false;}
       if(state.stage!=='paused')await report('paused');
       return false;
     }
     return Date.now()<j.expires*1000;
   };
+  if(state.stage==='paused'){
+    if(!await allowed())return true;
+    await report(['files','downloadGuide'].includes(state.phase)?'documents':'received');
+  }
   const inject=(target,phase,execute=false,expected=null)=>chrome.scripting.executeScript({target,func:portalStep,args:[{...j,rectifying:state.rectifying===true},phase,execute,expected]});
   const guard=async()=> (await inject({tabId:state.tabId},'guard'))[0]?.result?.ok;
   for(let tries=0;tries<45;tries++){
     if(!await allowed())return true;
     const current=await native({action:'job-poll'});
-    if(current.job?.id!==j.id)return true;
+    if(current.job?.id!==j.id||stopped.has(current.status?.stage))return true;
     if(state.phase==='files'||state.phase==='downloadGuide'){
       if(['receipt','guide'].every(k=>current.docs?.includes(k)))return report('complete');
       if(state.phase==='files'&&current.docs?.includes('receipt')){
         await report('documents',{phase:'guide'});continue;
+      }
+      if(Date.now()-state.actionTime>90000){
+        await chrome.storage.local.set({status:'PDF não confirmado. Confira a pasta e use Somente PDFs. Não retransmita.'});
+        return report('unknown');
       }
       if(state.stage!=='documents')await report('documents');
       await new Promise(resolve=>setTimeout(resolve,1000));
@@ -606,41 +688,61 @@ async function runJob(){
         if(!await allowed())return true;
         if(r.captureUrl){
           try{
-            if(!await allowed()||!await guard())return report('identity');
+            if(!await allowed())return true;
+            if(!await guard())return report('identity');
             await capturePdf(tab.id,documentId,r.captureUrl,r.kind,j.id);
-            await report(r.stage,{phase:r.next,actionTime:Date.now()});
           }catch(e){
             const phase=state.phase;
-            if(!['success','guideSummary'].includes(phase)||!await allowed()||!await guard())return report('unknown');
+            if(!await allowed())return true;
+            if(!['success','guideSummary'].includes(phase)||!await guard())return report('unknown');
             const active=await native({action:'job-poll'});
-            if(active.job?.id!==j.id)return true;
+            if(active.job?.id!==j.id||stopped.has(active.status?.stage))return true;
             await report(r.stage,{phase:r.next,actionTime:Date.now()});
             if(!active.docs?.includes(r.kind)){
               await chrome.storage.local.set({status:'Captura direta indisponível. Usando botão oficial do portal.'});
+              if(!await allowed())return true;
               const [fallback]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next).catch(()=>[]);
-              if(fallback&&fallback.result?.next!==r.next)return report('blocked');
+              if(fallback?.result?.next!==r.next)return report('unknown');
             }
+            continue;
           }
+          await report(r.stage,{phase:r.next,actionTime:Date.now()});
         }else if(r.navigate){
-          await report(r.stage,{phase:r.next});
+          if(!await allowed())return true;
           await chrome.tabs.update(tab.id,{url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx?id=10009&origem=menu'});
+          await report(r.stage,{phase:r.next});
         }else{
           const phase=state.phase;
           if(r.stage==='submitting'){
             await report('summary',{total:r.total});
             if(!await allowed())return true;
             if(!await guard())return report('identity');
+            if(!await allowed())return true;
             if(!(await native({action:'reserve',id:j.id,total:r.total}))?.ok)return report('existing');
           }
-          // Persist the next step before a navigation can interrupt the script.
-          await report(r.stage,{phase:r.next,actionTime:Date.now(),rectifying:state.rectifying===true||r.rectifying===true||r.next==='amending'});
+          const reserved=r.stage==='submitting';
+          const capturing=['files','downloadGuide'].includes(r.next);
+          const next={phase:r.next,actionTime:Date.now(),rectifying:state.rectifying===true||r.rectifying===true||r.next==='amending'};
+          // After reservation always observe the result. Never automatically submit again.
+          await report(r.stage,reserved?next:{rectifying:next.rectifying});
           if(!await allowed())return true;
           if(!profile&&!await guard())return report('identity');
-          if((await native({action:'job-poll'})).job?.id!==j.id)return true;
+          const check=await native({action:'job-poll'});
+          if(check.job?.id!==j.id||stopped.has(check.status?.stage))return true;
           if(!await allowed())return true;
+          if(capturing){
+            state={...state,...next,actionTime:Date.now()};
+            await chrome.storage.local.set({pilot:state});
+          }
           const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next).catch(()=>[]);
           if(done?.result?.error)return report(done.result.error);
-          if(done&&done.result?.next!==r.next)return report('blocked');
+          if(!done&&capturing)return report('unknown');
+          if(done&&done.result?.next!==r.next)return report(reserved?'unknown':'blocked');
+          if(!reserved&&!capturing){
+            // Lost execution response may mean navigation. Observe the next screen only.
+            state={...state,...next};
+            await chrome.storage.local.set({pilot:state});
+          }
         }
         tries=0;
       }
@@ -657,20 +759,25 @@ async function runJob(){
 const capturedViewers=new Set();
 async function captureViewer(tab,url){
   if(!url||!tab.openerTabId)return;
-  const {pilot:p,enabled=true,pilotCancelled}=await chrome.storage.local.get(['pilot','enabled','pilotCancelled']);
-  if(!enabled||!p||p.tabId!==tab.openerTabId||p.id===pilotCancelled||stopped.has(p.stage)||
+  const {pilot:p,enabled=true,pilotCancelled,pilotPaused}=await chrome.storage.local.get(['pilot','enabled','pilotCancelled','pilotPaused']);
+  if(!enabled||!p||p.tabId!==tab.openerTabId||p.id===pilotCancelled||p.id===pilotPaused||p.stage==='paused'||Date.now()>=p.expires*1000||stopped.has(p.stage)||
      Date.now()-p.actionTime>60000||!['downloadGuide','files'].includes(p.phase))return;
   let u;try{u=new URL(url);}catch{return;}
   if(!revenueOrigin(u.href)||/pagar|pagamento|pix|transmitir/i.test(u.pathname))return;
   const path=u.pathname.toLowerCase();
-  if(!(/\.pdf$/.test(path)||(/pgdasd2018/.test(path)&&
-    (p.phase==='files'?/recibo|imprimirrecibo/.test(path):/imprimirdas|visualizardas|\/das\/imprimir|\/das\/visualizar/.test(path)))))return;
+  if(!(/pgdasd2018/.test(path)&&
+    (p.phase==='files'?/recibo|imprimirrecibo/.test(path):/imprimirdas|visualizardas|\/das\/imprimir|\/das\/visualizar/.test(path))))return;
   const key=p.id+':'+p.phase+':'+tab.id+':'+u.href;
   if(capturedViewers.has(key))return;
   capturedViewers.add(key);
-  if((await native({action:'job-poll'})).job?.id!==p.id)return;
+  if(capturedViewers.size>256)capturedViewers.delete(capturedViewers.values().next().value);
+  try{
+  if((await native({action:'job-poll'})).job?.id!==p.id){capturedViewers.delete(key);return;}
+  const flags=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled']);
+  if(flags.pilotPaused===p.id||flags.pilotCancelled===p.id||flags.enabled===false){capturedViewers.delete(key);return;}
   const extension='CCP_PGDAS_'+p.id+'_'+(p.phase==='files'?'RECIBO':'DAS')+'.pdf';
   await chrome.downloads.download({url:u.href,filename:extension,saveAs:false,conflictAction:'uniquify'});
+  }catch(e){capturedViewers.delete(key);throw e;}
 }
 chrome.tabs.onCreated.addListener(tab=>captureViewer(tab,tab.url||tab.pendingUrl).catch(()=>{}));
 chrome.tabs.onUpdated.addListener((id,change,tab)=>{

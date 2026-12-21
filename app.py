@@ -6,7 +6,7 @@ if __name__=='__main__' and sys.argv[1:]==['--homologacao-offline']:
 from pathlib import Path
 from decimal import Decimal
 from datetime import date, datetime, timedelta
-from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent, QItemSelectionModel
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent, QItemSelectionModel
 from PySide6.QtGui import QFont, QFontMetrics, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
 import backup_ui
@@ -443,6 +443,7 @@ class Window(QMainWindow):
         rows=[]
         queue_ids=[]
         import lot_store
+        owned=set()
         batch_current=[None]
         self.lot_pending=lambda:bool(queue_ids or batch_current[0])
         lot_panel=QWidget()
@@ -502,6 +503,11 @@ class Window(QMainWindow):
             return rows[i] if 0<=i<len(rows) else None
         def update(*_):
             job=jobs.active()
+            if job and job.get('desktopRequired') and job['id'] in owned:
+                try:jobs.heartbeat(job)
+                except OSError:
+                    summary.setText('Falha na comunicação local. Confira o pacote antes de continuar.')
+                    return
             ready=self.das_button.isEnabled() and not job and not getattr(self,'update_busy',False)
             send.setEnabled(bool(selected() and ready and not queue_ids and batch_current[0] is None))
             idle=ready and not self.lot_pending()
@@ -515,6 +521,12 @@ class Window(QMainWindow):
             stop.setEnabled(bool(job or self.lot_pending()))
             if job:
                 stage=(jobs.status(job['id']) or {}).get('stage')
+                if stage=='cancelled':
+                    stop_job()
+                    return
+                if job.get('desktopRequired') and job['id'] not in owned and stage!='complete':
+                    summary.setText('Pacote interrompido. Encerre e confira a situação no e-CAC antes de prosseguir.')
+                    return
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
                 elif stage=='complete':
                     if journal.archived_kinds(job)!={'receipt','guide'}:
@@ -580,7 +592,8 @@ class Window(QMainWindow):
                 if not bridge_root.text():bridge_root.setText(getattr(self,'audit_root',None) or self.fields['out'].text())
                 folders=self.get_config()['folders']
                 destination(c,bridge_root.text(),folders)
-                jobs.documents_only(c,folders.get(c['cnpj'],''))
+                recovery=jobs.documents_only(c,folders.get(c['cnpj'],''),desktop_required=True)
+                owned.add(recovery['id'])
                 rows[:]=[c];table.setRowCount(1)
                 for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),'Somente PDFs']):
                     table.setItem(0,col,QTableWidgetItem(value))
@@ -611,7 +624,8 @@ class Window(QMainWindow):
                             'Esta empresa já tem uma tentativa registrada. Confira o e-CAC. O novo envio pode transmitir uma retificadora real. Deseja liberar esta tentativa?',
                             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
                         if not repeat:return
-                jobs.dispatch(c['report'],test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                sent=jobs.dispatch(c['report'],desktop_required=True,test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                owned.add(sent['id'])
                 journal.set_state(c['report'],'Automática')
                 self.das_override.pop(c['report'],None)
                 self.reclassify_das_tests(False)
@@ -633,7 +647,8 @@ class Window(QMainWindow):
                     from bridge_archive import destination
                     destination(c,bridge_root.text(),self.get_config()['folders'])
                     table.selectRow(index)
-                    job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''),before_publish=lot_store.claim)
+                    job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''),before_publish=lot_store.claim,desktop_required=True)
+                    owned.add(job["id"])
                     queue_ids.pop(0)
                     batch_current[0]=job['id']
                     journal.set_state(c['report'],'Automática')
@@ -768,23 +783,32 @@ class Window(QMainWindow):
                             job=jobs.active() if record.get('job') else None
                             if record.get('job') and (not job or job['id']!=record['job'] or not jobs.lock_path(job).exists()):
                                 raise ValueError('Pacote inativo. Confira os documentos arquivados.')
+                            from bridge_archive import parse_snapshot
+                            parsed=parse_snapshot(source)
+                            if not job:
+                                identifiers={re.sub(r'\D','',x) for x in re.findall(r'\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}',parsed[1])}
+                                if len(identifiers)!=1:raise ValueError('CNPJ do documento ausente ou ambíguo')
                             for c in candidates:
+                                if not job and c['cnpj'] not in identifiers:continue
                                 if job and c['fingerprint']!=job.get('fingerprint'):continue
                                 try:
-                                    kind,data,target=archive(source,c,root,folders)
+                                    kind,data,target=archive(source,c,root,folders,parsed=parsed)
                                     successes.append((target,c['fingerprint'],kind,data))
                                     break
                                 except ValueError as exc:errors.append(str(exc)); continue
                             if successes:
                                 target,fingerprint,kind,data=successes[0]
                                 if job:
-                                    journal.record_document(job,kind,target)
+                                    journal.record_document(job,kind,target,expected=data['digest'])
+                                if data.get('review_shares'):
+                                    bridge_results.put(('Bridge: confira a partilha da guia. Total confere, composição diferente.',None))
                                 p.unlink()
                                 bridge_results.put(('Bridge: arquivado '+str(target),True))
                                 if job:
                                     from bridge_archive import cleanup_snapshot
                                     cleanup_snapshot(source,target,job['id'],kind,p.stem)
                             else:
+                                if not errors:errors.append('Empresa ou relatório indisponível para esta captura')
                                 bridge_seen.add(p); bridge_results.put(('Bridge: pendente — '+' | '.join(dict.fromkeys(errors)),None))
                         except Exception as exc:
                             bridge_seen.add(p); bridge_results.put(('Bridge: falha local '+type(exc).__name__+': '+str(exc),None))
@@ -1322,7 +1346,7 @@ class Window(QMainWindow):
                         self.statusBar().showMessage(f'Zoom: {round(size/10*100)}%',1800)
                     event.accept()
                     return True
-        return super().eventFilter(obj,event)
+        return super().eventFilter(obj,event) if isinstance(obj,QObject) else False
     def build_registry(self):
         self.registry_path=self.base/'empresas.json'
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
@@ -1911,6 +1935,14 @@ class Window(QMainWindow):
             QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')
             e.ignore()
         else:
+            import bridge_job as jobs
+            if jobs.active() or self.lot_pending():
+                if QMessageBox.question(self,'Envio em andamento',
+                    'Encerrar a automação e fechar? Uma transmissão iniciada pode ter ocorrido. Confira o e-CAC antes de repetir.',
+                    QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
+                    e.ignore()
+                    return
+                jobs.cancel()
             # close() can leave the window alive until Qt processes deferred deletion.
             # Stop polling and pending batch advances before releasing the profile.
             QApplication.instance().removeEventFilter(self)
