@@ -17,19 +17,17 @@ $dir = Join-Path $env:RUNNER_TEMP 'CCP Fiscal Test'
 $exe = Join-Path $dir 'CCP-NFSe.exe'
 $tag = (& python -c 'from updater import APP_TAG;print(APP_TAG)').Trim()
 $initial = $setup
-$migrate = $tag -eq 'v0.42-beta.1'
+$migrate = $tag -eq 'v0.99-beta.1'
 if ($migrate) {
-    $initial = Join-Path $env:RUNNER_TEMP 'CCP beta41.exe'
-    Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.41-beta.1/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120
-    $previous = Invoke-RestMethod -Uri 'https://api.github.com/repos/gabrielmoreno12/ccp-fiscal-releases/releases/tags/v0.41-beta.1' -MaximumRetryCount 2 -TimeoutSec 30
+    $initial = Join-Path $env:RUNNER_TEMP 'CCP beta42.exe'
+    Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.42-beta.1/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120
+    $previous = Invoke-RestMethod -Uri 'https://api.github.com/repos/gabrielmoreno12/ccp-fiscal-releases/releases/tags/v0.42-beta.1' -MaximumRetryCount 2 -TimeoutSec 30
     $digest = ($previous.assets | Where-Object name -eq 'CCP_Fiscal_Setup.exe').digest
-    if ($previous.body -notlike '*0abc77ea93752db70ed19874159a6fef04778c73*' -or $digest -ne ('sha256:' + (Get-FileHash -LiteralPath $initial).Hash)) {
+    if ($previous.body -notlike '*8da81abaf5af8ae28305180cf4255bef4617c9f2*' -or $digest -ne ('sha256:' + (Get-FileHash -LiteralPath $initial).Hash)) {
         throw 'Unexpected previous installer digest'
     }
-    Write-Host 'Verified official v0.41-beta.1 installer'
+    Write-Host 'Verified official v0.42-beta.1 installer'
 }
-$install = Start-Process -FilePath $initial -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$dir+'"') -PassThru -Wait
-if ($install.ExitCode -ne 0 -or !(Test-Path $exe)) { throw "Install failed $($install.ExitCode)" }
 function Test-BridgeInstallation([switch]$Previous) {
     $manifest = (Get-Item $key).GetValue('')
     $hostData = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
@@ -39,7 +37,7 @@ function Test-BridgeInstallation([switch]$Previous) {
     $installed = Get-Content -LiteralPath (Join-Path $dir 'bridge/extension-update/manifest.json') -Raw | ConvertFrom-Json
     if ($Previous) {
         if ($installed.version -ne '0.10.1') { throw 'Unexpected baseline Bridge' }
-        Write-Host 'Installed v0.41-beta.1 with Bridge 0.10.1'
+        Write-Host 'Installed v0.42-beta.1 with Bridge 0.10.1'
         return
     }
     $probe = @'
@@ -58,10 +56,38 @@ print('Native messaging OK, Bridge', info['version'])
         if ((Get-FileHash $dest).Hash -ne (Get-FileHash $file.FullName).Hash) { throw $file.Name }
     }
 }
+function Test-OfflineSuite {
+    $work = Join-Path $env:RUNNER_TEMP ('RC-' + [guid]::NewGuid().ToString('N'))
+    New-Item -Type Directory -Path $work | Out-Null
+    $test = Start-Process -FilePath $exe -WorkingDirectory $work -ArgumentList '--homologacao-offline' -Wait -PassThru
+    $cases = @(Get-Content -LiteralPath (Join-Path $work 'homologacao.jsonl') -Encoding utf8 | ForEach-Object { $_ | ConvertFrom-Json })
+    foreach ($case in $cases) {
+        Write-Host "RC1 $($case.module) | OK=$($case.ok) | $($case.ms) ms | $($case.evidence)"
+        if ($case.ok -ne $true -or $case.version -ne $tag) { throw 'Offline module failed' }
+    }
+    if ($test.ExitCode -ne 0 -or $cases.Count -ne 11 -or @($cases.module | Sort-Object -Unique).Count -ne 11) {
+        throw 'Incomplete offline suite'
+    }
+}
+if ($migrate) {
+    $fresh = Start-Process -FilePath $setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$dir+'"') -PassThru -Wait
+    if ($fresh.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Clean installation failed' }
+    Test-BridgeInstallation
+    Test-OfflineSuite
+    $remove = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+    if ($remove.ExitCode -ne 0 -or (Test-Path $exe) -or (Test-Path $key)) { throw 'Uninstall failed' }
+    Write-Host "Clean install, offline suite and uninstall OK $tag"
+}
+$install = Start-Process -FilePath $initial -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$dir+'"') -PassThru -Wait
+if ($install.ExitCode -ne 0 -or !(Test-Path $exe)) { throw "Install failed $($install.ExitCode)" }
 Test-BridgeInstallation -Previous:$migrate
 New-Item -ItemType Directory $root -Force | Out-Null
 $marker = Join-Path $root 'synthetic.txt'
 Set-Content $marker 'fixture'
+$registry = Join-Path $root 'empresas.json'
+& python -c "import registry,sys; from pathlib import Path; registry.save(Path(sys.argv[1]),[registry.entry('1','Exemplo','00000000001082')])" $registry
+if ($LASTEXITCODE -ne 0) { throw 'Synthetic registry failed' }
+$registryHash = (Get-FileHash -LiteralPath $registry).Hash
 # The short-lived Python caller represents the exiting Desktop. Real setup and relaunch.
 $code = @'
 import sys
@@ -82,6 +108,7 @@ try {
         if ((Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch "Desktop iniciado $tag" -Quiet)) {
             Test-BridgeInstallation
             if ((Get-Content $marker) -ne 'fixture') { throw 'Marker lost' }
+            if ((Get-FileHash -LiteralPath $registry).Hash -ne $registryHash) { throw 'Changed synthetic registry' }
             Write-Host "Install, local host, extension files, update and relaunch OK $tag"
             return
         }

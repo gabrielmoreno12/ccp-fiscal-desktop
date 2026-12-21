@@ -51,6 +51,8 @@ def save(base,data):
 
 
 def complete(base,data,cnpj,result):
+    if cnpj not in data['companies'] or cnpj in data['done']:
+        raise ValueError('Empresa ausente ou já concluída na fila')
     if (result.get('complete') is not True or result.get('cnpj')!=cnpj
             or result.get('env')!=data['env'] or result.get('month')!=int(data['month'])
             or result.get('year')!=int(data['year']) or result.get('download')!=(data['format']=='XML')):

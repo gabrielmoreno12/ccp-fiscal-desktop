@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## v0.99 RC1 — Homologação (v0.99-beta.1)
+
+- [Central de homologação](docs/homologacao-099.md) com 11 verificações isoladas, tempos, evidências, relatório TXT e roteiro de aceite no escritório.
+- Correção na fila de consultas para rejeitar conclusões repetidas e empresas externas antes de gravar.
+- Testes adicionais da Bridge e do instalador no Windows, incluindo instalação limpa, desinstalação, migração da v0.42-beta.1 e reinício.
+
 ## v0.42-beta.1 — Segurança, desempenho e estabilidade
 
 - Validação reforçada do instalador, conferência da cópia de segurança diária e gravação mais segura do cadastro e das configurações.

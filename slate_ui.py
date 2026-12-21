@@ -15,7 +15,7 @@ GROUPS = [
     ('Consultas', [(0,'NFS-e Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em lote')]),
     ('Apuração', [(13,'Fechamento mensal'),(14,'Inconsistências'),(6,'Conferência de DAS'),(7,'PGDAS-D Beta'),(9,'Histórico de envios')]),
     ('Gerenciamento', [(5,'Cadastro de empresas'),(10,'Documentos'),(2,'Diagnóstico')]),
-    ('Sistema', [(1,'Configurações'),(11,'Atualizações')])]
+    ('Sistema', [(15,'Homologação'),(1,'Configurações'),(11,'Atualizações')])]
 
 def icon(index, color):
     raw=SVG[str(index)].replace('<svg ',f'<svg fill="{color}" ')
@@ -187,6 +187,9 @@ def build(w):
     from issues_ui import Issues
     w.issues=Issues(w)
     w.stack.addWidget(w.issues)
+    from homologacao_ui import Center
+    w.homologacao=Center()
+    w.stack.addWidget(w.homologacao)
     for index in range(w.stack.count()):
         content=w.stack.widget(index)
         content.setBackgroundRole(QPalette.ColorRole.Window)
@@ -337,7 +340,7 @@ def apply(w,dark,size):
     w.compact.setText(' Confortável' if compact else ' Compactar')
     w.icon_color=fg
     for i,b in [*w.nav.items(),(13 if dark else 12,w.night),(14,w.compact),(19,w.quick),(16 if w.sidebar_collapsed else 15,w.sidebar_toggle)]:
-        b.setIcon(icon(20 if b is w.nav[12] else 2 if b is w.nav[14] else 21 if b is w.nav[13] else i,fg))
+        b.setIcon(icon(6 if b is w.nav[15] else 20 if b is w.nav[12] else 2 if b is w.nav[14] else 21 if b is w.nav[13] else i,fg))
         b.setIconSize(QSize(16,16))
     for row in range(w.das_table.rowCount()):
         for col in range(w.das_table.columnCount()):

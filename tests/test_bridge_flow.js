@@ -310,3 +310,22 @@ test('Recuperação em retificadora não reserva nem transmite',async()=>{
  assert.deepEqual(x.clicks,['Imprimir Recibo','Gerar DAS','Gerar DAS']);
  assert.ok(!x.events.includes('reserve'));
 });
+
+test('Reserva recusada pelo Desktop interrompe a transmissão mesmo quando o valor confere', async()=>{
+  const x=runtimeFixture();
+  const runtime=x.context.chrome.runtime;
+  const original=runtime.sendNativeMessage;
+  let attempts=0;
+  runtime.sendNativeMessage=async(name,msg,cb)=>{
+    if(msg.action==='reserve'){
+      attempts++;
+      return {ok:false};
+    }
+    return original(name,msg,cb);
+  };
+  await vm.runInContext('runJob()',x.context);
+  assert.equal(attempts,1);
+  assert.ok(!x.clicks.includes('Transmitir'));
+  assert.equal(x.events.at(-1),'existing');
+  assert.deepEqual(x.docs,[]);
+});

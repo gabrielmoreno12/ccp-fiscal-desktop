@@ -1,4 +1,8 @@
 import os, sys, json, re, queue, threading, time, traceback, platform, subprocess
+if __name__=='__main__' and sys.argv[1:]==['--homologacao-offline']:
+    from homologacao import main
+    sys.exit(main())
+
 from pathlib import Path
 from decimal import Decimal
 from datetime import date, datetime, timedelta
@@ -13,7 +17,7 @@ import registry
 from core import run, HOSTS, valid_cnpj
 from report import money
 from batch import Control, Cancelled, parse_companies, execute
-from updater import check_latest, download_installer, APP_VERSION, APP_TAG
+from updater import check_latest, download_installer, APP_VERSION, APP_TAG, APP_LABEL
 from safety import fiscal_status, backup_settings
 from sat import probe, sync
 
@@ -266,7 +270,7 @@ class BlockProgress(QProgressBar):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CCP Fiscal | '+APP_TAG); self.resize(1240,820); self.setMinimumSize(850,600)
+        super().__init__(); self.setWindowTitle('CCP Fiscal | '+APP_LABEL); self.resize(1240,820); self.setMinimumSize(850,600)
         self.base=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'; self.base.mkdir(parents=True,exist_ok=True)
         self.settings=self.base/'configuracoes.json'; self.appearance=self.base/'aparencia.json'; self.logfile=self.base/'diagnostico.txt'
         try: saved=credentials.load(self.settings)
@@ -283,7 +287,7 @@ class Window(QMainWindow):
         self.sidebar_subtitle=QLabel('CCP Soluções Contábeis'); sl.addWidget(self.sidebar_subtitle); sl.addSpacing(8)
         self.stack=QStackedWidget(); self.nav={}; self.nav_names={}
         slate.navigation(self,sl)
-        self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); self.sidebar_version=QLabel('Desktop • '+APP_TAG); sl.addWidget(self.sidebar_version); outer.addWidget(side); slate.mount(self,outer)
+        self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); self.sidebar_version=QLabel('Desktop • '+APP_LABEL); sl.addWidget(self.sidebar_version); outer.addWidget(side); slate.mount(self,outer)
         for label in (self.certstatus,self.sidebar_version,self.sidebar_subtitle):label.setObjectName('quiet')
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
@@ -331,7 +335,7 @@ class Window(QMainWindow):
         self.density=QComboBox(); self.density.addItems(['Compacta','Confortável']); self.density.setCurrentText(ap.get('density','Compacta')); fl.addRow('Densidade',self.density); self.density.currentTextChanged.connect(self.apply)
         self.theme=QComboBox(); self.theme.addItems(['Claro','Escuro']); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
         self.size=QComboBox(); self.size.addItems([str(n) for n in range(9,21)]); self.size.setCurrentText(str(ap.get('size',10))); fl.addRow('Fonte (pt)',self.size); self.theme.currentTextChanged.connect(self.apply); self.size.currentTextChanged.connect(self.apply)
-        fl=section('Atualizações — '+APP_TAG)
+        fl=section('Atualizações — '+APP_LABEL)
         self.update_channel=QComboBox(); self.update_channel.addItems(['Estável','Beta']); self.update_channel.setCurrentText(ap.get('channel','Estável')); fl.addRow('Canal de atualização',self.update_channel); self.update_channel.currentTextChanged.connect(self.apply)
         self.update_button=QPushButton('Verificar atualizações'); self.update_button.clicked.connect(lambda:self.check_updates()); history=QPushButton('Versões anteriores'); self.release_history=history; history.clicked.connect(lambda:QDesktopServices.openUrl(QUrl('https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases'))); actions=QHBoxLayout(); actions.addWidget(self.update_button,1); actions.addWidget(history,1); fl.addRow('',actions)
         for frame in content.findChildren(QFrame,options=Qt.FindChildOption.FindDirectChildrenOnly):
@@ -1870,6 +1874,7 @@ class Window(QMainWindow):
             QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')
             e.ignore()
         else:
+            self.homologacao.shutdown()
             self.daily_timer.stop()
             self.startup_update_timer.stop()
             e.accept()

@@ -48,6 +48,16 @@ class Recovery(unittest.TestCase):
             with self.assertRaises(ValueError):queries.check(saved,dict(self.cfg,**{key:val}),'CCP')
         with self.assertRaises(ValueError):queries.check(saved,self.cfg,'WILSON')
 
+    def test_repeated_or_foreign_checkpoint_does_not_poison_queue(self):
+        queries.complete(self.base,self.plan,A,self.result)
+        before=(self.base/queries.FILE).read_bytes()
+        for cnpj in [A,'00000000001244']:
+            with self.assertRaises(ValueError):
+                queries.complete(self.base,self.plan,cnpj,dict(self.result,cnpj=cnpj))
+            self.assertEqual((self.base/queries.FILE).read_bytes(),before)
+            self.assertEqual(self.plan,queries.read(self.base))
+            self.assertEqual(queries.pending(self.plan),[B])
+
     def test_no_commands_or_secrets_and_corrupt_copy(self):
         bridge_control.write(self.base/'configuracoes.json',self.cfg)
         bridge_control.write(bridge_control.root()/'job.json',{'password':'exclude'})
