@@ -17,14 +17,16 @@ $dir = Join-Path $env:RUNNER_TEMP 'CCP Fiscal Test'
 $exe = Join-Path $dir 'CCP-NFSe.exe'
 $tag = (& python -c 'from updater import APP_TAG;print(APP_TAG)').Trim()
 $initial = $setup
-$migrate = $tag -eq 'v0.39-beta.1'
+$migrate = $tag -eq 'v0.41-beta.1'
 if ($migrate) {
-    $initial = Join-Path $env:RUNNER_TEMP 'CCP beta38.exe'
-    Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.38-beta.1/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120
-    if ((Get-FileHash -LiteralPath $initial).Hash -ne '3fe8d54e503d2620203091c7cee930a53dae5b468ea9a1fe45c1da5f62030b7d') {
+    $initial = Join-Path $env:RUNNER_TEMP 'CCP beta39.exe'
+    Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.39-beta.1/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120
+    $previous = Invoke-RestMethod -Uri 'https://api.github.com/repos/gabrielmoreno12/ccp-fiscal-releases/releases/tags/v0.39-beta.1' -MaximumRetryCount 2 -TimeoutSec 30
+    $digest = ($previous.assets | Where-Object name -eq 'CCP_Fiscal_Setup.exe').digest
+    if ($previous.body -notlike '*7e86741d34469ed7f42a286bc71d6e032b0dfb5d*' -or $digest -ne ('sha256:' + (Get-FileHash -LiteralPath $initial).Hash)) {
         throw 'Unexpected previous installer digest'
     }
-    Write-Host 'Verified official v0.38-beta.1 installer'
+    Write-Host 'Verified official v0.39-beta.1 installer'
 }
 $install = Start-Process -FilePath $initial -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$dir+'"') -PassThru -Wait
 if ($install.ExitCode -ne 0 -or !(Test-Path $exe)) { throw "Install failed $($install.ExitCode)" }
@@ -37,7 +39,7 @@ function Test-BridgeInstallation([switch]$Previous) {
     $installed = Get-Content -LiteralPath (Join-Path $dir 'bridge/extension-update/manifest.json') -Raw | ConvertFrom-Json
     if ($Previous) {
         if ($installed.version -ne '0.10.1') { throw 'Unexpected baseline Bridge' }
-        Write-Host 'Installed v0.38-beta.1 with Bridge 0.10.1'
+        Write-Host 'Installed v0.39-beta.1 with Bridge 0.10.1'
         return
     }
     $probe = @'

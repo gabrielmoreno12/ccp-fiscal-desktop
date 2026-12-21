@@ -738,7 +738,7 @@ class Window(QMainWindow):
         self.pilot_timer.start(1000)
         bridge_results=queue.Queue()
         bridge_active=[False]
-        self.archiving=lambda:bridge_active[0] or not bridge_results.empty()
+        self.archiving=lambda:bridge_active[0] or not bridge_results.empty() or self.documents.task in ('csv','pdf','zip')
         bridge_seen=set()
         def choose_bridge():
             folder=QFileDialog.getExistingDirectory(self,'Superpasta das empresas',bridge_root.text())

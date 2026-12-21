@@ -107,7 +107,7 @@ class PeriodPanel(QWidget):
             if index==6:
                 w.das_search.setText(cnpj)
                 w.das_filter.setCurrentIndex(0)
-        if index==10:w.docs.search_box.setText(cnpj)
+        if index==10:w.documents.focus_company(cnpj,self.period())
         w.navigate(index)
 
 

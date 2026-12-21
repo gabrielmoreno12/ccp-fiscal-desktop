@@ -1,11 +1,10 @@
 """CCP Slate — presentation only. Never starts a fiscal job."""
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 from queue import SimpleQueue, Empty
 from threading import Thread
-from PySide6.QtCore import Qt, QTimer, QSize, QByteArray, QVariantAnimation, QEasingCurve, QUrl
-from PySide6.QtGui import QIcon, QPixmap, QPainter, QPalette, QColor, QFont, QDesktopServices
+from PySide6.QtCore import Qt, QTimer, QSize, QByteArray, QVariantAnimation, QEasingCurve
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QPalette, QColor, QFont
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import *
 import bridge_monitor as journal
@@ -154,23 +153,18 @@ def build(w):
     history=page(w,'Histórico de envios')
     history.addWidget(QLabel('Eventos do Bridge · até 500 registros locais'))
     w.history=table(history,['Data e hora','Etapa','Detalhes','Pacote'],2)
-    docs=page(w,'Documentos')
-    w.doc_hint=QLabel('Recibos PGDAS-D e guias DAS registrados no Desktop')
-    w.doc_hint.setWordWrap(True)
-    docs.addWidget(w.doc_hint)
-    w.docs=table(docs,['Empresa','CNPJ','Competência','Recibo PGDAS','Guia DAS'],0)
-    w.doc_data=[]
-    w.docs.cellDoubleClicked.connect(lambda row,col:open_pdf(w,row,col))
-    for section,grid in [(history,w.history),(docs,w.docs)]:
-        actions=QHBoxLayout()
-        search=QLineEdit()
-        search.setPlaceholderText('Filtrar registros…')
-        search.setClearButtonEnabled(True)
-        search.textChanged.connect(lambda text,g=grid:filter_grid(g,text))
-        grid.search_box=search
-        actions.addWidget(search,1)
-        actions.addWidget(tool(w,'Atualizar',lambda:refresh(w)))
-        section.insertLayout(2,actions)
+    from documents_ui import Documents
+    w.documents=Documents()
+    w.stack.addWidget(w.documents)
+    actions=QHBoxLayout()
+    search=QLineEdit()
+    search.setPlaceholderText('Filtrar registros…')
+    search.setClearButtonEnabled(True)
+    search.textChanged.connect(lambda text,g=w.history:filter_grid(g,text))
+    w.history.search_box=search
+    actions.addWidget(search,1)
+    actions.addWidget(tool(w,'Atualizar',lambda:refresh(w)))
+    history.insertLayout(2,actions)
     updates=page(w,'Atualizações')
     updates.addWidget(QLabel(w.sidebar_version.text()+'   ·   CCP Slate'))
     w.channel_hint=QLabel()
@@ -215,17 +209,12 @@ def filter_grid(grid,text):
     for r in range(grid.rowCount()):
         grid.setRowHidden(r,not any(text.casefold() in grid.item(r,c).text().casefold() for c in range(grid.columnCount())))
 
-def open_pdf(w,row,col):
-    if col not in (3,4) or row>=len(w.doc_data):return
-    file=w.doc_data[row]['files'].get('receipt' if col==3 else 'guide')
-    if not file or not file['available']:return
-    p=Path(file['path'])
-    if p.suffix.lower()!='.pdf' or not p.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))):
-        QMessageBox.warning(w,'Documentos','Não foi possível abrir o PDF. Atualize a lista.')
-
 def refresh(w):
     import bridge_job, registry
     index=w.stack.currentIndex()
+    if index==10:
+        w.documents.reload()
+        return
     if index==14:
         w.issues.reload()
         return
@@ -239,7 +228,7 @@ def refresh(w):
         w.channel_hint.setText('Canal atual · '+w.update_channel.currentText())
         w.check_now.setEnabled(w.update_button.isEnabled())
         return
-    if index not in (8,9,10):return
+    if index not in (8,9):return
     if index==8:
         try:count=len(registry.load(w.registry_path))
         except Exception:count='—'
@@ -252,7 +241,7 @@ def refresh(w):
     w.reading=True
     queue=w.incoming
     def read():
-        try:queue.put((index,journal.documents() if index==10 else journal.events(),None))
+        try:queue.put((index,journal.events(),None))
         except Exception as e:queue.put((index,[],type(e).__name__))
     Thread(target=read,daemon=True).start()
     w.results_timer.start(100)
@@ -270,20 +259,11 @@ def consume(w):
         if index==8:w.local_note.setText('Histórico indisponível · consulte Diagnóstico')
         else:QMessageBox.warning(w,'Bridge','Histórico indisponível. Consulte Diagnóstico.')
         return
-    if index==10:
-        w.doc_data=rows
-        def state(d,key):
-            entry=d['files'].get(key)
-            return 'Pendente' if not entry else 'Abrir PDF' if entry['available'] else 'Indisponível'
-        fill(w.docs,[(d['companyName'] or '—',d['cnpj'],d['period'],state(d,'receipt'),state(d,'guide')) for d in rows])
-        w.doc_hint.setText(f'{len(rows)} pacotes recentes · Duplo clique em Abrir PDF para consultar cada documento.')
-        filter_grid(w.docs,w.docs.search_box.text())
+    records=[(datetime.fromtimestamp(t).strftime('%d/%m/%Y %H:%M'),s,d,k) for t,k,s,d in rows]
+    if index==8:fill(w.recent,[r[:3] for r in records[:10]] or [('—','Sem eventos','Nenhum registro local do Bridge.')])
     else:
-        records=[(datetime.fromtimestamp(t).strftime('%d/%m/%Y %H:%M'),s,d,k) for t,k,s,d in rows]
-        if index==8:fill(w.recent,[r[:3] for r in records[:10]] or [('—','Sem eventos','Nenhum registro local do Bridge.')])
-        else:
-            fill(w.history,records)
-            filter_grid(w.history,w.history.search_box.text())
+        fill(w.history,records)
+        filter_grid(w.history,w.history.search_box.text())
 
 def navigate(w,i):
     changed=w.stack.currentIndex()!=i
@@ -366,7 +346,7 @@ def apply(w,dark,size):
                 tint(item,dark)
     for table in w.findChildren(QTableWidget):
         table.setShowGrid(False)
-        table.setAlternatingRowColors(table is w.das_table)
+        table.setAlternatingRowColors(table is w.das_table or table is w.documents.table)
         table.verticalHeader().setDefaultSectionSize(max(32,size*2+9) if compact else max(43,size*3+9))
     w.das_table.fit_columns()
     w.das_table.sync_geometry()

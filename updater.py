@@ -21,8 +21,8 @@ def urlopen(req,timeout):
     if p.scheme!='https' or p.hostname not in {'github.com','api.github.com'} or p.username or p.password or p.port not in (None,443): raise ValueError('Origem de atualização não autorizada')
     return build_opener(ReleaseRedirect()).open(req,timeout=timeout)
 
-APP_VERSION = '0.39'
-APP_TAG = "v0.39-beta.1"
+APP_VERSION = '0.41'
+APP_TAG = "v0.41-beta.1"
 REPO = "gabrielmoreno12/ccp-fiscal-releases"
 LATEST_URL = "https://api.github.com/repos/" + REPO + "/releases/latest"
 INSTALLER = "CCP_Fiscal_Setup.exe"
