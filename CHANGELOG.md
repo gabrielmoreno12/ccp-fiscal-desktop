@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## v0.42-beta.1 — Segurança, desempenho e estabilidade
+
+- Validação reforçada do instalador, conferência da cópia de segurança diária e gravação mais segura do cadastro e das configurações.
+- Pesquisa e seleção de documentos em históricos extensos, consulta direta da Bridge e leitura da fila sem reserva de escrita.
+- [Detalhes, limites e testes](docs/seguranca-042.md).
+
 ## v0.38-beta.1 — Recuperação de lotes, backups e simulação
 
 - Consulta em lote de NFS-e com retomada das pendências após reinício. Visualização da fila do PGDAS-D por empresa.

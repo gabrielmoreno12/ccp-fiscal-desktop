@@ -107,6 +107,22 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse(out.exists())
             self.assertFalse(list(self.root.glob('.ccp-*')))
 
+    def test_large_table_formats_on_demand(self):
+        from dataclasses import replace
+        from PySide6.QtWidgets import QApplication
+        from documents_ui import Documents
+        app = QApplication.instance() or QApplication([])
+        panel = Documents()
+        record = lib.load()[0]
+        panel.rows = [replace(record, job=str(i), stamp=i) for i in range(5000)]
+        panel.render()
+        self.assertEqual(panel.model.rowCount(),5000)
+        self.assertLess(sum('cells' in vars(r) for r in panel.rows),500)
+        self.assertEqual(panel.model.index(4999,0).data(),record.company)
+        self.assertEqual(panel.scope_rows()[0].job,'4999')
+        panel.deleteLater()
+        app.processEvents()
+
     def test_ui_sort_select_and_pdf(self):
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import Qt
@@ -117,9 +133,12 @@ class ArchiveTests(unittest.TestCase):
         panel = Documents()
         panel.rows = lib.load()
         panel.render()
-        panel.table.sortItems(3,Qt.SortOrder.AscendingOrder)
+        panel.table.sortByColumn(3,Qt.SortOrder.AscendingOrder)
         panel.table.selectRow(0)
         self.assertEqual([r.period for r in panel.scope_rows()],['10/2026'])
+        panel.table.sortByColumn(3,Qt.SortOrder.DescendingOrder)
+        self.assertEqual([r.period for r in panel.scope_rows()],['10/2026'])
+        self.assertEqual(panel.table.selectionModel().selectedRows()[0].row(),1)
         panel.search.setText('11/2026')
         panel.render()
         self.assertFalse(panel.selection())

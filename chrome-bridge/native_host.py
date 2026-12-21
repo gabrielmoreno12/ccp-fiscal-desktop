@@ -52,21 +52,16 @@ def handle(msg):
         if not p.is_absolute() or not re.fullmatch(r'(?:PGDASD-(?:DAS|RECIBO)-[0-9]+(?: \(\d+\))?|CCP_PGDAS_[a-f0-9]+_(?:DAS|RECIBO))\.pdf',p.name,re.I) or not p.is_file() or p.stat().st_size>30*1024*1024:return {'ok':False}
         kind='receipt' if 'RECIBO' in p.name.upper() else 'guide'
         if p.is_symlink() or msg.get('kind')!=kind:return {'ok':False}
-        for d in bridge_monitor.documents():
-            if d['id']!=msg.get('id'):continue
-            f=d['files'].get(kind)
-            if not f or not f['available']:break
-            archived=Path(f['path'])
-            if archived.is_symlink() or archived.samefile(p) or archived.stat().st_size!=p.stat().st_size:break
-            with p.open('rb') as a,archived.open('rb') as b:
-                return {'ok':hashlib.file_digest(a,'sha256').digest()==hashlib.file_digest(b,'sha256').digest()}
-        return {'ok':False}
+        archived=bridge_monitor.document_path(msg.get('id'),kind)
+        if not archived or archived.samefile(p) or archived.stat().st_size!=p.stat().st_size:
+            return {'ok':False}
+        with p.open('rb') as a,archived.open('rb') as b:
+            return {'ok':hashlib.file_digest(a,'sha256').digest()==hashlib.file_digest(b,'sha256').digest()}
     if isinstance(msg,dict) and msg.get('action')=='open-document':
         if msg.get('kind') not in ('receipt','guide'):raise ValueError('Tipo inválido')
-        entry=next((d for d in bridge_monitor.documents() if d['id']==msg.get('id')),None)
-        file=entry and entry['files'].get(msg['kind'])
-        if not file or not file['available']:return {'ok':False}
-        os.startfile(file['path'])
+        path=bridge_monitor.document_path(msg.get('id'),msg['kind'])
+        if not path:return {'ok':False}
+        os.startfile(str(path))
         return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='reserve':
         return {'ok':bridge_job.reserve(msg.get('id'),msg.get('total'))}

@@ -70,8 +70,14 @@ def database_copy(src,dst):
 
 
 def verify(path):
-    header=read(path/MANIFEST)
-    files=header['files']
+    manifest=path/MANIFEST
+    if (path.is_symlink() or getattr(path,'is_junction',lambda:False)() or manifest.is_symlink()
+            or not manifest.is_file() or manifest.stat().st_size>65536):
+        raise ValueError('Manifesto de backup ausente ou inválido')
+    header=read(manifest)
+    if not isinstance(header,dict):
+        raise ValueError('Manifesto de backup inválido')
+    files=header.get('files')
     if not isinstance(files,dict) or header.get('format')!='ccp-1' or not files or not set(files)<=LABELS.keys() or LEDGER not in files:
         raise ValueError('Formato de backup incompatível')
     for name,expected in files.items():
@@ -79,6 +85,10 @@ def verify(path):
         if file.is_symlink() or not file.is_file() or digest(file)!=expected:
             raise ValueError('Arquivo ausente ou alterado — '+name)
         if name in TABLES:
+            for suffix in ('-wal','-shm','-journal'):
+                extra=path/(name+suffix)
+                if extra.exists() or extra.is_symlink():
+                    raise ValueError('Cópia contém arquivos auxiliares do banco')
             with closing(source_db(file)) as db:
                 tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if (not set(TABLES[name])<=tables or db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]
@@ -89,7 +99,9 @@ def verify(path):
         elif name in PREFS:
             if filtered(file)!=read(file):raise ValueError('Configurações inválidas')
         elif name==LEDGER:
-            for key,value in read(file).items():
+            locks=read(file)
+            if not isinstance(locks,dict):raise ValueError('Bloqueios inválidos')
+            for key,value in locks.items():
                 if not LOCK.fullmatch(key) or not isinstance(value,dict):raise ValueError('Bloqueio inválido')
     return files
 
@@ -122,14 +134,40 @@ def snapshot(base,kind='manual',destination=None,*,omit=None):
     return final
 
 
-def daily(base):
+def signature(path):
+    return tuple(sorted((p.name,st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_ino)
+                        for p in path.iterdir() for st in [p.lstat()]))
+
+
+def daily(base, cache=None):
+    """The hourly timer can reuse validation only for an unchanged snapshot.
+    Restores always perform full verification independently.
+    """
     root=folder(base)
     today=datetime.now().strftime('%Y%m%d')
-    if any((p/MANIFEST).is_file() for p in root.glob('diario-'+today+'-*')):return
+    for path in sorted(root.glob('diario-'+today+'-*'),reverse=True):
+        if path.is_symlink() or getattr(path,'is_junction',lambda:False)():
+            continue
+        try:
+            before=signature(path)
+            if cache is not None and cache.get(path)==before:
+                return
+            verify(path)
+            if signature(path)!=before:
+                continue
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error, RecursionError):
+            continue
+        if cache is not None:
+            cache.clear()
+            cache[path]=before
+        return
     snapshot(base,'diario')
     copies=sorted((p for p in root.glob('diario-*') if re.fullmatch(r'diario-\d{8}-\d{6}-[a-f0-9]{8}',p.name)
                    and p.is_dir() and not p.is_symlink()),reverse=True)
-    for old in copies[7:]:
+    # Two attempts on the same day must not evict another recovery date.
+    keep=set(sorted({p.name[7:15] for p in copies}, reverse=True)[:7])
+    for old in copies:
+        if old.name[7:15] in keep:continue
         if getattr(old,'is_junction',lambda:False)():continue
         if (old/MANIFEST).is_file() and all(f.name in {*LABELS,MANIFEST} and f.is_file() and not f.is_symlink() for f in old.iterdir()):
             shutil.rmtree(old)

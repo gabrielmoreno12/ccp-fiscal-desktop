@@ -1,4 +1,6 @@
 """Read-only archive index and local exports. No portal or transmission commands."""
+from functools import cached_property
+from archive_checks import accessible, inspect_pair, LIMIT
 import csv
 import io
 import os
@@ -36,26 +38,21 @@ class Package:
     def date(self):
         return datetime.fromtimestamp(self.stamp).strftime('%d/%m/%Y %H:%M')
 
-    @property
+    @cached_property
+    def search_text(self):
+        return normalized(self.company+' '+self.period+' '+self.job)
+
+    @cached_property
     def cells(self):
         return (self.company, self.cnpj, self.period, money(self.das), *self.states,
                 self.date, 'Anterior' if self.previous else 'Atual')
 
 
 HEADERS = ('Empresa', 'CNPJ', 'Competência', 'DAS registrado', 'Recibo PGDAS-D', 'Guia DAS', 'Registro', 'Versão')
-LIMIT = 30 * 1024 * 1024
 
 
 def money(n):
     return '—' if n is None else format(n, ',.2f').translate(str.maketrans(',.', '.,'))
-
-
-def accessible(path):
-    try:
-        return (path is not None and path.is_absolute() and path.suffix.lower() == '.pdf'
-                and not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= LIMIT)
-    except (OSError, ValueError):
-        return False
 
 
 def load():
@@ -74,9 +71,10 @@ def load():
     result = []
     for job, ((cnpj, period, das), company, stamp, files) in groups.items():
         paths = files.get('receipt'), files.get('guide')
-        states = tuple(ok if accessible(p) else 'Indisponível' if p else 'Sem registro'
-                       for p, ok in zip(paths, ('Localizado', 'Localizada')))
-        if paths[0] and paths[0] == paths[1]:
+        valid, duplicate = inspect_pair(files)
+        states = tuple(ok if kind in valid else 'Indisponível' if kind in files else 'Sem registro'
+                       for kind, ok in [('receipt','Localizado'), ('guide','Localizada')])
+        if duplicate:
             states = ('Conferir', 'Conferir')
         key = cnpj, period
         result.append(Package(job, company or '—', cnpj, period, das, stamp, paths, states, key in seen))
@@ -88,7 +86,7 @@ def filtered(rows, query='', period='', status='', history=False):
     term = normalized(query.strip())
     digits = re.sub(r'[./\s-]', '', term)
     return [r for r in rows if (history or not r.previous) and (not period or r.period == period)
-            and (term in normalized(r.company+' '+r.period+' '+r.job)
+            and (not term or term in r.search_text
                  or (digits.isdigit() and digits in r.cnpj))
             and (not status or (status == 'ok' and r.complete)
                  or (status == 'missing' and not r.complete)

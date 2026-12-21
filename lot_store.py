@@ -24,7 +24,10 @@ def transaction():
 
 
 def snapshot():
-    with transaction() as db:
+    with closing(journal.connect()) as db:
+        db.row_factory = sqlite3.Row
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_lot'").fetchone():
+            return []
         return [dict(r) for r in db.execute('SELECT * FROM pending_lot ORDER BY seq')]
 
 
@@ -55,17 +58,7 @@ def claim(job):
 
 
 def has_pair(job):
-    with closing(journal.connect()) as db:
-        paths=dict(db.execute('SELECT kind,path FROM documents WHERE job=? AND cnpj=? AND period=? AND das=?',
-                              (job['id'],job['cnpj'],job['period'],job['das'])))
-    if set(paths)!={'receipt','guide'}:
-        return False
-    try:
-        receipt,guide=Path(paths['receipt']),Path(paths['guide'])
-        return all(p.suffix.lower()=='.pdf' and p.is_file() and not p.is_symlink()
-                   and p.stat().st_size>0 for p in (receipt,guide)) and not receipt.samefile(guide)
-    except (ValueError,OSError,TypeError):
-        return False
+    return journal.archived_kinds(job) == {'receipt', 'guide'}
 
 
 def finish(job):

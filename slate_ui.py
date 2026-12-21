@@ -344,7 +344,7 @@ def apply(w,dark,size):
             item=w.das_table.item(row,col)
             if item and item.data(Qt.ItemDataRole.UserRole) in ('diff','match','divergence','retained'):
                 tint(item,dark)
-    for table in w.findChildren(QTableWidget):
+    for table in [*w.findChildren(QTableWidget), w.documents.table]:
         table.setShowGrid(False)
         table.setAlternatingRowColors(table is w.das_table or table is w.documents.table)
         table.verticalHeader().setDefaultSectionSize(max(32,size*2+9) if compact else max(43,size*3+9))

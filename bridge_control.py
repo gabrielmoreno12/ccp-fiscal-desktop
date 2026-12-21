@@ -8,10 +8,13 @@ def root():
     p.mkdir(parents=True,exist_ok=True)
     return p
 
-def write(path,data):
+def write(path,data,*,indent=None):
     tmp=path.with_name(uuid.uuid4().hex+'.tmp')
     try:
-        tmp.write_text(json.dumps(data,allow_nan=False),encoding='utf-8')
+        with tmp.open('x',encoding='utf-8') as stream:
+            json.dump(data,stream,allow_nan=False,ensure_ascii=False,indent=indent)
+            stream.flush()
+            os.fsync(stream.fileno())
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)

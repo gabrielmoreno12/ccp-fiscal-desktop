@@ -3,6 +3,7 @@ import os, sqlite3, time, json
 from pathlib import Path
 from contextlib import closing
 from bridge_control import root
+from archive_checks import accessible, inspect_pair
 
 def connect():
     db=sqlite3.connect(root()/'monitor.sqlite3',timeout=3)
@@ -15,6 +16,7 @@ def connect():
 def initialize(db):
     db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
+    db.execute('CREATE INDEX IF NOT EXISTS documents_by_stamp ON documents(stamp DESC,job,kind)')
     db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
     if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
         db.execute('BEGIN IMMEDIATE')
@@ -58,7 +60,19 @@ def archived_kinds(job):
     with closing(connect()) as db:
         rows=db.execute('SELECT kind,path FROM documents WHERE job=? AND cnpj=? AND period=? AND das=?',
                         (job['id'],job['cnpj'],job['period'],job['das'])).fetchall()
-    return {kind for kind,path in rows if Path(path).is_file() and not Path(path).is_symlink()}
+    return inspect_pair(dict(rows), header=True)[0]
+
+
+def document_path(job_id, kind):
+    """Use the primary key even for jobs outside the 400 most recent packages."""
+    if not isinstance(job_id, str) or not job_id or kind not in ('receipt','guide'):
+        return None
+    with closing(connect()) as db:
+        row = db.execute('SELECT path FROM documents WHERE job=? AND kind=?', (job_id,kind)).fetchone()
+    if row and accessible(row[0], header=True):
+        return Path(row[0])
+    return None
+
 
 def documents():
     with closing(connect()) as db:
@@ -68,7 +82,15 @@ def documents():
     groups={}
     for job,kind,cnpj,period,das,path,stamp,company in rows:
         entry=groups.setdefault(job,dict(id=job,cnpj=cnpj,companyName=company,period=period,das=das,stamp=stamp,files={}))
-        entry['files'][kind]={'path':path,'available':Path(path).is_file()}
+        entry['files'][kind]={'path':path,'available':False}
+        if (cnpj,period,das) != (entry['cnpj'],entry['period'],entry['das']):
+            entry['conflict']=True
+    for entry in groups.values():
+        if not entry.get('conflict'):
+            files=entry['files']
+            valid,_=inspect_pair({k:v['path'] for k,v in files.items()})
+            for kind in valid:
+                files[kind]['available']=True
     return list(groups.values())
 
 def event(stage,detail='',job=''):

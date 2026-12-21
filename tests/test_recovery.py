@@ -125,6 +125,33 @@ class Recovery(unittest.TestCase):
         backup.restore(self.base,copy,backup.ASSISTED)
         self.assertEqual(h.get(c)[2],1)
 
+    def test_daily_replaces_corruption_and_caches_only_unchanged(self):
+        cache={}
+        damaged=backup.snapshot(self.base,'diario')
+        backup.daily(self.base,cache)
+        with patch.object(backup,'verify',side_effect=AssertionError):
+            backup.daily(self.base,cache)
+        (damaged/backup.LEDGER).write_bytes(b'invalid')
+        backup.daily(self.base,cache)
+        created,=set(damaged.parent.glob('diario-*'))-{damaged}
+        self.assertIn(backup.LEDGER,backup.verify(created))
+        self.assertTrue(damaged.exists())
+        (created/backup.MANIFEST).write_text('null')
+        backup.daily(self.base,cache)
+        newest,=set(damaged.parent.glob('diario-*'))-{damaged,created}
+        self.assertIn(backup.LEDGER,backup.verify(newest))
+
+    def test_no_unverified_database_sidecars(self):
+        bridge_monitor.event('sample')
+        copy=backup.snapshot(self.base)
+        for ext in ('-wal','-shm','-journal'):
+            sidecar=copy/(backup.MONITOR+ext)
+            sidecar.write_bytes(b'example')
+            with self.assertRaises(ValueError):
+                backup.verify(copy)
+            sidecar.unlink()
+        self.assertIn(backup.MONITOR,backup.verify(copy))
+
     def test_daily_and_retention(self):
         normal=backup.snapshot(self.base)
         for i in range(8):

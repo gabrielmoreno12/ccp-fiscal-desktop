@@ -20,6 +20,7 @@ def install(w):
     w.backup_running=False
     timer=QTimer(w)
     w.daily_timer=timer
+    verified={}
     def start():
         if w.backup_running or QApplication.activeModalWidget() or not idle(w):return
         w.backup_running=True
@@ -28,7 +29,7 @@ def install(w):
         output=w.q
         def task():
             try:
-                backup.daily(base)
+                backup.daily(base,verified)
                 output.put(('backup_end',True))
             except Exception:output.put(('backup_end',False))
         Thread(target=task,daemon=True).start()

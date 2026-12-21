@@ -1,4 +1,5 @@
-import json, os
+import json
+from bridge_control import write
 from pathlib import Path
 import keyring
 from keyring.backends.Windows import WinVaultKeyring
@@ -13,7 +14,7 @@ def save(path, settings, password):
         v.set_password(SERVICE, ACCOUNT, password)
     else:
         forget_password()
-    tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(settings,ensure_ascii=False),encoding='utf-8'); os.replace(tmp,path)
+    write_settings(path,settings)
 def forget_password():
     v=vault()
     if v.get_password(SERVICE,ACCOUNT) is not None: v.delete_password(SERVICE,ACCOUNT)
@@ -47,6 +48,5 @@ def save_profile(path,settings,name,cert,password,remember):
     write_settings(path,settings)
 
 def write_settings(path,settings):
-    tmp=path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(settings,ensure_ascii=False),encoding='utf-8')
-    os.replace(tmp,path)
+    write(path,settings)
+

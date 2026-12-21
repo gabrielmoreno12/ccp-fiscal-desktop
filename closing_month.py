@@ -1,8 +1,7 @@
 """Read-only reconciliation of local evidence. No tax calculation or transmission."""
 from contextlib import closing
 import csv
-from pathlib import Path
-import os
+from archive_checks import inspect_pair
 import json
 
 import bridge_monitor as journal
@@ -13,23 +12,13 @@ import lot_store
 from exercises import approved_period
 
 
-def available(path):
-    try:
-        p=Path(path)
-        return p.suffix.lower()=='.pdf' and not p.is_symlink() and p.is_file() and p.stat().st_size>0
-    except (OSError, ValueError):
-        return False
-
-
 def build_row(r, attempt=None, active=None):
     name=r['name']
     cnpj=r['cnpj']
     stage=(attempt or {}).get('phase')
     paths=r.get('paths',{})
-    receipt=available(paths['receipt']) if 'receipt' in paths else False
-    guide=available(paths['guide']) if 'guide' in paths else False
-    if receipt and guide and os.path.normcase(os.path.abspath(paths['receipt']))==os.path.normcase(os.path.abspath(paths['guide'])):
-        receipt=guide=False
+    valid, _ = inspect_pair(paths)
+    receipt, guide = 'receipt' in valid, 'guide' in valid
     status=r.get('status','Sem conferência')
     state=stats.STATES.get(status,status)
     issued=r.get('issued')

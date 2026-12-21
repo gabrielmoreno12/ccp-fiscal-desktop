@@ -4,19 +4,71 @@ from pathlib import Path
 from queue import SimpleQueue, Empty
 from threading import Thread
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, QAbstractTableModel, QModelIndex
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog,
-    QHeaderView, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget)
+    QHeaderView, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QTableView, QVBoxLayout, QWidget)
 
 import document_library as lib
 from stats_ui import options, label
 
 
-class Cell(QTableWidgetItem):
-    def __lt__(self, other):
-        return self.key < other.key
+class PackageModel(QAbstractTableModel):
+    """Keep one record per package. Only format cells requested by the view."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+        self.column = 6
+        self.order = Qt.SortOrder.DescendingOrder
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(lib.HEADERS)
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return lib.HEADERS[section]
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        row, col = self.rows[index.row()], index.column()
+        if role == Qt.ItemDataRole.DisplayRole:
+            return row.cells[col]
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return row.cells[col]+'  ·  '+row.job
+        if col == 3 and role == Qt.ItemDataRole.TextAlignmentRole:
+            return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+
+    def key(self, row):
+        if self.column == 2:
+            return row.period[3:]+row.period[:2]
+        if self.column == 3:
+            return (row.das is not None, row.das)
+        if self.column == 6:
+            return row.stamp
+        return row.cells[self.column].casefold()
+
+    def replace(self, rows):
+        ordered = sorted(rows,key=self.key,reverse=self.order==Qt.SortOrder.DescendingOrder)
+        self.beginResetModel()
+        self.rows = ordered
+        self.endResetModel()
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        if not 0 <= column < len(lib.HEADERS):
+            return
+        self.column, self.order = column, order
+        ordered = sorted(self.rows,key=self.key,reverse=order==Qt.SortOrder.DescendingOrder)
+        self.layoutAboutToBeChanged.emit()
+        indexes = self.persistentIndexList()
+        positions = {row.job:i for i,row in enumerate(ordered)} if indexes else {}
+        moved = [self.index(positions[self.rows[i.row()].job],i.column()) for i in indexes]
+        self.rows = ordered
+        self.changePersistentIndexList(indexes,moved)
+        self.layoutChanged.emit()
 
 
 class Documents(QWidget):
@@ -53,8 +105,9 @@ class Documents(QWidget):
         for control in (self.period, self.status, self.history):
             filters.addWidget(control)
         layout.addLayout(filters)
-        self.table = QTableWidget(0,len(lib.HEADERS))
-        self.table.setHorizontalHeaderLabels(lib.HEADERS)
+        self.table = QTableView()
+        self.model = PackageModel(self.table)
+        self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -62,9 +115,11 @@ class Documents(QWidget):
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
         header.setMinimumSectionSize(80)
+        header.setResizeContentsPrecision(64)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch)
         header.setSortIndicator(6,Qt.SortOrder.DescendingOrder)
+        self.table.setSortingEnabled(True)
         self.table.setShowGrid(False)
         layout.addWidget(self.table,1)
         self.scope = label('','statsMuted')
@@ -87,8 +142,8 @@ class Documents(QWidget):
         self.note.setWordWrap(True)
         self.note.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.note)
-        self.table.cellDoubleClicked.connect(self.open_cell)
-        self.table.itemSelectionChanged.connect(self.update_scope)
+        self.table.doubleClicked.connect(self.open_cell)
+        self.table.selectionModel().selectionChanged.connect(self.update_scope)
         self.debounce = QTimer(self)
         self.debounce.setSingleShot(True)
         self.debounce.timeout.connect(self.render)
@@ -177,34 +232,20 @@ class Documents(QWidget):
         self.debounce.stop()
         rows = lib.filtered(self.rows,self.search.text(),self.period.currentData(),
                             self.status.currentData(),self.history.isChecked())
-        self.table.setUpdatesEnabled(False)
-        self.table.setSortingEnabled(False)
         self.table.clearSelection()
-        self.table.setRowCount(len(rows))
-        for i,row in enumerate(rows):
-            for j,value in enumerate(row.cells):
-                cell = Cell(value)
-                cell.record = row
-                cell.key = {2:row.period[3:]+row.period[:2],3:row.das if row.das is not None else -1,
-                            6:row.stamp}.get(j,value.casefold())
-                cell.setToolTip(value+'  ·  '+row.job)
-                if j==3:
-                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                self.table.setItem(i,j,cell)
-        self.table.setSortingEnabled(True)
-        self.table.setUpdatesEnabled(True)
+        self.model.replace(rows)
         self.stats.setText(lib.summary(rows) if rows else 'Nenhum pacote encontrado para os filtros atuais.')
         self.update_scope()
 
     def selection(self):
-        return [self.table.item(i,0).record for i in sorted(idx.row() for idx in self.table.selectionModel().selectedRows())]
+        return [self.model.rows[i] for i in sorted(idx.row() for idx in self.table.selectionModel().selectedRows())]
 
     def scope_rows(self):
-        return self.selection() or [self.table.item(i,0).record for i in range(self.table.rowCount())]
+        return self.selection() or list(self.model.rows)
 
     def update_scope(self):
         chosen = self.selection()
-        count = len(chosen) or self.table.rowCount()
+        count = len(chosen) or len(self.model.rows)
         ready = not self.task and not self.debounce.isActive()
         self.scope.setText(f'Exportar seleção ({count})  ·  '+lib.summary(chosen) if chosen
                            else f'Exportar todos os {count} pacotes exibidos. Use Ctrl ou Shift para selecionar parte da lista.')
@@ -216,12 +257,13 @@ class Documents(QWidget):
                 enabled = bool(chosen)
             button.setEnabled(ready and enabled)
 
-    def open_cell(self, i, col):
+    def open_cell(self, index):
+        i, col = index.row(), index.column()
         if col not in (4,5):
             return
-        row = self.table.item(i,0).record
+        row = self.model.rows[i]
         path = row.paths[col-4]
-        if row.states[col-4]=='Conferir' or not lib.accessible(path) or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        if row.states[col-4]=='Conferir' or not lib.accessible(path, header=True) or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             self.note.setText('PDF indisponível. Verifique o arquivo e atualize a lista.')
 
     def folder(self):

@@ -1,4 +1,4 @@
-"""Atualizações do CCP Fiscal: somente releases estáveis do canal oficial público."""
+"""Atualizações do CCP Fiscal: releases estáveis e beta do canal oficial público."""
 import hashlib
 import json
 import os
@@ -21,8 +21,8 @@ def urlopen(req,timeout):
     if p.scheme!='https' or p.hostname not in {'github.com','api.github.com'} or p.username or p.password or p.port not in (None,443): raise ValueError('Origem de atualização não autorizada')
     return build_opener(ReleaseRedirect()).open(req,timeout=timeout)
 
-APP_VERSION = '0.41'
-APP_TAG = "v0.41-beta.1"
+APP_VERSION = '0.42'
+APP_TAG = "v0.42-beta.1"
 REPO = "gabrielmoreno12/ccp-fiscal-releases"
 LATEST_URL = "https://api.github.com/repos/" + REPO + "/releases/latest"
 INSTALLER = "CCP_Fiscal_Setup.exe"
@@ -46,17 +46,23 @@ def _fetch(url, limit=65536, timeout=12):
     return data
 
 
-def _asset_url(release, name):
-    assets = release.get("assets") or []
-    match = next((a for a in assets if a.get("name") == name), None)
-    if not match:
-        raise ValueError("Instalador ou checksum ausente na release")
-    url = match.get("browser_download_url", "")
-    parsed = urlparse(url)
-    prefix = "/" + REPO + "/releases/download/"
-    if parsed.scheme != "https" or parsed.hostname != "github.com" or not parsed.path.startswith(prefix) or parsed.username or parsed.password:
+def _check_url(url, tag, name):
+    release_key(tag)
+    if url != f"https://github.com/{REPO}/releases/download/{tag}/{name}":
         raise ValueError("Endereço de atualização não autorizado")
     return url
+
+
+def _asset(release, name):
+    assets = release.get("assets")
+    matches = [a for a in assets if isinstance(a, dict) and a.get("name") == name] if isinstance(assets, list) else []
+    if len(matches) != 1:
+        raise ValueError("Arquivo ausente ou duplicado na release")
+    return matches[0]
+
+
+def _asset_url(release, name):
+    return _check_url(_asset(release, name).get("browser_download_url"), release.get("tag_name"), name)
 
 
 def release_key(tag):
@@ -79,14 +85,17 @@ def check_latest(include_beta=False):
     releases = payload if isinstance(payload, list) else [payload]
     candidates = []
     for release in releases:
-        if release.get("draft") or (release.get("prerelease") and not include_beta):
+        if not isinstance(release, dict) or release.get("draft") or (release.get("prerelease") and not include_beta):
             continue
         tag = release.get("tag_name", "")
         try:
             key = release_key(tag)
-            if key <= release_key(APP_TAG):
+            if key <= release_key(APP_TAG) or (not include_beta and not key[1]):
                 continue
-            candidates.append((key, {"tag": tag, "notes": str(release.get("body") or "")[:1200],
+            digest = _asset(release, INSTALLER).get("digest")
+            if digest is not None and not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(digest)):
+                continue
+            candidates.append((key, {"tag": tag, "digest": digest, "notes": str(release.get("body") or "")[:1200],
                 "installer": _asset_url(release, INSTALLER), "hash": _asset_url(release, HASHFILE)}))
         except ValueError:
             continue
@@ -95,11 +104,14 @@ def check_latest(include_beta=False):
 
 def download_installer(info, destination, progress=None, *, with_digest=False):
     """Baixa e valida SHA-256 antes de autorizar a execução do instalador."""
+    _check_url(info.get("hash"), info.get("tag"), HASHFILE)
+    _check_url(info.get("installer"), info.get("tag"), INSTALLER)
     expected_text = _fetch(info["hash"], limit=4096).decode("utf-8").strip()
     expected = expected_text.split()[0].lower() if expected_text else ""
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise ValueError("Checksum inválido")
-    release_key(info['tag'])
+    if info.get("digest") is not None and str(info["digest"]).lower() != "sha256:" + expected:
+        raise ValueError("SHA-256 da release difere do arquivo de verificação")
     root = Path(destination)
     root.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(root).free < MAX_BYTES:raise OSError('Espaço insuficiente para atualização')
@@ -111,7 +123,10 @@ def download_installer(info, destination, progress=None, *, with_digest=False):
         with os.fdopen(fd, "wb") as out:
             req = Request(info["installer"], headers={"User-Agent": "CCP-Fiscal/" + APP_VERSION})
             with urlopen(req, timeout=90) as response:
-                length = int(getattr(response, 'headers', {}).get('Content-Length', 0) or 0)
+                declared = getattr(response, 'headers', {}).get('Content-Length')
+                length = int(declared) if declared is not None else 0
+                if declared is not None and not 1024 <= length <= MAX_BYTES:
+                    raise ValueError("Tamanho de instalador inválido")
                 while True:
                     chunk = response.read(1024 * 1024)
                     if not chunk:
@@ -122,6 +137,10 @@ def download_installer(info, destination, progress=None, *, with_digest=False):
                     digest.update(chunk)
                     out.write(chunk)
                     if progress: progress(total, length)
+            if length and total != length:
+                raise ValueError("Download incompleto ou de tamanho divergente")
+            out.flush()
+            os.fsync(out.fileno())
         if total < 1024 or digest.hexdigest() != expected:
             raise ValueError("Falha na verificação SHA-256 do instalador")
         if target.exists():

@@ -1,5 +1,6 @@
 import re
 import json
+from bridge_control import write
 from pathlib import Path
 from core import valid_cnpj
 
@@ -41,9 +42,7 @@ def load(path):
 
 def save(path,rows):
     rows=validate(rows)
-    tmp=path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(rows,ensure_ascii=False,indent=2),encoding='utf-8')
-    tmp.replace(path)
+    write(path,rows,indent=2)
 
 def folder_map(rows):
     return {r['cnpj']:r['code']+'-'+r['alias'] for r in validate(rows) if r['cnpj']}
