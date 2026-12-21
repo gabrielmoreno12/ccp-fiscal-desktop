@@ -1,5 +1,6 @@
 """Monthly worklist and a wholly separate, offline practice dialog."""
 from datetime import datetime
+from xp_style import is_dark
 from queue import SimpleQueue, Empty
 from threading import Thread
 
@@ -190,7 +191,7 @@ class Monthly(PeriodPanel):
         self.notice.setText((f'{counts[1]} de {len(rows)} empresas com recibo e guia localizados sem alertas do painel  ·  '+datetime.now().strftime('%H:%M')
                              if rows else 'Cadastre empresas ou importe os relatórios SN para acompanhar o fechamento.'))
         import slate_ui
-        dark=self.host.theme.currentText()=='Escuro'
+        dark=is_dark(self.host.theme.currentText())
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
         for i,row in enumerate(rows):

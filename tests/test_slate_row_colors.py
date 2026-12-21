@@ -14,6 +14,7 @@ class SlateRowColors(unittest.TestCase):
             from pathlib import Path
             from app import Window
             import slate_ui as slate
+            from xp_style import THEMES, is_dark, BLACK
             qt=QApplication.instance() or QApplication([])
             qt.setStyle("Fusion")
             self.assertFalse(QIcon(str(Path(__file__).resolve().parents[1]/'ccp.ico')).isNull())
@@ -43,9 +44,11 @@ class SlateRowColors(unittest.TestCase):
                         image=pix.toImage()
                         x,y=round((rect.left()+5)*pix.devicePixelRatio()),round((rect.top()+4)*pix.devicePixelRatio())
                         self.assertTrue(image.valid(x,y),f'Cell not visible: {row},{col}, {rect}, {image.size()}')
+                        if item.data(Qt.ItemDataRole.UserRole)=='match' and theme==BLACK:
+                            expected='#252830'  # match text uses the table surface
                         self.assertEqual(image.pixelColor(x,y).name(),expected,f'row={row}, col={col}')
-                    for theme in ('Claro','Escuro'):
-                        dark=theme=='Escuro'
+                    for theme in THEMES:
+                        dark=is_dark(theme)
                         window.theme.setCurrentText(theme)
                         window.navigate(6)
                         window.das_table.clearSelection()

@@ -9,6 +9,8 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import *
 import bridge_monitor as journal
 from slate_icons import SVG
+import xp_ui
+import xp_style
 
 GROUPS = [
     ('', [(8,'Visão geral'),(12,'Estatísticas')]),
@@ -27,23 +29,23 @@ def icon(index, color):
     return QIcon(canvas)
 
 def navigation(w, layout):
-    area=QScrollArea()
+    area=w.nav_area=QScrollArea()
     area.setWidgetResizable(True)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setFrameShape(QFrame.Shape.NoFrame)
     container=QWidget()
+    container.setObjectName('navCanvas')
     area.setWidget(container)
-    col=QVBoxLayout(container)
+    col=w.nav_layout=QVBoxLayout(container)
     col.setContentsMargins(0,0,0,0)
     col.setSpacing(3)
     layout.addWidget(area,1)
     w.groups=[]
-    for title,entries in GROUPS:
-        if title:
-            label=QLabel(title.upper())
-            label.setObjectName('category')
-            col.addWidget(label)
-            w.groups.append(label)
+    headings = ('Principal','Consultas fiscais','Apuração e declarações','Gestão e arquivos','Sistema')
+    for xp_title,(title,entries) in zip(headings,GROUPS):
+        group=xp_ui.NavGroup(title,xp_title)
+        col.addWidget(group)
+        w.groups.append(group)
         for index,name in entries:
             b=QPushButton(name)
             b.setCheckable(True)
@@ -52,7 +54,7 @@ def navigation(w, layout):
             b.clicked.connect(lambda _,i=index:w.navigate(i))
             w.nav[index]=b
             w.nav_names[index]=name
-            col.addWidget(b)
+            group.add(b)
     col.addStretch()
     w.slide=QVariantAnimation(w)
     w.slide.setDuration(180)
@@ -68,7 +70,7 @@ def mount(w, outer):
     column=QVBoxLayout()
     column.setSpacing(0)
     outer.addLayout(column,1)
-    bar=QFrame()
+    bar=w.slate_bar=QFrame()
     bar.setObjectName('top')
     line=QHBoxLayout(bar)
     line.setContentsMargins(20,8,20,8)
@@ -76,7 +78,7 @@ def mount(w, outer):
     line.addWidget(w.breadcrumb,1)
     w.quick=tool(w,'  Buscar   Ctrl+K',w.command_palette)
     w.compact=tool(w,'',lambda:w.density.setCurrentIndex(1-w.density.currentIndex()))
-    w.night=tool(w,'',lambda:w.theme.setCurrentIndex(1-w.theme.currentIndex()))
+    w.night=tool(w,'',lambda:w.theme.setCurrentText(xp_style.PARTNER[w.theme.currentText()]))
     for b in (w.quick,w.compact,w.night):
         line.addWidget(b)
     column.addWidget(bar)
@@ -194,6 +196,7 @@ def build(w):
         content=w.stack.widget(index)
         content.setBackgroundRole(QPalette.ColorRole.Window)
         content.setAutoFillBackground(True)
+    w.xp_bar=xp_ui.Chrome(w)
     w.incoming=SimpleQueue()
     w.reading=False
     w.results_timer=QTimer(w)
@@ -255,7 +258,10 @@ def consume(w):
     w.results_timer.stop()
     w.reading=False
     if index!=w.stack.currentIndex():
-        refresh(w)
+        # Only these two pages share the history reader. A late result must
+        # never reset a different page that already loaded its own data.
+        if w.stack.currentIndex() in (8,9):
+            refresh(w)
         return
     if error:
         w.record('Falha ao ler histórico local do Bridge · '+error)
@@ -271,18 +277,21 @@ def consume(w):
 def navigate(w,i):
     changed=w.stack.currentIndex()!=i
     w.stack.setCurrentIndex(i)
+    if changed and w.stack.retro:w.stack.updateGeometry()
     if changed:
         w.view_scroll.horizontalScrollBar().setValue(0)
         w.view_scroll.verticalScrollBar().setValue(0)
     for j,b in w.nav.items():b.setChecked(i==j)
     w.breadcrumb.setText('CCP Fiscal   /   '+w.nav_names[i])
+    w.xp_bar.location.setText(w.nav_names[i])
+    xp_ui.reveal(w,i)
     refresh(w)
     if changed:
         w.stack.currentWidget().update()
         w.view_scroll.viewport().update()
 
 
-def apply(w,dark,size):
+def apply_slate(w,dark,size):
     bg,side,fg,muted,line,accent,hover,sel=(
         ('#0d1117','#161b22','#e6edf3','#a5b1bf','#30363d','#79b8ff','#212830','#183451')
         if dark else ('#ffffff','#f6f8fa','#1f2328','#59636e','#d1d9e0','#0969da','#eff2f5','#ddedff'))
@@ -298,6 +307,7 @@ def apply(w,dark,size):
     pad=4 if compact else 7
     q.setStyleSheet(f"""
     QMainWindow,QDialog,QMessageBox,QMenu,QToolTip {{background:{bg};color:{fg}}}
+    QGroupBox#batchPanel {{border:none;margin:0;padding:0}}
     QFrame#sidebar,QFrame#sidebar QWidget {{background:{side};color:{fg}}}
     QFrame#sidebar {{border-right:1px solid {line}}}
     QFrame#top {{background:{bg};border-bottom:1px solid {line}}}
@@ -333,24 +343,57 @@ def apply(w,dark,size):
     QFrame#sidebar QPushButton#terminalNav:checked {{background:{sel};border-left:3px solid {accent};font-weight:600}}
     QToolTip {{padding:5px;border:1px solid {line}}}
     """)
+
+
+def apply(w,size):
+    name=w.theme.currentText()
+    xp=xp_style.is_xp(name)
+    dark=xp_style.is_dark(name)
+    compact=w.density.currentIndex()==0
+    q=QApplication.instance()
     w.slide.stop()
-    w.sidebar_expanded_width=max(212,218+(size-11)*14)
+    w.stack.retro=xp
+    w.stack.updateGeometry()
+    w.batch_panel.arrange(w,xp,size,compact)
+    w.slate_bar.setVisible(not xp)
+    w.xp_bar.sync(w,xp)
+    xp_ui.sidebar(w,xp)
+    if xp:
+        xp_style.apply(q,dark,size,compact)
+        w.icon_color='#e6eaf2' if dark else '#164ea9'
+        widest=max(w.nav[i].fontMetrics().horizontalAdvance(label) for i,label in w.nav_names.items())
+        headers=max(group.toggle.sizeHint().width() for group in w.groups)
+        w.sidebar_expanded_width=max(232,widest+90,headers+40)
+        w.batch_panel.header.adapt()
+    else:
+        apply_slate(w,dark,size)
+        w.icon_color='#e6edf3' if dark else '#1f2328'
+        w.sidebar_expanded_width=max(212,218+(size-11)*14)
     w.sidebar.setFixedWidth(64 if w.sidebar_collapsed else w.sidebar_expanded_width)
     w.night.setText(' Claro' if dark else ' Escuro')
     w.compact.setText(' Confortável' if compact else ' Compactar')
-    w.icon_color=fg
-    for i,b in [*w.nav.items(),(13 if dark else 12,w.night),(14,w.compact),(19,w.quick),(16 if w.sidebar_collapsed else 15,w.sidebar_toggle)]:
-        b.setIcon(icon(6 if b is w.nav[15] else 20 if b is w.nav[12] else 2 if b is w.nav[14] else 21 if b is w.nav[13] else i,fg))
+    for i,b in w.nav.items():
+        b.setIcon(xp_ui.icon(i) if xp else icon({15:6,12:20,14:2,13:21}.get(i,i),w.icon_color))
+        extent=max(16,size+6) if xp else 16
+        b.setIconSize(QSize(extent,extent))
+    for i,b in [(13 if dark else 12,w.night),(14,w.compact),(19,w.quick),(16 if w.sidebar_collapsed else 15,w.sidebar_toggle)]:
+        b.setIcon(icon(i,w.icon_color))
         b.setIconSize(QSize(16,16))
-    for row in range(w.das_table.rowCount()):
-        for col in range(w.das_table.columnCount()):
-            item=w.das_table.item(row,col)
-            if item and item.data(Qt.ItemDataRole.UserRole) in ('diff','match','divergence','retained'):
-                tint(item,dark)
+    for grid in (w.das_table,w.monthly.table):
+        for row in range(grid.rowCount()):
+            for col in range(grid.columnCount()):
+                item=grid.item(row,col)
+                if item and item.data(Qt.ItemDataRole.UserRole) in ('diff','match','divergence','retained'):
+                    tint(item,dark)
     for table in [*w.findChildren(QTableWidget), w.documents.table]:
         table.setShowGrid(False)
-        table.setAlternatingRowColors(table is w.das_table or table is w.documents.table)
-        table.verticalHeader().setDefaultSectionSize(max(32,size*2+9) if compact else max(43,size*3+9))
+        table.setAlternatingRowColors(xp or table is w.das_table or table is w.documents.table)
+        if xp:
+            minimum=32 if table is w.table or table in w.sat_tables.values() else 27
+            height=max(minimum,size*2+8) if compact else max(40,size*3+9)
+        else:
+            height=max(32,size*2+9) if compact else max(43,size*3+9)
+        table.verticalHeader().setDefaultSectionSize(height)
     w.das_table.fit_columns()
     w.das_table.sync_geometry()
     for b in w.findChildren(QPushButton):

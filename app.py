@@ -22,6 +22,8 @@ from safety import fiscal_status, backup_settings
 from sat import probe, sync
 
 import slate_ui as slate
+import xp_ui
+import xp_style
 from exercises import EXERCISES
 
 # Separate roles keep display text, fiscal values and row identity independent.
@@ -248,6 +250,7 @@ class DasNumberDetails(QPlainTextEdit):
 class BlockProgress(QProgressBar):
     def __init__(self):
         super().__init__()
+        self.setTextVisible(False)
         self.phase=0
         self.animation=QTimer(self)
         self.animation.timeout.connect(self.advance)
@@ -257,8 +260,11 @@ class BlockProgress(QProgressBar):
             self.phase=(self.phase+1)%24
             self.update()
     def paintEvent(self,event):
+        name=self.window().theme.currentText() if hasattr(self.window(),'theme') else 'Claro'
+        if xp_style.is_xp(name):
+            return super().paintEvent(event)
         p=QPainter(self)
-        dark=self.window().theme.currentText()=='Escuro' if hasattr(self.window(),'theme') else False
+        dark=xp_style.is_dark(name)
         count=24
         gap=3
         width=max(1,(self.width()-(count-1)*gap)/count)
@@ -284,8 +290,8 @@ class Window(QMainWindow):
         header=QHBoxLayout(); header.setContentsMargins(0,0,0,0); header.setSpacing(2); header.addWidget(brand,1)
         self.sidebar_toggle=QToolButton(); self.sidebar_toggle.setObjectName('sidebarToggle'); self.sidebar_toggle.setFixedSize(23,24); self.sidebar_toggle.setToolTip('Recolher menu'); self.sidebar_toggle.setAccessibleName('Recolher menu lateral'); self.sidebar_toggle.clicked.connect(self.toggle_sidebar)
         header.addWidget(self.sidebar_toggle,0,Qt.AlignmentFlag.AlignRight); sl.addLayout(header)
-        self.sidebar_subtitle=QLabel('CCP Soluções Contábeis'); sl.addWidget(self.sidebar_subtitle); sl.addSpacing(8)
-        self.stack=QStackedWidget(); self.nav={}; self.nav_names={}
+        self.sidebar_subtitle=QLabel('CCP Soluções Contábeis'); sl.addWidget(self.sidebar_subtitle); self.sidebar_spacer=QSpacerItem(0,8); sl.addSpacerItem(self.sidebar_spacer)
+        self.stack=xp_ui.Pages(); self.nav={}; self.nav_names={}
         slate.navigation(self,sl)
         self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); self.sidebar_version=QLabel('Desktop • '+APP_LABEL); sl.addWidget(self.sidebar_version); outer.addWidget(side); slate.mount(self,outer)
         for label in (self.certstatus,self.sidebar_version,self.sidebar_subtitle):label.setObjectName('quiet')
@@ -333,7 +339,7 @@ class Window(QMainWindow):
         self.env=QComboBox(); self.env.addItems(list(HOSTS)); self.env.setCurrentText(saved.get('env','Produção')); self.env.currentTextChanged.connect(self.update_status); fl.addRow('Ambiente',self.env)
         fl=section('Aparência')
         self.density=QComboBox(); self.density.addItems(['Compacta','Confortável']); self.density.setCurrentText(ap.get('density','Compacta')); fl.addRow('Densidade',self.density); self.density.currentTextChanged.connect(self.apply)
-        self.theme=QComboBox(); self.theme.addItems(['Claro','Escuro']); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
+        self.theme=QComboBox(); self.theme.addItems(xp_style.THEMES); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
         self.size=QComboBox(); self.size.addItems([str(n) for n in range(9,21)]); self.size.setCurrentText(str(ap.get('size',10))); fl.addRow('Fonte (pt)',self.size); self.theme.currentTextChanged.connect(self.apply); self.size.currentTextChanged.connect(self.apply)
         fl=section('Atualizações — '+APP_LABEL)
         self.update_channel=QComboBox(); self.update_channel.addItems(['Estável','Beta']); self.update_channel.setCurrentText(ap.get('channel','Estável')); fl.addRow('Canal de atualização',self.update_channel); self.update_channel.currentTextChanged.connect(self.apply)
@@ -341,26 +347,24 @@ class Window(QMainWindow):
         for frame in content.findChildren(QFrame,options=Qt.FindChildOption.FindDirectChildrenOnly):
             for label in frame.findChildren(QLabel):
                 if label.text() in ('Certificado A1','Senha','Pasta de destino','NSU inicial — NFS-e','Ambiente','Tema','Fonte (pt)','Canal de atualização'):label.setMinimumWidth(190)
-        savebar=QHBoxLayout(); backup_button=QPushButton('Backups e recuperação')
+        savebar=QHBoxLayout(); backup_button=self.backup_button=QPushButton('Backups e recuperação')
         backup_button.clicked.connect(lambda:backup_ui.show(self))
         savebar.addWidget(backup_button)
         savebar.addStretch(); b=QPushButton('Salvar configurações'); b.setObjectName('primary'); b.clicked.connect(self.save); savebar.addWidget(b); sections.addLayout(savebar); sections.addStretch()
         diag=QWidget(); dl=QVBoxLayout(diag); dl.setContentsMargins(24,20,24,20); self.stack.addWidget(diag); h=QLabel('Funcionamento / erros'); h.setObjectName('heading'); dl.addWidget(h); self.log=QPlainTextEdit(); self.log.setReadOnly(True); dl.addWidget(self.log,1); b=QPushButton('Exportar diagnóstico'); b.clicked.connect(self.export); dl.addWidget(b)
-        batch=QWidget(); bl=QVBoxLayout(batch); bl.setContentsMargins(24,20,24,20); self.stack.addWidget(batch)
-        h=QLabel('Consulta em lote'); h.setObjectName('heading'); bl.addWidget(h)
-        bl.addWidget(QLabel('Informe um CNPJ por linha. Certificado e destino vêm das Configurações.'))
+        batch=QWidget(); self.stack.addWidget(batch)
         batch_form=QGridLayout()
         self.batch_month=QComboBox(); self.batch_month.addItems([f'{i:02d}' for i in range(1,13)]); self.batch_month.setCurrentIndex(prev.month-1)
         self.batch_year=QSpinBox(); self.batch_year.setRange(2000,2100); self.batch_year.setValue(prev.year)
         self.batch_operation=QComboBox(); self.batch_operation.addItems(['Somente consultar NFS-e','Consultar e baixar XML'])
         for i,(label,w) in enumerate([('Mês',self.batch_month),('Ano',self.batch_year),('Operação',self.batch_operation)]):batch_form.addWidget(QLabel(label),0,i); batch_form.addWidget(w,1,i)
-        batch_form.setColumnStretch(2,1); bl.addLayout(batch_form)
-        self.batch_input=QPlainTextEdit(); self.batch_input.setPlaceholderText('Cole os CNPJs aqui'); self.batch_input.setMaximumHeight(130); bl.addWidget(self.batch_input)
+        batch_form.setColumnStretch(2,1)
+        self.batch_input=QPlainTextEdit(); self.batch_input.setPlaceholderText('Cole os CNPJs aqui'); self.batch_input.setMaximumHeight(130)
         buttons=QHBoxLayout(); self.batch_go=QPushButton('Iniciar lote'); self.batch_go.clicked.connect(lambda:self.start_batch(False)); buttons.addWidget(self.batch_go)
         self.retry=QPushButton('Repetir pendências'); self.retry.setEnabled(False); self.retry.clicked.connect(lambda:self.start_batch(True)); buttons.addWidget(self.retry)
         self.pause=QPushButton('Pausar'); self.pause.setEnabled(False); self.pause.clicked.connect(self.toggle_pause); buttons.addWidget(self.pause)
-        self.stop=QPushButton('Cancelar'); self.stop.setEnabled(False); self.stop.clicked.connect(self.cancel_batch); buttons.addWidget(self.stop); bl.addLayout(buttons)
-        self.batch_progress=BlockProgress(); self.batch_progress.setFixedHeight(12); bl.addWidget(self.batch_progress); self.batch_status=QLabel('Aguardando'); bl.addWidget(self.batch_status)
+        self.stop=QPushButton('Cancelar'); self.stop.setEnabled(False); self.stop.clicked.connect(self.cancel_batch); buttons.addWidget(self.stop)
+        self.batch_progress=BlockProgress(); self.batch_progress.setFixedHeight(12); self.batch_status=QLabel('Aguardando')
         self.batch_indices={}
         saved_bar=QHBoxLayout()
         self.saved_batch=QLabel()
@@ -372,12 +376,18 @@ class Window(QMainWindow):
         self.discard_batch_button.clicked.connect(self.discard_queries)
         saved_bar.addWidget(self.resume_batch_button)
         saved_bar.addWidget(self.discard_batch_button)
-        bl.addLayout(saved_bar)
         self.refresh_queries()
         self.batch_table=QTableWidget(0,6); self.batch_table.setHorizontalHeaderLabels(['CNPJ','Empresa','Situação','Notas','XMLs gravados','Faturamento normal']); self.batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch);
-        for i,w in [(0,165),(2,190),(3,65),(4,125),(5,175)]:self.batch_table.setColumnWidth(i,w)
-        self.batch_table.setShowGrid(False); self.batch_table.setAlternatingRowColors(True); self.batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.batch_table.setMouseTracking(True); self.batch_table.cellEntered.connect(lambda row,col:self.batch_table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==5 else Qt.CursorShape.ArrowCursor)); self.batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.batch_table.cellDoubleClicked.connect(self.show_batch_result); self.batch_table.cellClicked.connect(lambda row,col:self.copy_cell(self.batch_table,row,col,5)); self.table.cellClicked.connect(lambda row,col:self.copy_cell(self.table,row,col,4)); bl.addWidget(self.batch_table,1)
-        bl.addWidget(QLabel('Duplo clique em uma empresa para abrir suas notas. Resultados mantidos nesta sessão.'))
+        self.batch_table.setShowGrid(False); self.batch_table.setAlternatingRowColors(True); self.batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.batch_table.setMouseTracking(True); self.batch_table.cellEntered.connect(lambda row,col:self.batch_table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==5 else Qt.CursorShape.ArrowCursor)); self.batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.batch_table.cellDoubleClicked.connect(self.show_batch_result); self.batch_table.cellClicked.connect(lambda row,col:self.copy_cell(self.batch_table,row,col,5)); self.table.cellClicked.connect(lambda row,col:self.copy_cell(self.table,row,col,4))
+        self.log.setFont(QFont('Consolas',11))
+        self.batch_console=QPlainTextEdit()
+        self.batch_console.setReadOnly(True)
+        self.batch_console.setFont(QFont('Consolas',10))
+        for console in (self.log,self.batch_console):
+            console.setObjectName('xpConsole')
+        self.batch_panel=xp_ui.BatchPanel(self,batch,batch_form,buttons,saved_bar)
+        self.batch_panel.arrange(self,xp_style.is_xp(self.theme.currentText()),int(self.size.currentText()),self.density.currentIndex()==0)
+        self.log.textChanged.connect(self.refresh_batch_console)
         if self.logfile.exists():self.log.setPlainText(self.logfile.read_text(encoding='utf-8',errors='replace')[-100000:])
         if self.rempw.isChecked() and Path(self.saved_cert).is_file():
             try:self.fields['password'].setText(credentials.profile_password(self.active_profile,self.profiles[self.active_profile]))
@@ -1042,13 +1052,13 @@ class Window(QMainWindow):
                 mono=QFont(); mono.setFamilies(['JetBrains Mono','Consolas','Courier New']); item.setFont(mono)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
             if col in (4,5) and values[3] is not None and values[4] is not None and Decimal(values[3])==Decimal(values[4]):
-                item.setData(Qt.ItemDataRole.UserRole,'match'); slate.tint(item,self.theme.currentText()=='Escuro')
+                item.setData(Qt.ItemDataRole.UserRole,'match'); slate.tint(item,xp_style.is_dark(self.theme.currentText()))
                 item.setToolTip(value+' — '+status)
             if col in (3,6) and values[col-1] is not None and Decimal(values[col-1])!=0:
                 item.setData(Qt.ItemDataRole.UserRole,'diff')
-                slate.tint(item,self.theme.currentText()=='Escuro')
+                slate.tint(item,xp_style.is_dark(self.theme.currentText()))
             if row_kind:
-                item.setData(Qt.ItemDataRole.UserRole,row_kind); slate.tint(item,self.theme.currentText()=='Escuro')
+                item.setData(Qt.ItemDataRole.UserRole,row_kind); slate.tint(item,xp_style.is_dark(self.theme.currentText()))
             if col==7 and note:
                 item.setText(' · '.join([status]+[v for v in (note['state'],note['label']) if v and v not in (status,'Automática')]))
                 item.setToolTip(item.text())
@@ -1265,11 +1275,6 @@ class Window(QMainWindow):
         QShortcut(QKeySequence('Ctrl+K'),self,activated=self.command_palette)
         for index,button in self.nav.items():
             button.setObjectName('terminalNav'); button.setAccessibleName(self.nav_names[index])
-        self.log.setFont(QFont('Consolas',11))
-        self.batch_console=QPlainTextEdit(); self.batch_console.setReadOnly(True); self.batch_console.setMaximumHeight(100)
-        self.batch_console.setFont(QFont('Consolas',10))
-        self.batch_table.parentWidget().layout().addWidget(self.batch_console)
-        self.log.textChanged.connect(self.refresh_batch_console)
         self.refresh_batch_console()
     def refresh_batch_console(self):
         self.batch_console.setPlainText('\n'.join(self.log.toPlainText().splitlines()[-8:]))
@@ -1302,8 +1307,7 @@ class Window(QMainWindow):
         self.slide.setStartValue(self.sidebar.width())
         self.slide.setEndValue(64 if collapsed else self.sidebar_expanded_width)
         self.slide.start()
-        for label in (self.sidebar_brand,self.sidebar_subtitle,self.sidebar_version,self.certstatus,*self.groups):
-            label.setVisible(not collapsed)
+        xp_ui.sidebar(self,xp_style.is_xp(self.theme.currentText()))
         self.sidebar_toggle.setIcon(slate.icon(16 if collapsed else 15,self.icon_color))
         self.sidebar_toggle.setToolTip('Expandir menu' if collapsed else 'Recolher menu')
         self.sidebar_toggle.setAccessibleName(self.sidebar_toggle.toolTip()+' lateral')
@@ -1566,6 +1570,7 @@ class Window(QMainWindow):
         slate.navigate(self,i)
     def update_status(self,*_):
         self.certstatus.setText('Procurador: '+self.active_profile+'\nCertificado A1: '+('selecionado' if Path(self.fields['cert'].text()).is_file() else 'não configurado')); self.envlabel.setText('Ambiente: '+self.env.currentText())
+        if hasattr(self,'xp_bar'):self.xp_bar.update_status(self)
     def choose(self,k):
         p=QFileDialog.getOpenFileName(self,'Certificado','','Certificado (*.pfx *.p12)')[0] if k=='cert' else QFileDialog.getExistingDirectory(self,'Pasta de destino')
         if p:
@@ -1743,7 +1748,10 @@ class Window(QMainWindow):
         if result:self.batch_results[cnpj]=result
         else:self.batch_results.pop(cnpj,None)
         vals=[cnpj,(result['company'] or 'Razão social indisponível') if result else 'Aguardando identificação',status,str(len(result['rows'])) if result else '—',str(result['imported']) if result else '—',money(result['totals']['NORMAL']) if result else '—']
-        for i,val in enumerate(vals):self.batch_table.setItem(row,i,QTableWidgetItem(val))
+        for i,val in enumerate(vals):
+            item=QTableWidgetItem(val)
+            if i>=3:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
+            self.batch_table.setItem(row,i,item)
         self.batch_progress.setValue(done)
         for i in range(6):
             item=self.batch_table.item(row,i); item.setToolTip(item.text())
@@ -1780,12 +1788,12 @@ class Window(QMainWindow):
                             for i,(r,st) in enumerate(subset):
                                 for j,value in enumerate([r[2],r[3],r[4],r[5],(st if st=='CANCELADA' or name=='Entradas' else ('Venda' if r[8]>0 else 'Fora das vendas')),money(r[6]),r[1]]):
                                     item=QTableWidgetItem(str(value))
-                                    if st=='CANCELADA':item.setBackground(QColor('#492b35' if self.theme.currentText()=='Escuro' else '#fde8e8'))
+                                    if st=='CANCELADA':item.setBackground(QColor('#492b35' if xp_style.is_dark(self.theme.currentText()) else '#fde8e8'))
                                     if j==5:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
                                     table.setItem(i,j,item)
-                                button=QPushButton(); button.setIcon(self.pdf_icon(self.theme.currentText()=='Escuro')); button.setIconSize(QSize(24,24)); button.setToolTip('Copiar chave e abrir consulta NF-e SEF/SC'); button.setEnabled(bool(re.fullmatch(r'[0-9]{44}',r[1]))); button.clicked.connect(lambda checked=False,k=r[1]:self.open_sat_pdf(k)); table.setCellWidget(i,7,button)
+                                button=QPushButton(); button.setIcon(self.pdf_icon(xp_style.is_dark(self.theme.currentText()))); button.setIconSize(QSize(24,24)); button.setToolTip('Copiar chave e abrir consulta NF-e SEF/SC'); button.setEnabled(bool(re.fullmatch(r'[0-9]{44}',r[1]))); button.clicked.connect(lambda checked=False,k=r[1]:self.open_sat_pdf(k)); table.setCellWidget(i,7,button)
                     else:msg='Falha SAT: '+m[2]+' | Consulte o cache; não repita imediatamente.'
-                    self.sat_status.setText(msg); self.sat_status.setStyleSheet('font-weight:600;color:'+('#fbbf24' if self.theme.currentText()=='Escuro' else '#92400e')+';' if 'CACHE' in msg or 'Falha' in msg else ''); self.record('Aplicativo: SAT '+msg if '9999' in msg else 'SAT: '+msg)
+                    self.sat_status.setText(msg); self.style_sat_status(); self.record('Aplicativo: SAT '+msg if '9999' in msg else 'SAT: '+msg)
                 elif m[0]=='sat_export':
                     self.busy=False; self.sat_download.setEnabled(getattr(self,'sat_export_confirmed',False) and any(st=='Recebida' for _,st in (self.sat_result or []))); self.sat_progress.hide()
                     if m[1]:QMessageBox.information(self,'SAT',f'{m[2]} XMLs disponíveis na pasta de destino.')
@@ -1810,8 +1818,12 @@ class Window(QMainWindow):
                     self.busy=False; self.batch_go.setEnabled(True); self.retry.setEnabled(bool(self.failed)); self.go.setEnabled(True); self.progress.setRange(0,1); self.progress.setValue(int(bool(m[1] and self.result and self.result['complete'])))
                     if not m[1]:self.set_fiscal_status('Falha na consulta'); self.summary.setText('Falha na consulta — consulte Diagnóstico.')
             else:self.record(m)
+    def style_sat_status(self):
+        msg=self.sat_status.text()
+        color='#fbbf24' if xp_style.is_dark(self.theme.currentText()) else '#92400e'
+        self.sat_status.setStyleSheet('font-weight:600;color:'+color+';' if 'CACHE' in msg or 'Falha' in msg else '')
     def set_fiscal_status(self,status):
-        dark=self.theme.currentText()=='Escuro'
+        dark=xp_style.is_dark(self.theme.currentText())
         color=('#fbbf24' if dark else '#92400e') if ('Parcial' in status or 'conferir' in status) else ('#fca5a5' if dark else '#991b1b') if 'Falha' in status else ('#86efac' if dark else '#075521') if status=='Consulta concluída' else ('#93b9ed' if dark else '#315B91')
         self.fiscal_indicator.setText('● '+status)
         self.fiscal_indicator.setStyleSheet('font-weight:600;color:'+color+';')
@@ -1820,7 +1832,7 @@ class Window(QMainWindow):
         if not r:
             for w in self.metrics:w.setText('—')
             return
-        self.set_fiscal_status(fiscal_status(r)); rows=r['rows']; dark=self.theme.currentText()=='Escuro'; idx=self.filter.currentIndex(); statuses={1:'NORMAL',2:'CANCELADA',4:'SUBSTITUIDA',5:'DEVOLUCAO',6:'ESTORNO',7:'A CONFERIR'}
+        self.set_fiscal_status(fiscal_status(r)); rows=r['rows']; dark=xp_style.is_dark(self.theme.currentText()); idx=self.filter.currentIndex(); statuses={1:'NORMAL',2:'CANCELADA',4:'SUBSTITUIDA',5:'DEVOLUCAO',6:'ESTORNO',7:'A CONFERIR'}
         selected=[n for n in rows if idx==0 or (idx==3 and n.get('retentions')) or n['classification']==statuses.get(idx)]
         self.table.setRowCount(len(selected))
         for i,n in enumerate(selected):
@@ -1868,11 +1880,28 @@ class Window(QMainWindow):
             QMessageBox.warning(self,'Ver PDF','Não foi possível abrir o navegador. A chave foi copiada.')
     def apply(self,*_):
         size=int(self.size.currentText())
-        slate.apply(self,self.theme.currentText()=='Escuro',size)
+        slate.apply(self,size)
+        dark=xp_style.is_dark(self.theme.currentText())
+        if getattr(self,'_last_dark',None)!=dark:
+            self.update_sat_colors(dark)
+            self._last_dark=dark
+        if not self.result and self.fiscal_indicator.text().startswith('● '):
+            self.set_fiscal_status(self.fiscal_indicator.text()[2:])
         self.progress.update(); self.batch_progress.update(); self.render()
         self.search_notes()
         try:self.appearance.write_text(json.dumps(dict(theme=self.theme.currentText(),size=size,channel=self.update_channel.currentText(),density=self.density.currentText())),encoding='utf-8')
         except OSError:pass
+    def update_sat_colors(self,dark):
+        pdf=self.pdf_icon(dark)
+        for grid in self.sat_tables.values():
+            for row in range(grid.rowCount()):
+                status=grid.item(row,4)
+                if status and status.text()=='CANCELADA':
+                    for col in range(7):
+                        grid.item(row,col).setBackground(QColor('#492b35' if dark else '#fde8e8'))
+                button=grid.cellWidget(row,7)
+                if button:button.setIcon(pdf)
+        self.style_sat_status()
     def closeEvent(self,e):
         if self.busy or self.archiving() or not self.das_button.isEnabled():
             QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')

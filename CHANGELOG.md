@@ -2,6 +2,7 @@
 
 ## v0.99 RC1 — Homologação (v0.99-beta.1)
 
+- [Windows XP – Retro Black e Luna Blue](docs/temas-xp.md) em Aparência, com categorias recolhíveis, atalhos, console e barra de progresso segmentada. Claro e Escuro continuam disponíveis.
 - [Central de homologação](docs/homologacao-099.md) com 11 verificações isoladas, tempos, evidências, relatório TXT e roteiro de aceite no escritório.
 - Correção na fila de consultas para rejeitar conclusões repetidas e empresas externas antes de gravar.
 - Encerramento da sincronização e do avanço agendado do lote ao fechar a janela.
