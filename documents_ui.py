@@ -4,71 +4,14 @@ from pathlib import Path
 from queue import SimpleQueue, Empty
 from threading import Thread
 
-from PySide6.QtCore import Qt, QTimer, QUrl, QRect
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QKeySequence, QPageSize,
-                           QPageLayout, QPainter, QPdfWriter, QShortcut)
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog,
     QHeaderView, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
 import document_library as lib
 from stats_ui import options, label
-
-
-def report_pdf(path, rows):
-    writer = QPdfWriter(str(path))
-    writer.setTitle('CCP Fiscal | Documentos por competência')
-    writer.setResolution(144)
-    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    writer.setPageOrientation(QPageLayout.Orientation.Landscape)
-    painter = QPainter()
-    if not painter.begin(writer):
-        raise OSError('PDF indisponível')
-    try:
-        width, height = writer.width(), writer.height()
-        per_page = (height-228)//42
-        pages = (len(rows)+per_page-1)//per_page
-        created = datetime.now().strftime('%d/%m/%Y %H:%M')
-        navy, muted = QColor('#193854'), QColor('#475569')
-        def text(x, y, w, value, size=9, bold=False, right=False, color=navy):
-            font = QFont('Segoe UI')
-            font.setPixelSize(size * 2)
-            font.setBold(bold)
-            painter.setFont(font)
-            painter.setPen(color)
-            align = Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft
-            if painter.fontMetrics().horizontalAdvance(value) > w-16 and value.isdigit():
-                font.setPixelSize(max(10, (w-16)*font.pixelSize()//painter.fontMetrics().horizontalAdvance(value)))
-                painter.setFont(font)
-            line = value if value.isdigit() else painter.fontMetrics().elidedText(value, Qt.TextElideMode.ElideRight, w-16)
-            if value.isdigit():
-                painter.drawText(x+8, y+27, line)
-            else:
-                painter.drawText(QRect(x+8,y,w-16,42), align | Qt.AlignmentFlag.AlignVCenter, line)
-
-        def line(y, values, heading=False):
-            x = 0
-            for i, (fraction, value) in enumerate(zip((25,14,10,12,10,10,12,7),values)):
-                w = int(width*fraction/100)
-                text(x,y,w,value,8 if heading or i==6 else 9,heading,i==3)
-                x += w
-
-        for page in range(pages):
-            if page and not writer.newPage():
-                raise OSError('Falha na paginação')
-            text(0,10,width,'CCP Fiscal   /   Documentos por competência',15,True)
-            text(0,60,width,lib.summary(rows),10)
-            painter.fillRect(0,120,width,42,QColor('#e6edf5'))
-            line(120,lib.HEADERS,True)
-            for i,row in enumerate(rows[page*per_page:(page+1)*per_page]):
-                y = 162+i*42
-                if i % 2:
-                    painter.fillRect(0,y,width,42,QColor('#f3f6f9'))
-                line(y,row.cells)
-            text(0,height-50,width-350,'Relatório gerencial em reais. A presença dos arquivos não comprova pagamento.',9,color=muted)
-            text(width-350,height-50,350,f'{created}    •    {page+1}/{pages}',9,right=True)
-    finally:
-        painter.end()
 
 
 class Cell(QTableWidgetItem):
@@ -314,7 +257,7 @@ class Documents(QWidget):
             else:
                 with lib.new_file(target) as temp:
                     if kind=='pdf':
-                        report_pdf(temp,rows)
+                        lib.report_pdf(temp,rows)
                     else:
                         temp.write_bytes(lib.spreadsheet(rows).encode('utf-8-sig'))
             return target

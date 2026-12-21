@@ -182,3 +182,64 @@ def bundle(target, rows):
                                      'Arquivo indisponível, incompatível ou divergente.') from exc
                 archive.writestr(f'{row.cnpj}/{year}/{month}-{year}/{title} {row.cnpj} {month}-{year}.pdf', data)
         archive.writestr('Documentos.csv',spreadsheet(rows).encode('utf-8-sig'))
+
+
+def report_pdf(path, rows):
+    """A4 landscape. Use PDF core fonts so headless exports remain searchable."""
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.pdfgen.canvas import Canvas
+    width, height = landscape(A4)
+    pdf = Canvas(str(path),pagesize=(width,height),pageCompression=1)
+    pdf.setTitle('CCP Fiscal | Documentos por competência')
+    pdf.setAuthor('CCP Fiscal')
+    per_page = 21
+    pages = (len(rows)+per_page-1)//per_page
+    created = datetime.now().strftime('%d/%m/%Y %H:%M')
+    total = summary(rows)
+    navy = '#193854'
+
+    def line(top, cells, heading=False):
+        x = 24
+        for i,(fraction, value) in enumerate(zip((24,13,10,13,10,10,13,7),cells)):
+            span = (width-48)*fraction/100
+            font = 'Helvetica-Bold' if heading else 'Helvetica'
+            size = 8 if heading or i==6 else 9
+            value = ' '.join(value.split())
+            if pdf.stringWidth(value,font,size)>span-9:
+                if i==0:
+                    value = value[:60]
+                    while value and pdf.stringWidth(value+'...',font,size)>span-9:
+                        value = value[:-1]
+                    value += '...'
+                else:
+                    size *= (span-9)/pdf.stringWidth(value,font,size)
+            pdf.setFont(font,size)
+            if i==3:
+                pdf.drawRightString(x+span-5,height-top-13,value)
+            else:
+                pdf.drawString(x+4,height-top-13,value)
+            x += span
+
+    for page in range(pages):
+        pdf.setFillColor(navy)
+        pdf.setFont('Helvetica-Bold',15)
+        pdf.drawString(28,height-36,'CCP Fiscal   /   Documentos por competência')
+        pdf.setFont('Helvetica',10)
+        pdf.drawString(28,height-56,total)
+        pdf.setFillColor('#e6edf5')
+        pdf.rect(24,height-92,width-48,20,fill=1,stroke=0)
+        pdf.setFillColor(navy)
+        line(72,HEADERS,True)
+        for i, row in enumerate(rows[page*per_page:(page+1)*per_page]):
+            top = 92+i*21
+            if i%2:
+                pdf.setFillColor('#f3f6f9')
+                pdf.rect(24,height-top-21,width-48,21,fill=1,stroke=0)
+                pdf.setFillColor(navy)
+            line(top,row.cells)
+        pdf.setFillColor('#475569')
+        pdf.setFont('Helvetica',9)
+        pdf.drawString(28,27,'Relatório gerencial em reais. A presença dos arquivos não comprova pagamento.')
+        pdf.drawRightString(width-28,27,f'{created}    •    {page+1}/{pages}')
+        pdf.showPage()
+    pdf.save()

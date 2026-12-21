@@ -86,6 +86,19 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(z.read(f'{CNPJ}/2026/11-2026/GUIA DAS {CNPJ} 11-2026.pdf'),self.files['guide'].read_bytes())
             self.assertIn('504,00',z.read('Documentos.csv').decode('utf-8-sig'))
 
+    def test_zip_reads_actual_pdf_bytes(self):
+        from reportlab.pdfgen.canvas import Canvas
+        for kind, content in [('receipt',RECEIPT), ('guide',GUIDE)]:
+            pdf = Canvas(str(self.files[kind]))
+            pdf.setFont('Helvetica',10)
+            for i,line in enumerate(content.splitlines()):
+                pdf.drawString(24,760-i*24,line)
+            pdf.save()
+        out = self.root/'real-layout.zip'
+        lib.bundle(out,lib.load())
+        with zipfile.ZipFile(out) as z:
+            self.assertEqual(len(z.namelist()),3)
+
     def test_wrong_guide_rolls_back(self):
         out = self.root/'test.zip'
         for wrong in (GUIDE.replace('novembro','outubro'),GUIDE.replace('504','505'),GUIDE.replace('12.345','98.765')):
@@ -98,7 +111,7 @@ class ArchiveTests(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import Qt
         from pypdf import PdfReader
-        from documents_ui import Documents,report_pdf
+        from documents_ui import Documents
         app = QApplication.instance() or QApplication([])
         journal.record_documents(dict(self.job,id='a',period='10/2026',das='80.00'),self.files)
         panel = Documents()
@@ -113,7 +126,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(len(panel.scope_rows()),1)
         self.assertEqual(panel.scope_rows()[0].period,'11/2026')
         target = self.root/'report.pdf'
-        report_pdf(target,panel.scope_rows()*60)
+        lib.report_pdf(target,panel.scope_rows()*60)
         reader = PdfReader(target)
         self.assertGreater(len(reader.pages),1)
         import pdfplumber
