@@ -108,11 +108,10 @@ class Documents(QWidget):
         self.table = QTableView()
         self.model = PackageModel(self.table)
         self.table.setModel(self.model)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        from xp_ui import company_rows, selection_bar
+        company_rows(self.table)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
-        self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
         header.setMinimumSectionSize(80)
         header.setResizeContentsPrecision(64)
@@ -122,21 +121,22 @@ class Documents(QWidget):
         self.table.setSortingEnabled(True)
         self.table.setShowGrid(False)
         layout.addWidget(self.table,1)
-        self.scope = label('','statsMuted')
+        self.scope = label('','highlight')
         self.scope.setWordWrap(True)
-        layout.addWidget(self.scope)
+        selection_bar(self.table,layout,self.scope)
         bar = QHBoxLayout()
         layout.addLayout(bar)
         self.buttons = {}
-        for name, fn in [('Abrir pasta',self.folder),('Limpar seleção',self.table.clearSelection),
+        for name, fn in [('Abrir pasta',self.folder),
                          ('Copiar',self.copy),('CSV',lambda:self.export('csv')),
                          ('Relatório PDF',lambda:self.export('pdf')),('Exportar ZIP',lambda:self.export('zip'))]:
             button = QPushButton(name)
             button.clicked.connect(fn)
             self.buttons[name] = button
             bar.addWidget(button)
-            if name == 'Limpar seleção':
-                bar.addStretch()
+        bar.insertStretch(0)
+        layout.removeItem(bar)
+        layout.insertLayout(layout.indexOf(self.table),bar)
         self.buttons['Exportar ZIP'].setObjectName('primary')
         self.note = label('','statsMuted')
         self.note.setWordWrap(True)
@@ -253,8 +253,6 @@ class Documents(QWidget):
             enabled = count > 0
             if name=='Abrir pasta':
                 enabled = len(chosen)==1
-            elif name=='Limpar seleção':
-                enabled = bool(chosen)
             button.setEnabled(ready and enabled)
 
     def open_cell(self, index):

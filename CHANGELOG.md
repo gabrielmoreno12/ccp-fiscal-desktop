@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## v0.99 Beta 3 — Desktop e Bridge 0.11.0 (v0.99-beta.3)
+
+- Mantém Luna Blue e Retro Black nas configurações. O botão de sol e lua troca o tema. Preferências anteriores de Claro e Escuro migram para os respectivos temas XP.
+- Padroniza as barras verdes de 18 px, os botões e a seleção de várias empresas com Ctrl ou Shift.
+- Realça as divergências em vermelho no Luna Blue e conserva a paleta de linhas do Retro Black.
+- Ctrl + Tab e Ctrl + Shift + Tab percorrem os módulos. No monitor do Bridge, Alt + ↓ e Alt + ↑ também funcionam quando o Chrome reserva o atalho.
+- Atualiza o monitor e o pop-up do Bridge. A seleção no monitor permite somar o DAS dos registros visíveis. Os detalhes e as etiquetas continuam individuais.
+
 ## v0.99 Beta 2 — Temas Windows XP (v0.99-beta.2)
 
 - Disponibiliza Windows XP – Retro Black e Luna Blue em Configurações → Aparência.

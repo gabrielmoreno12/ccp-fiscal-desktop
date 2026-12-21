@@ -40,11 +40,11 @@ class XPTest(unittest.TestCase):
         from xp_style import BLACK, LUNA
         w = self.w
         self.assertEqual([w.theme.itemText(i) for i in range(w.theme.count())],
-                         ['Claro','Escuro',LUNA,BLACK])
+                         [LUNA,BLACK])
         for theme, background in [(BLACK,'#1e2025'),(LUNA,'#ece9d8')]:
             w.theme.setCurrentText(theme)
             self.assertTrue(w.xp_bar.isVisible())
-            self.assertEqual(w.xp_bar.theme.currentText(),theme)
+            self.assertFalse(w.xp_bar.toggle_theme.icon().isNull())
             for i, button in w.nav.items():
                 button.click()
                 self.qt.processEvents()
@@ -67,14 +67,15 @@ class XPTest(unittest.TestCase):
         from xp_style import LUNA, BLACK
         w = self.w
         w.theme.setCurrentText(LUNA)
-        w.xp_bar.theme.activated.emit(w.theme.findText(BLACK))
+        w.xp_bar.toggle_theme.click()
+        self.assertEqual(w.theme.currentText(),BLACK)
         w.xp_bar.density.activated.emit(1)
         w.navigate(3)
         w.batch_input.setPlainText('00.000.000/0000-00')
         w.batch_progress.setRange(0,5)
         w.batch_update('00.000.000/0000-00','Falha — diagnóstico',None,2)
         w.batch_table.selectRow(0)
-        for name in ('Escuro',LUNA,'Claro',BLACK):
+        for name in (LUNA,BLACK):
             w.theme.setCurrentText(name)
             self.qt.processEvents()
             self.assertTrue(w.batch_go.isVisible())
@@ -112,12 +113,73 @@ class XPTest(unittest.TestCase):
         self.assertEqual(w.theme.currentText(),BLACK)
         self.assertEqual(w.density.currentText(),'Confortável')
         self.assertEqual(w.size.currentText(),'11')
-        w.theme.setCurrentText('Claro')
-        self.assertTrue(w.slate_bar.isVisible())
-        self.assertTrue(w.xp_bar.isHidden())
-        self.assertTrue(all(not button.isHidden() for button in w.nav.values()))
-        w.night.click()
-        self.assertEqual(w.theme.currentText(),'Escuro')
+        w.xp_bar.toggle_theme.click()
+        self.assertEqual(w.theme.currentText(),LUNA)
+        self.assertTrue(w.xp_bar.isVisible())
+        self.assertTrue(w.slate_bar.isHidden())
+
+    def test_retro_defaults_selection_and_navigation(self):
+        from PySide6.QtWidgets import QProgressBar, QComboBox, QAbstractItemView, QTabWidget
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from xp_style import LUNA,BLACK,migrate_theme
+        from xp_ui import Progress
+        w=self.w
+        self.assertEqual([migrate_theme(t) for t in ('Claro','Escuro','?',BLACK)],[LUNA,BLACK,LUNA,BLACK])
+        self.assertEqual(w.xp_bar.findChildren(QComboBox),[w.xp_bar.density])
+        for bar in w.findChildren(QProgressBar):
+            self.assertIsInstance(bar,Progress)
+            self.assertEqual(bar.height(),18)
+        for table in (w.monthly.table,w.documents.table,w.analytics.table,w.registry_table,w.batch_table,w.das_table):
+            self.assertEqual(table.selectionMode(),QAbstractItemView.SelectionMode.ExtendedSelection)
+            self.assertEqual(table.selectionBehavior(),QAbstractItemView.SelectionBehavior.SelectRows)
+        ctrl=Qt.KeyboardModifier.ControlModifier
+        sequence=list(w.nav)
+        for i in sequence[1:]+sequence[:1]:
+            QTest.keyClick(w,Qt.Key.Key_Tab,ctrl)
+            self.qt.processEvents()
+            self.assertEqual(w.stack.currentIndex(),i)
+        QTest.keyClick(w,Qt.Key.Key_Tab,ctrl|Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual(w.stack.currentIndex(),sequence[-1])
+        w.navigate(4)
+        tabs=w.stack.currentWidget().findChild(QTabWidget)
+        QTest.keyClick(tabs,Qt.Key.Key_Tab,ctrl)
+        self.assertEqual(w.stack.currentIndex(),3)
+        w.start_batch.assert_not_called()
+
+    def test_filtered_selection_red_and_loading(self):
+        from PySide6.QtWidgets import QPushButton
+        from PySide6.QtGui import QPalette
+        from xp_style import BLACK,LUNA,DIVERGENCE
+        w=self.w
+        w.navigate(13)
+        monthly=w.monthly
+        monthly.populate([(name,str(i)*14,'1','2','Divergência','0','0','Revisar')
+                          for i,name in enumerate(('Alfa','Beta','Gama'))])
+        def click(text):
+            next(b for b in monthly.findChildren(QPushButton) if b.text()==text).click()
+        click('Selecionar todas')
+        monthly.search.setText('Beta')
+        self.assertEqual([r.row() for r in monthly.table.selectionModel().selectedRows()],[1])
+        click('Limpar seleção')
+        click('Selecionar todas')
+        self.assertEqual([r.row() for r in monthly.table.selectionModel().selectedRows()],[1])
+        for theme,bg,fg in [(BLACK,'#51252a','#ffc9c5'),(LUNA,'#b31910','#ffffff')]:
+            w.theme.setCurrentText(theme)
+            self.qt.processEvents()
+            for col in range(monthly.table.columnCount()):
+                cell=monthly.table.item(1,col)
+                self.assertEqual(cell.background().color().name(),bg)
+                self.assertEqual(cell.foreground().color().name(),fg)
+        self.assertEqual(monthly.values[3].palette().color(QPalette.ColorRole.WindowText).name(),DIVERGENCE)
+        w.navigate(0)
+        w.progress.setRange(0,0)
+        self.qt.processEvents()
+        image=w.progress.grab().toImage()
+        self.assertTrue(w.progress.timer.isActive())
+        self.assertGreater(image.pixelColor(5,9).green(),image.pixelColor(5,9).red())
+        w.navigate(3)
+        self.assertFalse(w.progress.timer.isActive())
 
     def test_late_history_never_resets_monthly_panel(self):
         import slate_ui

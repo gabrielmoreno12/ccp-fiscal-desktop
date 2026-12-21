@@ -59,7 +59,7 @@ class DasDivider(slate.TintedRows):
         dark=pal.base().color().lightness()<128
         fg,fill={
             'Disponível para envio de DAS':('#a9d6ff','#193751') if dark else ('#184a78','#e3effb'),
-            'Divergência':('#ffc9c5','#70343b') if dark else ('#8e1520','#f8bfc4'),
+            'Divergência':('#ffc9c5','#70343b') if dark else ('#ffffff','#7e0905'),
             'Bloqueado':('#c9d1d9','#30363d') if dark else ('#414b57','#e5e9ee'),
         }.get(status,('#c9d1d9','#252d36') if dark else ('#475569','#ecf0f4'))
         label='Disponível' if status=='Disponível para envio de DAS' else status
@@ -75,7 +75,7 @@ class DasDivider(slate.TintedRows):
         painter.drawText(rect,int(Qt.AlignmentFlag.AlignCenter),painter.fontMetrics().elidedText(label,Qt.TextElideMode.ElideRight,max(0,int(width)-10)))
         extra=opt.text.partition(' · ')[2]
         if extra:
-            painter.setFont(opt.font);painter.setPen(pal.text().color())
+            painter.setFont(opt.font);painter.setPen(QColor('white') if not dark and kind=='divergence' else pal.text().color())
             rest=opt.rect.adjusted(int(width)+12,0,-4,0)
             painter.drawText(rest,int(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter),painter.fontMetrics().elidedText(extra,Qt.TextElideMode.ElideRight,max(0,rest.width())))
         if selected and kind in ('divergence','retained'):
@@ -88,8 +88,7 @@ class DasTable(QTableWidget):
         super().__init__(0,8)
         self.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        xp_ui.company_rows(self)
         self.setItemDelegate(DasDivider(self))
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -172,11 +171,12 @@ class DasTable(QTableWidget):
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,'frozen'):
-            if event.size().width()!=event.oldSize().width():self.fit_columns()
+            if getattr(self,'_fit_width',None)!=self.width():self.fit_columns()
             else:self.sync_geometry()
 
     def fit_columns(self):
         if not hasattr(self,'frozen') or self._sizing:return
+        self._fit_width=self.width()
         available=max(300,self.viewport().width())
         fm=self.fontMetrics()
         # Enough width for amounts and headers; wider windows distribute remaining space.
@@ -247,33 +247,6 @@ class DasNumberDetails(QPlainTextEdit):
                 self.window().copy_number(match.group())
                 break
 
-class BlockProgress(QProgressBar):
-    def __init__(self):
-        super().__init__()
-        self.setTextVisible(False)
-        self.phase=0
-        self.animation=QTimer(self)
-        self.animation.timeout.connect(self.advance)
-        self.animation.start(100)
-    def advance(self):
-        if self.maximum()==0:
-            self.phase=(self.phase+1)%24
-            self.update()
-    def paintEvent(self,event):
-        name=self.window().theme.currentText() if hasattr(self.window(),'theme') else 'Claro'
-        if xp_style.is_xp(name):
-            return super().paintEvent(event)
-        p=QPainter(self)
-        dark=xp_style.is_dark(name)
-        count=24
-        gap=3
-        width=max(1,(self.width()-(count-1)*gap)/count)
-        ratio=(self.value()-self.minimum())/max(1,self.maximum()-self.minimum())
-        for i in range(count):
-            active=((i-self.phase)%count<5) if self.maximum()==0 else i<count*max(0,ratio)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing); p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(('#60a5fa' if dark else '#315B91') if active else ('#334155' if dark else '#DDE2E9'))); p.drawRoundedRect(QRectF(i*(width+gap),0,width,self.height()),2,2)
-        p.end()
-
 class Window(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle('CCP Fiscal | '+APP_LABEL); self.resize(1240,820); self.setMinimumSize(850,600)
@@ -293,7 +266,7 @@ class Window(QMainWindow):
         self.sidebar_subtitle=QLabel('CCP Soluções Contábeis'); sl.addWidget(self.sidebar_subtitle); self.sidebar_spacer=QSpacerItem(0,8); sl.addSpacerItem(self.sidebar_spacer)
         self.stack=xp_ui.Pages(); self.nav={}; self.nav_names={}
         slate.navigation(self,sl)
-        self.update_progress=BlockProgress(); self.update_progress.setFixedHeight(10); self.update_progress.hide(); sl.addWidget(self.update_progress); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); self.sidebar_version=QLabel('Desktop • '+APP_LABEL); sl.addWidget(self.sidebar_version); outer.addWidget(side); slate.mount(self,outer)
+        self.update_progress=xp_ui.Progress(); self.update_progress.hide(); sl.addWidget(self.update_progress); self.certstatus=QLabel(); self.certstatus.setWordWrap(True); sl.addWidget(self.certstatus); self.sidebar_version=QLabel('Desktop • '+APP_LABEL); sl.addWidget(self.sidebar_version); outer.addWidget(side); slate.mount(self,outer)
         for label in (self.certstatus,self.sidebar_version,self.sidebar_subtitle):label.setObjectName('quiet')
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(24,20,24,16); v.setSpacing(12); self.stack.addWidget(page)
         title=QLabel('Consulta de NFS-e'); title.setObjectName('heading'); v.addWidget(title)
@@ -304,8 +277,15 @@ class Window(QMainWindow):
         self.operation=QComboBox(); self.operation.addItems(['Somente consultar NFS-e','Consultar e baixar XML'])
         for i,(label,w) in enumerate([('CNPJ do cliente',self.fields['cnpj']),('Mês',self.fields['month']),('Ano',self.fields['year']),('Operação',self.operation)]): form.addWidget(QLabel(label),0,i); form.addWidget(w,1,i)
         form.setColumnStretch(0,2); form.setColumnStretch(3,2); v.addLayout(form)
-        actions=QHBoxLayout(); self.go=QPushButton('Executar consulta'); self.go.setObjectName('primary'); self.go.clicked.connect(self.start); actions.addWidget(self.go); b=QPushButton('Abrir pasta'); b.clicked.connect(self.folder); actions.addWidget(b); actions.addStretch(); self.envlabel=QLabel(); actions.addWidget(self.envlabel); v.addLayout(actions)
-        self.progress=BlockProgress(); self.progress.setTextVisible(False); self.progress.setFixedHeight(10); self.progress.setRange(0,1); self.progress.setValue(0); v.addWidget(self.progress)
+        self.go=QPushButton('Executar consulta')
+        self.go.setObjectName('primary')
+        self.go.clicked.connect(self.start)
+        folder_button=QPushButton('Abrir pasta')
+        folder_button.clicked.connect(self.folder)
+        xp_ui.page_header(v,title,self.go,folder_button)
+        self.envlabel=QLabel()
+        v.addWidget(self.envlabel,0,Qt.AlignmentFlag.AlignRight)
+        self.progress=xp_ui.Progress(); self.progress.setRange(0,1); self.progress.setValue(0); v.addWidget(self.progress)
         cards=QHBoxLayout(); self.metrics=[]
         for label in ['Faturamento normal','Notas emitidas','Canceladas','Com retenções']:
             f=QFrame(); f.setObjectName('metric'); l=QVBoxLayout(f); l.addWidget(QLabel(label)); val=MoneyLabel('—'); val.setObjectName('metricValue'); l.addWidget(val); self.metrics.append(val); cards.addWidget(f,1)
@@ -339,7 +319,7 @@ class Window(QMainWindow):
         self.env=QComboBox(); self.env.addItems(list(HOSTS)); self.env.setCurrentText(saved.get('env','Produção')); self.env.currentTextChanged.connect(self.update_status); fl.addRow('Ambiente',self.env)
         fl=section('Aparência')
         self.density=QComboBox(); self.density.addItems(['Compacta','Confortável']); self.density.setCurrentText(ap.get('density','Compacta')); fl.addRow('Densidade',self.density); self.density.currentTextChanged.connect(self.apply)
-        self.theme=QComboBox(); self.theme.addItems(xp_style.THEMES); self.theme.setCurrentText(ap.get('theme','Claro')); fl.addRow('Tema',self.theme)
+        self.theme=QComboBox(); self.theme.addItems(xp_style.THEMES); self.theme.setCurrentText(xp_style.migrate_theme(ap.get('theme'))); fl.addRow('Tema',self.theme)
         self.size=QComboBox(); self.size.addItems([str(n) for n in range(9,21)]); self.size.setCurrentText(str(ap.get('size',10))); fl.addRow('Fonte (pt)',self.size); self.theme.currentTextChanged.connect(self.apply); self.size.currentTextChanged.connect(self.apply)
         fl=section('Atualizações — '+APP_LABEL)
         self.update_channel=QComboBox(); self.update_channel.addItems(['Estável','Beta']); self.update_channel.setCurrentText(ap.get('channel','Estável')); fl.addRow('Canal de atualização',self.update_channel); self.update_channel.currentTextChanged.connect(self.apply)
@@ -347,11 +327,11 @@ class Window(QMainWindow):
         for frame in content.findChildren(QFrame,options=Qt.FindChildOption.FindDirectChildrenOnly):
             for label in frame.findChildren(QLabel):
                 if label.text() in ('Certificado A1','Senha','Pasta de destino','NSU inicial — NFS-e','Ambiente','Tema','Fonte (pt)','Canal de atualização'):label.setMinimumWidth(190)
-        savebar=QHBoxLayout(); backup_button=self.backup_button=QPushButton('Backups e recuperação')
+        backup_button=self.backup_button=QPushButton('Backups e recuperação')
         backup_button.clicked.connect(lambda:backup_ui.show(self))
-        savebar.addWidget(backup_button)
-        savebar.addStretch(); b=QPushButton('Salvar configurações'); b.setObjectName('primary'); b.clicked.connect(self.save); savebar.addWidget(b); sections.addLayout(savebar); sections.addStretch()
-        diag=QWidget(); dl=QVBoxLayout(diag); dl.setContentsMargins(24,20,24,20); self.stack.addWidget(diag); h=QLabel('Funcionamento / erros'); h.setObjectName('heading'); dl.addWidget(h); self.log=QPlainTextEdit(); self.log.setReadOnly(True); dl.addWidget(self.log,1); b=QPushButton('Exportar diagnóstico'); b.clicked.connect(self.export); dl.addWidget(b)
+
+        b=QPushButton('Salvar configurações'); b.setObjectName('primary'); b.clicked.connect(self.save); xp_ui.page_header(sv,h,b,backup_button); sections.addStretch()
+        diag=QWidget(); dl=QVBoxLayout(diag); dl.setContentsMargins(24,20,24,20); self.stack.addWidget(diag); h=QLabel('Funcionamento / erros'); h.setObjectName('heading'); dl.addWidget(h); self.log=QPlainTextEdit(); self.log.setReadOnly(True); dl.addWidget(self.log,1); b=QPushButton('Exportar diagnóstico'); b.clicked.connect(self.export); xp_ui.page_header(dl,h,b)
         batch=QWidget(); self.stack.addWidget(batch)
         batch_form=QGridLayout()
         self.batch_month=QComboBox(); self.batch_month.addItems([f'{i:02d}' for i in range(1,13)]); self.batch_month.setCurrentIndex(prev.month-1)
@@ -364,7 +344,7 @@ class Window(QMainWindow):
         self.retry=QPushButton('Repetir pendências'); self.retry.setEnabled(False); self.retry.clicked.connect(lambda:self.start_batch(True)); buttons.addWidget(self.retry)
         self.pause=QPushButton('Pausar'); self.pause.setEnabled(False); self.pause.clicked.connect(self.toggle_pause); buttons.addWidget(self.pause)
         self.stop=QPushButton('Cancelar'); self.stop.setEnabled(False); self.stop.clicked.connect(self.cancel_batch); buttons.addWidget(self.stop)
-        self.batch_progress=BlockProgress(); self.batch_progress.setFixedHeight(12); self.batch_status=QLabel('Aguardando')
+        self.batch_progress=xp_ui.Progress(); self.batch_status=QLabel('Aguardando')
         self.batch_indices={}
         saved_bar=QHBoxLayout()
         self.saved_batch=QLabel()
@@ -385,6 +365,7 @@ class Window(QMainWindow):
         self.batch_console.setFont(QFont('Consolas',10))
         for console in (self.log,self.batch_console):
             console.setObjectName('xpConsole')
+        xp_ui.company_rows(self.batch_table)
         self.batch_panel=xp_ui.BatchPanel(self,batch,batch_form,buttons,saved_bar)
         self.batch_panel.arrange(self,xp_style.is_xp(self.theme.currentText()),int(self.size.currentText()),self.density.currentIndex()==0)
         self.log.textChanged.connect(self.refresh_batch_console)
@@ -416,8 +397,6 @@ class Window(QMainWindow):
         test_notice.setVisible(self.das_test.isChecked())
         layout.addWidget(test_notice)
         self.das_test.toggled.connect(test_notice.setVisible)
-        actions=QHBoxLayout()
-        layout.addLayout(actions)
         refresh=QPushButton('Importar empresas disponíveis')
         send=QPushButton('Transmitir no e-CAC')
         batch=QPushButton('Transmitir lote')
@@ -427,7 +406,7 @@ class Window(QMainWindow):
         labels_button=QPushButton('Etiquetas e situações')
         second=QHBoxLayout()
         layout.addLayout(second)
-        for button in (refresh,send,batch,stop):actions.addWidget(button)
+        xp_ui.page_header(layout,heading,refresh,send,batch,stop)
         simulate=QPushButton('Simular lote')
         def practice():
             if jobs.active() or self.lot_pending():
@@ -439,8 +418,7 @@ class Window(QMainWindow):
             panel.deleteLater()
         simulate.clicked.connect(practice)
         for button in (recover,labels_button,simulate):second.addWidget(button)
-        second.addStretch()
-        actions.addStretch()
+        second.insertStretch(0)
         table=QTableWidget(0,6)
         table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -485,7 +463,7 @@ class Window(QMainWindow):
             grid=QTableWidget(len(saved[0]),3)
             grid.setHorizontalHeaderLabels(['CNPJ','Competência','Situação'])
             grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-            grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            xp_ui.company_rows(grid)
             for i,r in enumerate(saved[0]):
                 stage={'done':'PDFs registrados','review':'Conferir no e-CAC','waiting':'A iniciar'}[r['phase']]
                 for j,t in enumerate((r['cnpj'],r['period'],stage)):grid.setItem(i,j,QTableWidgetItem(t))
@@ -591,7 +569,7 @@ class Window(QMainWindow):
             summary.setText(f'{len(rows)} empresa(s) disponível(is) para envio.')
             update()
         def resume_documents():
-            indices={i.row() for i in self.das_table.selectedIndexes()}
+            indices={i.row() for i in self.das_table.selectedIndexes() if not self.das_table.isRowHidden(i.row())}
             if len(indices)!=1 or jobs.active() or not self.das_button.isEnabled():
                 QMessageBox.warning(self,'Documentos','Selecione uma empresa e encerre o pacote anterior.');return
             try:
@@ -819,6 +797,7 @@ class Window(QMainWindow):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,16); layout.setSpacing(10); self.stack.addWidget(page)
         top=QHBoxLayout(); layout.addLayout(top)
         heading=QLabel('Conferência de DAS'); heading.setObjectName('heading'); top.addWidget(heading,1)
+        top.addStretch()
         top.addWidget(QLabel('Competência'))
         self.das_month=QComboBox(); self.das_month.addItems([f'{i:02d}' for i in range(1,13)]); self.das_month.setCurrentIndex(self.fields['month'].currentIndex()); top.addWidget(self.das_month)
         self.das_year=QSpinBox(); self.das_year.setRange(min(EXERCISES),max(EXERCISES)); self.das_year.setValue(self.fields['year'].value()); top.addWidget(self.das_year)
@@ -829,21 +808,19 @@ class Window(QMainWindow):
         for label in ['Total','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']:
             tile=slate.Metric(label+'\n0'); tile.setObjectName('dasMetric'); tile.setMinimumHeight(58); metrics.addWidget(tile,1); self.das_metrics[label]=tile
             tile.clicked.connect(lambda _,key=label:self.das_filter.setCurrentText('Todos' if key=='Total' else key))
-        tools=QHBoxLayout(); layout.addLayout(tools)
-        button=QPushButton('Importar SN (PDF)'); button.setObjectName('primary'); tools.addWidget(button)
-        folder=QPushButton('Localizar na superpasta'); tools.addWidget(folder); folder.clicked.connect(self.audit_das_folder)
-        export=QPushButton('Exportar TXT'); tools.addWidget(export); export.clicked.connect(self.export_das)
+        button=QPushButton('Importar SN (PDF)'); button.setObjectName('primary')
+        folder=QPushButton('Localizar na superpasta'); folder.clicked.connect(self.audit_das_folder)
+        export=QPushButton('Exportar TXT'); export.clicked.connect(self.export_das)
         self.das_override={}
         self.last_notes={}
         self.sync_timer=QTimer(self)
         self.sync_timer.timeout.connect(self.sync_states)
         self.sync_timer.start(2000)
-        tools.addStretch()
         tools=QHBoxLayout();layout.addLayout(tools)
         change=QPushButton('Alterar situação'); tools.addWidget(change); change.clicked.connect(self.change_das)
         pdf=QPushButton('Somente baixar PDFs'); tools.addWidget(pdf); pdf.clicked.connect(lambda:self.resume_documents())
         remove=QPushButton('Excluir selecionadas'); tools.addWidget(remove); remove.clicked.connect(self.remove_das_rows)
-        tools.addStretch()
+        tools.insertStretch(0)
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); self.das_output.hide()
         self.das_rows=[]; self.das_summary=QLabel('Nenhuma conferência realizada'); self.das_summary.setWordWrap(True)
         filters=QHBoxLayout(); layout.addLayout(filters)
@@ -882,7 +859,7 @@ class Window(QMainWindow):
         button.clicked.connect(self.audit_das)
         self.das_totals=QLabel('Selecionadas: 0');self.das_totals.setObjectName('highlight')
         self.das_totals.setWordWrap(True);self.das_totals.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.das_totals)
+        xp_ui.selection_bar(self.das_table,layout,self.das_totals)
         self.das_table.itemSelectionChanged.connect(self.update_das_totals)
         bottom=QHBoxLayout(); layout.addLayout(bottom)
         self.das_online=QCheckBox('Consultar NFS-e automaticamente (produção)'); self.das_online.setChecked(True); bottom.addWidget(self.das_online); bottom.addStretch()
@@ -890,9 +867,10 @@ class Window(QMainWindow):
         self.das_test.setToolTip('Somente nesta sessão. Reenvios reais exigem confirmação individual.')
         bottom.insertWidget(1,self.das_test)
         self.das_test.toggled.connect(self.reclassify_das_tests)
-        self.das_cancel=QPushButton('Cancelar'); self.das_cancel.setEnabled(False); bottom.addWidget(self.das_cancel); self.das_cancel.clicked.connect(lambda:self.das_control.cancel())
-        status=QHBoxLayout(); layout.addLayout(status); status.addWidget(self.das_summary,1)
-        self.das_progress=QProgressBar(); self.das_progress.setMaximumWidth(240); status.addWidget(self.das_progress)
+        self.das_cancel=QPushButton('Cancelar'); self.das_cancel.setEnabled(False); self.das_cancel.clicked.connect(lambda:self.das_control.cancel())
+        xp_ui.page_header(layout,heading,button,folder,export,self.das_cancel)
+        layout.addWidget(self.das_summary)
+        self.das_progress=xp_ui.Progress(); layout.addWidget(self.das_progress)
         self.das_button=button; self.das_queue=queue.Queue(); self.das_timer=QTimer(self); self.das_timer.timeout.connect(self.poll_das); self.das_timer.start(150)
         self.period_cache={}
         self.current_period=None
@@ -972,7 +950,7 @@ class Window(QMainWindow):
         import bridge_job as jobs
         if jobs.active() or not self.das_button.isEnabled():
             QMessageBox.warning(self,'Situação','Finalize o processo atual primeiro.');return
-        selected={i.row() for i in self.das_table.selectedIndexes()}
+        selected={i.row() for i in self.das_table.selectedIndexes() if not self.das_table.isRowHidden(i.row())}
         if not selected:return
         choice,ok=QInputDialog.getItem(self,'Alterar situação','Aplicar às empresas selecionadas',['Disponível para envio de DAS','Pendente','Bloqueado','Automática'],0,False)
         if not ok:return
@@ -991,7 +969,7 @@ class Window(QMainWindow):
 
     def remove_das_rows(self):
         if not self.das_button.isEnabled() or self.busy:return
-        indices=sorted({i.row() for i in self.das_table.selectedIndexes()},reverse=True)
+        indices=sorted({i.row() for i in self.das_table.selectedIndexes() if not self.das_table.isRowHidden(i.row())},reverse=True)
         if not indices:return
         if QMessageBox.question(self,'Excluir da conferência',f'Remover {len(indices)} linha(s) da lista? Os PDFs originais serão preservados.',
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
@@ -1108,8 +1086,7 @@ class Window(QMainWindow):
         for row,(report,st) in enumerate(self.das_rows):
             hidden=(status!='Todos' and status!=st) or query not in (self.das_table.item(row,0).text()+' '+report).casefold()
             self.das_table.setRowHidden(row,hidden)
-            if hidden and self.das_table.item(row,0).isSelected():
-                self.das_table.selectionModel().select(self.das_table.model().index(row,0),QItemSelectionModel.SelectionFlag.Deselect|QItemSelectionModel.SelectionFlag.Rows)
+            if hidden:xp_ui.deselect_row(self.das_table,row)
         self.das_table.sync_geometry()
         self.update_das_totals()
     def show_das_detail(self,row,*args):
@@ -1195,6 +1172,7 @@ class Window(QMainWindow):
                 self.record(item[1])
             else:
                 self.das_button.setEnabled(True); self.das_cancel.setEnabled(False)
+                if self.das_progress.maximum()==0:self.das_progress.setRange(0,1)
                 self.record('Conferência DAS: processamento encerrado')
     def audit_das_file(self,path,cfg,cached,seen,period,expected):
         from das_report import read_pdf
@@ -1314,7 +1292,23 @@ class Window(QMainWindow):
         for index,button in self.nav.items():
             button.setText('' if collapsed else self.nav_names[index])
             button.setToolTip(self.nav_names[index])
+    def cycle_page(self,delta):
+        pages=list(self.nav)
+        index=pages.index(self.stack.currentIndex())
+        self.navigate(pages[(index+delta)%len(pages)])
+
     def eventFilter(self,obj,event):
+        # Handle before nested QTabWidgets and text editors consume Ctrl+Tab.
+        if (event.type() in (QEvent.Type.ShortcutOverride,QEvent.Type.KeyPress)
+                and isinstance(obj,QWidget) and obj.window() is self
+                and event.key() in (Qt.Key.Key_Tab,Qt.Key.Key_Backtab)
+                and event.modifiers() in (Qt.KeyboardModifier.ControlModifier,
+                    Qt.KeyboardModifier.ControlModifier|Qt.KeyboardModifier.ShiftModifier)):
+            event.accept()
+            if event.type()==QEvent.Type.KeyPress:
+                reverse=event.key()==Qt.Key.Key_Backtab or event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                self.cycle_page(-1 if reverse else 1)
+            return True
         if event.type()==QEvent.Type.Wheel and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if isinstance(obj,QWidget) and (obj is self or self.isAncestorOf(obj) or obj.window() is self):
                 delta=event.angleDelta().y()
@@ -1333,20 +1327,30 @@ class Window(QMainWindow):
         self.registry_path=self.base/'empresas.json'
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
         title=QLabel('Cadastro de Empresas'); title.setObjectName('heading')
-        heading=QHBoxLayout()
-        heading.addWidget(title,1)
         suggestions=QPushButton('Sugestões de cadastro')
         suggestions.clicked.connect(lambda:self.issues.show_registry())
-        heading.addWidget(suggestions)
-        layout.addLayout(heading)
+
         layout.addWidget(QLabel('Pasta de destino: código-apelido. Vincule o CNPJ antes de baixar XMLs.'))
         self.registry_search=QLineEdit(); self.registry_search.setPlaceholderText('Pesquisar código, apelido ou CNPJ'); layout.addWidget(self.registry_search)
-        self.registry_table=QTableWidget(0,3); self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ']); self.registry_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.registry_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); self.registry_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); layout.addWidget(self.registry_table,1)
-        buttons=QHBoxLayout(); layout.addLayout(buttons)
-        for label,action in [('Nova empresa',lambda:self.edit_registry(False)),('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Selecionar todas',self.registry_table.selectAll),('Limpar seleção',self.registry_table.clearSelection),('Excluir selecionadas',self.delete_registry),('Importar em lote',self.bulk_registry)]:
-            b=QPushButton(label); b.clicked.connect(action); buttons.addWidget(b)
-        self.registry_count=QLabel('0 selecionadas'); layout.addWidget(self.registry_count)
-        self.registry_table.itemSelectionChanged.connect(lambda:self.registry_count.setText(f'{len(self.selected_registry_codes())} selecionadas'))
+        self.registry_table=QTableWidget(0,3)
+        self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ'])
+        self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.registry_table,1)
+        new=QPushButton('Nova empresa')
+        new.setObjectName('primary')
+        new.clicked.connect(lambda:self.edit_registry(False))
+        batch=QPushButton('Importar em lote')
+        batch.clicked.connect(self.bulk_registry)
+        xp_ui.page_header(layout,title,new,batch,suggestions)
+        controls=QHBoxLayout()
+        controls.addStretch()
+        for name,callback in [('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Excluir selecionadas',self.delete_registry)]:
+            btn=QPushButton(name)
+            btn.clicked.connect(callback)
+            controls.addWidget(btn)
+        layout.insertLayout(layout.indexOf(self.registry_table),controls)
+        xp_ui.company_rows(self.registry_table)
+        self.registry_count=xp_ui.selection_bar(self.registry_table,layout)
         self.registry_search.textChanged.connect(self.refresh_registry)
         self.refresh_registry()
     def refresh_registry(self):
@@ -1513,9 +1517,9 @@ class Window(QMainWindow):
         self.sat_month=QSpinBox(); self.sat_month.setRange(1,12); self.sat_month.setValue(date.today().month); form.addWidget(self.sat_month)
         self.sat_year=QSpinBox(); self.sat_year.setRange(2006,2100); self.sat_year.setValue(date.today().year); form.addWidget(self.sat_year); layout.addLayout(form)
         self.sat_status=QLabel('Distribuição com atraso mínimo de 24 horas.'); self.sat_status.setWordWrap(True); layout.addWidget(self.sat_status)
-        buttons=QHBoxLayout(); self.sat_go=QPushButton('Consultar notas'); self.sat_go.setObjectName('primary'); self.sat_go.clicked.connect(lambda:self.start_sat(True)); buttons.addWidget(self.sat_go)
-        self.sat_local=QPushButton('Consultar cache'); self.sat_local.clicked.connect(lambda:self.start_sat(False)); buttons.addWidget(self.sat_local); self.sat_download=QPushButton('Baixar XMLs'); self.sat_download.setEnabled(False); self.sat_download.clicked.connect(self.download_sat); buttons.addWidget(self.sat_download); layout.addLayout(buttons)
-        self.sat_progress=BlockProgress(); self.sat_progress.setFixedHeight(10); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
+        self.sat_go=QPushButton('Consultar notas'); self.sat_go.setObjectName('primary'); self.sat_go.clicked.connect(lambda:self.start_sat(True))
+        self.sat_local=QPushButton('Consultar cache'); self.sat_local.clicked.connect(lambda:self.start_sat(False)); self.sat_download=QPushButton('Baixar XMLs'); self.sat_download.setEnabled(False); self.sat_download.clicked.connect(self.download_sat); xp_ui.page_header(layout,heading,self.sat_go,self.sat_local,self.sat_download)
+        self.sat_progress=xp_ui.Progress(); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
         tabs=QTabWidget(); self.sat_tables={}; self.sat_totals={}; self.sat_metrics={}
         for name in ('Entradas','Saídas'):
             pane=QWidget(); pl=QVBoxLayout(pane); cards=QHBoxLayout(); metrics=[]

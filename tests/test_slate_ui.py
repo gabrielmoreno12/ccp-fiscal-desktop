@@ -8,6 +8,7 @@ class SlateTest(unittest.TestCase):
             from PySide6.QtWidgets import QApplication
             from PySide6.QtTest import QTest
             from app import Window
+            from xp_style import LUNA,BLACK
             import json
             qt=QApplication.instance() or QApplication([])
             with patch.object(Window,'check_updates'):
@@ -15,7 +16,7 @@ class SlateTest(unittest.TestCase):
                 try:
                     window.show()
                     self.assertEqual(window.stack.currentIndex(),8)
-                    self.assertEqual(window.theme.currentText(),'Claro')
+                    self.assertEqual(window.theme.currentText(),LUNA)
                     self.assertEqual(window.stack.count(),16)
                     for index,button in window.nav.items():
                         button.click()
@@ -25,7 +26,7 @@ class SlateTest(unittest.TestCase):
                     # The old fade mixed pixels even when currentIndex was correct.
                     window.resize(1640,854)
                     window.size.setCurrentText('11')
-                    for theme in ('Escuro','Claro'):
+                    for theme in (BLACK,LUNA):
                         window.theme.setCurrentText(theme)
                         for target in (0,1,0,4,3,6,7,13,10,14,15,6,7,1):
                             window.nav[target].click()
@@ -37,7 +38,7 @@ class SlateTest(unittest.TestCase):
                             self.assertTrue(stack.currentWidget().autoFillBackground())
                             image=stack.grab().toImage()
                             self.assertEqual(image.pixelColor(3,3).name(),
-                                             '#0d1117' if theme=='Escuro' else '#ffffff')
+                                             '#1e2025' if theme==BLACK else '#ece9d8')
                         # Initial render must match the settled render even in the
                         # first 145 ms where the previous animation was active.
                         QTest.qWait(190)
@@ -52,7 +53,7 @@ class SlateTest(unittest.TestCase):
                         if window.sidebar.width()==64:break
                         QTest.qWait(50)
                     self.assertEqual(window.sidebar.width(),64)
-                    self.assertEqual(json.loads(window.appearance.read_text(encoding='utf-8'))['theme'],'Escuro')
+                    self.assertEqual(json.loads(window.appearance.read_text(encoding='utf-8'))['theme'],BLACK)
                     self.assertEqual(window.density.currentText(),'Confortável')
                     self.assertFalse(window.grab().isNull())
                     window.toggle_sidebar()

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CCP Fiscal Bridge — DAS",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Envio PGDAS-D e captura de guia e recibo.",
   "permissions": [
     "downloads",

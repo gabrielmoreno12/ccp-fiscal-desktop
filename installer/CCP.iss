@@ -3,7 +3,7 @@
 RestartApplications=no
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.99-beta.2
+AppVersion=0.99-beta.3
 VersionInfoVersion=0.99.0.2
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
@@ -27,6 +27,7 @@ Source: "..\chrome-bridge\popup.html"; DestDir: "{app}\bridge\extension-update";
 Source: "..\chrome-bridge\popup.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\monitor.html"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\monitor.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
+Source: "..\chrome-bridge\appearance.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\monitor.css"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\diagnostic.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\check-update.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion

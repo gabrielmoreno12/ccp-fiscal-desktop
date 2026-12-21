@@ -10,7 +10,7 @@ from time import monotonic
 from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from document_library import new_file
@@ -60,23 +60,20 @@ class Center(QWidget):
         hint=QLabel(APP_LABEL+'   ·   Testes locais com dados fictícios, sem acesso ao portal ou aos dados do escritório.')
         hint.setWordWrap(True)
         box.addWidget(hint)
-        row=QHBoxLayout()
         self.start_button=QPushButton('Executar testes')
         self.start_button.setObjectName('primary')
         self.start_button.clicked.connect(self.start)
         self.export_button=QPushButton('Exportar relatório')
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self.export)
-        row.addWidget(self.start_button)
-        row.addWidget(self.export_button)
-        row.addStretch()
-        box.addLayout(row)
+        from xp_ui import page_header
+        page_header(box,title,self.start_button,self.export_button)
         self.status=QLabel('Pronto para executar os testes locais.')
         self.status.setWordWrap(True)
         box.addWidget(self.status)
-        self.progress=QProgressBar()
+        from xp_ui import Progress
+        self.progress=Progress()
         self.progress.setRange(0,len(CHECKS))
-        self.progress.setFixedHeight(8)
         self.progress.setTextVisible(False)
         self.progress.setValue(0)
         box.addWidget(self.progress)

@@ -107,7 +107,7 @@ class Plot(QWidget):
             self.muted=QColor('#a5b1bf' if dark else '#59636e')
             self.line=QColor('#283442' if dark else '#e8edf3')
             self.colors=[QColor(c) for c in (['#79b8ff','#8497ae','#ff9996','#c2ccd9','#505f73'] if dark
-                          else ['#1768b6','#839bb5','#c54348','#354963','#cbd5e1'])]
+                          else ['#1768b6','#839bb5','#a10e08','#354963','#cbd5e1'])]
             if not self.values or all(v[1] is None for v in self.values):
                 p.setPen(self.muted)
                 p.drawText(self.rect(),CENTER,getattr(self,'empty_text','Sem dados para este filtro'))
@@ -292,7 +292,7 @@ class Dashboard(QScrollArea):
         body=QWidget()
         self.setWidget(body)
         layout=QVBoxLayout(body)
-        layout.setContentsMargins(22,17,22,18)
+        layout.setContentsMargins(16,12,16,12)
         layout.setSpacing(12)
         head=QHBoxLayout()
         head.addWidget(label('Estatísticas fiscais','heading'))
@@ -368,10 +368,10 @@ class Dashboard(QScrollArea):
         self.table.setHorizontalHeaderLabels(['Empresa','Situação','Receita SN','DAS SN',
             'DAS proposto','Dif. DAS','Fat. NFS-e','Notas','PDFs'])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        from xp_ui import company_rows
+        company_rows(self.table)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
-        self.table.verticalHeader().hide()
         header=self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch)
@@ -382,6 +382,8 @@ class Dashboard(QScrollArea):
         self.table.horizontalHeaderItem(5).setToolTip('DAS proposto menos DAS SN')
         self.table.cellDoubleClicked.connect(self.select_company)
         layout.addWidget(self.table)
+        from xp_ui import selection_bar
+        selection_bar(self.table,layout)
         helptext=label('A receita SN vem do relatório importado. O faturamento NFS-e inclui apenas notas normais da última consulta completa em produção, por mês de emissão. Os PDFs são os registros do último pacote no histórico. Um traço indica dado indisponível.','statsMuted')
         helptext.setWordWrap(True)
         layout.addWidget(helptext)

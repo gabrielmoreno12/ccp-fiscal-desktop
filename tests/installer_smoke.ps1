@@ -17,7 +17,7 @@ $dir = Join-Path $env:RUNNER_TEMP 'CCP Fiscal Test'
 $exe = Join-Path $dir 'CCP-NFSe.exe'
 $tag = (& python -c 'from updater import APP_TAG;print(APP_TAG)').Trim()
 $initial = $setup
-$migrate = $tag -in @('v0.99-beta.1','v0.99-beta.2')
+$migrate = $tag -in @('v0.99-beta.1','v0.99-beta.2','v0.99-beta.3')
 if ($migrate) {
     $initial = Join-Path $env:RUNNER_TEMP 'CCP beta42.exe'
     Invoke-WebRequest -Uri 'https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/download/v0.42-beta.1/CCP_Fiscal_Setup.exe' -OutFile $initial -MaximumRetryCount 2 -TimeoutSec 120

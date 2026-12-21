@@ -139,13 +139,12 @@ def build(w):
         cards.addWidget(card,1)
         w.stats.append((card,name))
     layout.addLayout(cards)
-    shortcuts=QHBoxLayout()
+    shortcuts=[]
     for i in (0,3,6,7):
         b=tool(w,w.nav_names[i],lambda _,n=i:w.navigate(n))
         if i==6:b.setObjectName('primary')
-        shortcuts.addWidget(b)
-    shortcuts.addStretch()
-    layout.addLayout(shortcuts)
+        shortcuts.append(b)
+    xp_ui.page_header(layout,layout.itemAt(0).widget(),*shortcuts)
     layout.addSpacing(6)
     layout.addWidget(QLabel('Atividade recente do Bridge'))
     w.recent=table(layout,['Data e hora','Etapa','Detalhes'],2)
@@ -165,20 +164,17 @@ def build(w):
     search.textChanged.connect(lambda text,g=w.history:filter_grid(g,text))
     w.history.search_box=search
     actions.addWidget(search,1)
-    actions.addWidget(tool(w,'Atualizar',lambda:refresh(w)))
+    xp_ui.page_header(history,history.itemAt(0).widget(),tool(w,'Atualizar',lambda:refresh(w)))
     history.insertLayout(2,actions)
     updates=page(w,'Atualizações')
-    updates.addWidget(QLabel(w.sidebar_version.text()+'   ·   CCP Slate'))
+    updates.addWidget(QLabel(w.sidebar_version.text()))
     w.channel_hint=QLabel()
     updates.addWidget(w.channel_hint)
-    row=QHBoxLayout()
     w.check_now=tool(w,'Verificar atualizações',w.update_button.click)
     w.check_now.setObjectName('primary')
-    row.addWidget(w.check_now)
-    row.addWidget(tool(w,'Configurar canal',lambda:w.navigate(1)))
-    row.addWidget(tool(w,'Versões anteriores',w.release_history.click))
-    row.addStretch()
-    updates.addLayout(row)
+    xp_ui.page_header(updates,updates.itemAt(0).widget(),w.check_now,
+                       tool(w,'Configurar canal',lambda:w.navigate(1)),
+                       tool(w,'Versões anteriores',w.release_history.click))
     updates.addStretch()
     from stats_ui import Dashboard
     w.analytics=Dashboard(w)
@@ -194,6 +190,8 @@ def build(w):
     w.stack.addWidget(w.homologacao)
     for index in range(w.stack.count()):
         content=w.stack.widget(index)
+        if content.layout() and index!=12:
+            content.layout().setContentsMargins(16,12,16,12)
         content.setBackgroundRole(QPalette.ColorRole.Window)
         content.setAutoFillBackground(True)
     w.xp_bar=xp_ui.Chrome(w)
@@ -416,6 +414,8 @@ def das_row_kind(fields,status):
 
 
 def tint_colors(kind,dark):
+    if kind in ('diff','divergence') and not dark:
+        return ('#ffffff','#b31910')
     if kind in ('diff','divergence','cancelled'):
         return ('#ffc9c5','#51252a') if dark else ('#8e1520','#fbd6d8')
     if kind=='retained':
@@ -447,7 +447,7 @@ class TintedRows(QStyledItemDelegate):
         painter.setClipRect(opt.rect)
         painter.fillRect(opt.rect,(opt.palette.highlight() if opt.state & QStyle.StateFlag.State_Selected else opt.palette.alternateBase() if index.row()%2 else opt.palette.base()) if kind=='match' else bg)
         painter.setFont(opt.font)
-        painter.setPen(fg.color())
+        painter.setPen(opt.palette.highlightedText().color() if kind=='match' and opt.state & QStyle.StateFlag.State_Selected else fg.color())
         rect=opt.rect.adjusted(4,0,-4,0)
         text=opt.fontMetrics.elidedText(opt.text,opt.textElideMode,max(0,rect.width()))
         painter.drawText(rect,int(opt.displayAlignment),text)
@@ -478,5 +478,6 @@ class Metric(QPushButton):
         self.setToolTip(value)
         self.title.setText('Disponíveis' if title=='Disponível para envio de DAS' else title)
         self.number.setText(n or '0')
+        if title.startswith('Divergência'):self.number.setObjectName('divergenceStat')
     def sizeHint(self):
         return self.layout().sizeHint()

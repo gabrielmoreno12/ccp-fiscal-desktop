@@ -9,6 +9,8 @@ from PySide6.QtSvg import QSvgRenderer
 PAPER = '<path fill="url(#paper)" stroke="#52749d" d="M5 2h10l4 4v16H5z"/><path d="M15 2v5h4M8 9h8M8 12h6" stroke="#5f80a4" fill="none"/>'
 FOLDER = '<path fill="#efad35" stroke="#966326" d="M2 5h8l2 2h10v13H2z"/><path fill="url(#gold)" stroke="#bd8128" d="M1 9h22l-2 11H3z"/>'
 SYMBOLS = {
+    'sun': '<path stroke="#ffae19" stroke-width="2" d="M12 0v4m0 16v4M0 12h4m16 0h4M3 3l3 3m12 12 3 3M3 21l3-3M18 6l3-3"/><circle cx="12" cy="12" r="6" fill="url(#gold)" stroke="#ec9000"/><path d="M8 11q1-4 5-3" fill="none" stroke="#fff9cf" stroke-width="2"/>',
+    'moon': '<path d="M15 2a10 10 0 1 0 7 13A9 9 0 0 1 15 2" fill="url(#blue)" stroke="#18367b"/><path d="M18 3v6m-3-3h6M8 10v4m-2-2h4" stroke="#ffbc18" stroke-width="2"/>',
     0: PAPER + '<path fill="#3ab055" d="M7 15h10v5H7z"/><path d="m10 17 1 1 3-2" fill="none" stroke="white"/>',
     1: '<path fill="url(#steel)" stroke="#486281" d="M10 1h4l1 4 4-1 2 3-3 3 4 1v4l-4 1 2 3-3 2-3-2-1 4H9l-1-4-4 1-2-3 3-3-4-1V9l4-1-2-3 3-2 3 2z"/><circle cx="12" cy="12" r="4" fill="#355680" stroke="white"/>',
     2: '<rect x="2" y="4" width="20" height="16" rx="2" fill="#233852" stroke="#82b2df"/><path d="M4 13h4l2-5 3 9 2-5h5" fill="none" stroke="#61ed9d" stroke-width="2"/>',

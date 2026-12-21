@@ -84,7 +84,7 @@ class DasTableTests(unittest.TestCase):
                 self.assertEqual(t.verticalScrollBar().value(),t.frozen.verticalScrollBar().value())
                 last=t.rowCount()-1
                 self.assertEqual(t.visualRect(t.model().index(last,1)).top(),t.frozen.visualRect(t.model().index(last,0)).top())
-                w.theme.setCurrentText('Escuro');qt.processEvents()
+                w.theme.setCurrentText('Windows XP – Retro Black');qt.processEvents()
                 self.assertTrue(t.alternatingRowColors());self.assertTrue(t.frozen.alternatingRowColors())
             finally:
                 w.close();w.deleteLater();qt.processEvents()

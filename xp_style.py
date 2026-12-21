@@ -3,8 +3,13 @@ from PySide6.QtGui import QColor, QFont, QPalette
 
 LUNA = 'Windows XP – Luna Blue'
 BLACK = 'Windows XP – Retro Black'
-THEMES = ('Claro', 'Escuro', LUNA, BLACK)
-PARTNER = {'Claro': 'Escuro', 'Escuro': 'Claro', LUNA: BLACK, BLACK: LUNA}
+THEMES = (LUNA, BLACK)
+PARTNER = {LUNA: BLACK, BLACK: LUNA}
+DIVERGENCE = '#a10e08'
+
+
+def migrate_theme(name):
+    return BLACK if is_dark(name) else LUNA
 
 
 def is_dark(name):
@@ -96,6 +101,7 @@ def apply(app, dark, size, compact):
     QGroupBox::title {{subcontrol-origin:margin;left:10px;color:{link};padding:0 5px;font-weight:bold}}
     QFrame#metric {{background:{surface}}}
     QLabel#stat, QLabel#metricValue {{font-size:{size+4}pt;font-weight:bold;color:{link}}}
+    QLabel#divergenceStat {{color:{link if dark else DIVERGENCE};font-size:{size+4}pt;font-weight:bold}}
     QLabel#highlight {{background:{soft};border:1px solid {entry};color:{text};padding:5px;font-weight:bold}}
     QPushButton, QToolButton {{background:{button};border:1px solid {outline};border-radius:3px;
                               padding:{pad}px 10px;color:{text}}}

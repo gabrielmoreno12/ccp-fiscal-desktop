@@ -1,6 +1,7 @@
 """Monthly worklist and a wholly separate, offline practice dialog."""
 from datetime import datetime
 from xp_style import is_dark
+import xp_ui
 from queue import SimpleQueue, Empty
 from threading import Thread
 
@@ -8,7 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QLineEdit, QSpinBox,
-    QPushButton, QFileDialog, QMessageBox, QProgressBar)
+    QPushButton, QFileDialog, QMessageBox)
 
 import closing_month as closing
 from exercises import EXERCISES
@@ -123,14 +124,14 @@ class Monthly(PeriodPanel):
             frame,box=panel()
             box.addWidget(label(title,'statsMuted'))
             value=label('—','stat')
+            if title=='Divergências':value.setObjectName('divergenceStat')
             self.values.append(value)
             box.addWidget(value)
             cards.addWidget(frame,1)
         layout.addLayout(cards)
-        self.progress=QProgressBar()
+        self.progress=xp_ui.Progress()
         self.progress.setRange(0,100)
         self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(8)
         layout.addWidget(self.progress)
         bar=QHBoxLayout()
         self.search=QLineEdit()
@@ -150,9 +151,8 @@ class Monthly(PeriodPanel):
         self.table.setItemDelegate(slate_ui.TintedRows(self.table))
         self.table.setHorizontalHeaderLabels(closing.HEADERS)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        xp_ui.company_rows(self.table)
         self.table.setAlternatingRowColors(True)
-        self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch)
@@ -160,6 +160,7 @@ class Monthly(PeriodPanel):
         self.table.horizontalHeader().setSortIndicator(0,Qt.SortOrder.AscendingOrder)
         self.table.cellDoubleClicked.connect(self.go)
         layout.addWidget(self.table,1)
+        xp_ui.selection_bar(self.table,layout)
         self.footer=label('','statsMuted')
         self.footer.setWordWrap(True)
         layout.addWidget(self.footer)
@@ -170,7 +171,7 @@ class Monthly(PeriodPanel):
             b=QPushButton(title)
             b.clicked.connect(fn)
             buttons.addWidget(b)
-        buttons.addStretch()
+        buttons.insertStretch(0)
         layout.addLayout(buttons)
         self.search.textChanged.connect(self.filter_rows)
         self.choice.currentIndexChanged.connect(self.filter_rows)
@@ -227,6 +228,7 @@ class Monthly(PeriodPanel):
             matches=term in normalized(r[0]) or bool(digits and digits in r[1] and not any(c.isalpha() for c in term))
             show=matches and (not key or category(r)==key or (key=='open' and category(r)!='docs'))
             self.table.setRowHidden(i,not show)
+            if not show:xp_ui.deselect_row(self.table,i)
             visible+=show
         self.csv.setEnabled(bool(visible and self.loaded==self.period()))
         self.footer.setText(f'{visible} empresa(s) exibida(s) · XMLs da última exportação. O painel verifica a presença dos PDFs do mesmo pacote. Não comprova transmissão ou pagamento. Dê dois cliques para abrir a etapa.')

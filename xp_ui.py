@@ -1,14 +1,14 @@
 """Optional XP widgets. Actions delegate to existing Desktop controls."""
-from PySide6.QtCore import Qt, QSize, QSignalBlocker
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtCore import Qt, QSize, QSignalBlocker, QTimer, QItemSelection, QItemSelectionModel
+from PySide6.QtGui import QLinearGradient, QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
-    QBoxLayout, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMenuBar,
+    QAbstractItemView, QProgressBar, QToolButton, QBoxLayout, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMenuBar,
     QPushButton, QStackedWidget, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QToolBar, QVBoxLayout, QWidget,
 )
 
 from xp_icons import icon
-from xp_style import BLACK, THEMES, is_xp
+from xp_style import BLACK, PARTNER, is_xp
 
 
 class Pages(QStackedWidget):
@@ -137,15 +137,15 @@ class Chrome(QWidget):
         tools.addWidget(space)
         tools.addAction(icon('search'),'Buscar  Ctrl+K',w.command_palette)
         tools.addSeparator()
-        self.theme = QComboBox()
-        self.theme.addItems(THEMES)
         self.density = QComboBox()
         self.density.addItems([w.density.itemText(i) for i in range(w.density.count())])
-        for box, source, label in ((self.theme,w.theme,'Tema'),(self.density,w.density,'Densidade')):
-            box.setAccessibleName(label)
-            box.setToolTip(label)
-            box.activated.connect(source.setCurrentIndex)
-            tools.addWidget(box)
+        self.density.setAccessibleName('Densidade')
+        self.density.activated.connect(w.density.setCurrentIndex)
+        tools.addWidget(self.density)
+        self.toggle_theme = QToolButton()
+        self.toggle_theme.setIconSize(QSize(22,22))
+        self.toggle_theme.clicked.connect(w.night.click)
+        tools.addWidget(self.toggle_theme)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setMinimumWidth(0)
@@ -163,8 +163,12 @@ class Chrome(QWidget):
         self.environment.setVisible(xp)
         w.statusBar().setVisible(xp or bool(w.statusBar().currentMessage()))
         if xp:
-            with QSignalBlocker(self.theme), QSignalBlocker(self.density):
-                self.theme.setCurrentIndex(w.theme.currentIndex())
+            current = w.theme.currentText()
+            self.toggle_theme.setIcon(icon('sun' if current == BLACK else 'moon'))
+            hint = 'Alternar para ' + PARTNER[current]
+            self.toggle_theme.setToolTip(hint)
+            self.toggle_theme.setAccessibleName(hint)
+            with QSignalBlocker(self.density):
                 self.density.setCurrentIndex(w.density.currentIndex())
             self.location.setText(w.nav_names[w.stack.currentIndex()])
             self.update_status(w)
@@ -259,6 +263,8 @@ class BatchPanel:
         self.actions = QWidget()
         self.actions.setLayout(actions)
         actions.setContentsMargins(0,0,0,0)
+        actions.setSpacing(6)
+        actions.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.saved = QWidget()
         self.saved.setLayout(saved)
         saved.setContentsMargins(0,0,0,0)
@@ -270,6 +276,10 @@ class BatchPanel:
         self.progress = QLabel()
         info.addWidget(self.progress)
         w.batch_progress.valueChanged.connect(lambda _:self.update_progress(w.batch_progress))
+        self.selection = QWidget()
+        selection_layout = QVBoxLayout(self.selection)
+        selection_layout.setContentsMargins(0,0,0,0)
+        selection_bar(w.batch_table,selection_layout)
         self.tip = QLabel('Duplo clique em uma empresa para abrir suas notas. Resultados mantidos nesta sessão.')
         self.tip.setObjectName('xpHint')
         self.tip.setWordWrap(True)
@@ -303,7 +313,7 @@ class BatchPanel:
                 align = Qt.AlignmentFlag.AlignRight if col>=3 else Qt.AlignmentFlag.AlignLeft
                 w.batch_table.horizontalHeaderItem(col).setTextAlignment(align|Qt.AlignmentFlag.AlignVCenter)
             w.batch_console.setMaximumHeight(16777215 if xp else 100)
-            w.batch_table.verticalHeader().setVisible(not xp)
+            w.batch_table.verticalHeader().show()
             w.batch_go.setObjectName('primary' if xp else '')
             w.stop.setObjectName('cancelBatch' if xp else '')
             for key,btn in [('play',w.batch_go),('pause',w.pause),('stop',w.stop),('retry',w.retry)]:
@@ -317,13 +327,13 @@ class BatchPanel:
                 grid.addWidget(self.hint,1,0,1,2)
                 grid.addWidget(self.inputs,2,0)
                 grid.addWidget(self.console,2,1)
-                rows = [self.line,w.batch_progress,self.saved,w.batch_table,self.tip]
+                rows = [self.line,w.batch_progress,self.saved,w.batch_table,self.selection,self.tip]
             else:
                 self.header.layout().removeWidget(self.heading)
                 self.header.layout().removeWidget(self.actions)
                 grid.setContentsMargins(24,20,24,20)
                 rows = [self.heading,self.hint,self.inputs,self.actions,w.batch_progress,
-                        self.line,self.saved,w.batch_table,self.tip,self.console]
+                        self.line,self.saved,w.batch_table,self.selection,self.tip,self.console]
             for row, widget in enumerate(rows, 3 if xp else 0):
                 grid.addWidget(widget,row,0,1,2 if xp else 1)
                 if widget is w.batch_table:
@@ -333,8 +343,117 @@ class BatchPanel:
             for box in (self.inputs,self.console):
                 box.layout().setContentsMargins(10,box.fontMetrics().height()+7,10,10)
             self.update_progress(w.batch_progress)
-        w.batch_progress.setFixedHeight(18 if xp else 12)
         if self.scale != (size if xp else 10):
             self.scale = size if xp else 10
             for col, width in [(0,165),(2,190),(3,65),(4,125),(5,175)]:
                 w.batch_table.setColumnWidth(col,round(width*self.scale/10))
+
+
+class Progress(QProgressBar):
+    """One XP track for known totals and for an operation awaiting its first result."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(18)
+        self.setTextVisible(False)
+        self.offset = 0
+        self.timer = QTimer(self)
+        self.timer.setInterval(90)
+        self.timer.timeout.connect(self.advance)
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def advance(self):
+        self.offset = (self.offset + 1) % max(1, (self.width()+5)//10)
+        self.update()
+
+    def paintEvent(self, event):
+        if self.maximum() != 0 or self.minimum() != 0:
+            self.timer.stop()
+            return super().paintEvent(event)
+        if self.isVisible() and not self.timer.isActive():
+            self.timer.start()
+        # Some platform styles replace indeterminate chunks with a blue marquee.
+        with QPainter(self) as painter:
+            frame = self.rect().adjusted(0,0,-1,-1)
+            painter.setPen(QColor('#55627a' if self.palette().base().color().lightness()<128 else '#7f9db9'))
+            painter.setBrush(self.palette().base())
+            painter.drawRect(frame)
+            gradient = QLinearGradient(0,2,0,16)
+            for stop, color in [(0,'#7ee067'),(.5,'#24bc32'),(1,'#189e28')]:
+                gradient.setColorAt(stop,QColor(color))
+            painter.setClipRect(self.rect().adjusted(2,2,-2,-2))
+            count = max(1,(self.width()+5)//10)
+            for step in range(max(1,count//4)):
+                painter.fillRect(2+10*((self.offset+step)%count),2,8,14,gradient)
+
+
+def company_rows(table):
+    """Match DAS selection, including Ctrl+click, Shift ranges and Ctrl+A."""
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    table.setAlternatingRowColors(True)
+    table.verticalHeader().show()
+    # Qt selectAll() can include filtered-out rows, including from the corner
+    # button and Ctrl+A. Exclude those rows before an action can use them.
+    def visible_only(added, removed):
+        if not added or not table.verticalHeader().sectionsHidden():
+            return
+        hidden=QItemSelection()
+        model=table.model()
+        for area in added:
+            for row in range(area.top(),area.bottom()+1):
+                if table.isRowHidden(row):
+                    hidden.select(model.index(row,0),model.index(row,model.columnCount()-1))
+        if hidden:
+            table.selectionModel().select(hidden,QItemSelectionModel.SelectionFlag.Deselect)
+    table.selectionModel().selectionChanged.connect(visible_only)
+    table.setAccessibleDescription('Ctrl + clique alterna uma empresa. Shift + clique seleciona um intervalo.')
+
+
+def deselect_row(table, row):
+    selection = table.selectionModel()
+    if selection.isSelected(table.model().index(row,0)):
+        selection.select(table.model().index(row,0),
+                         QItemSelectionModel.SelectionFlag.Deselect | QItemSelectionModel.SelectionFlag.Rows)
+
+
+def selection_bar(table, layout, summary=None):
+    """Use the same selection strip under the table, retaining any fiscal totals."""
+    line = QHBoxLayout()
+    if summary is None:
+        summary = QLabel()
+        def update(*_):
+            summary.setText(f'Selecionadas: {len(table.selectionModel().selectedRows())}')
+        table.itemSelectionChanged.connect(update)
+        update()
+    summary.setObjectName('highlight')
+    summary.setWordWrap(True)
+    line.addWidget(summary,1)
+    for text, action in [('Selecionar todas',table.selectAll),('Limpar seleção',table.clearSelection)]:
+        button=QPushButton(text)
+        button.clicked.connect(action)
+        line.addWidget(button)
+    layout.addLayout(line)
+    return summary
+
+
+def page_header(layout, title, *widgets):
+    """Keep the title left and actions right, wrapping below it where necessary."""
+    header = BatchHeader(layout.parentWidget())
+    layout.insertWidget(0, header)
+    title.setWordWrap(True)
+    header.layout().addWidget(title,1)
+    actions = QWidget()
+    row = QHBoxLayout(actions)
+    row.setSpacing(6)
+    row.setContentsMargins(0,0,0,0)
+    row.addStretch()
+    for widget in widgets:
+        row.addWidget(widget)
+    header.layout().addWidget(actions)
+    return header
