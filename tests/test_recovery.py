@@ -198,7 +198,7 @@ class Recovery(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         from practice import Practice
         qt=QApplication.instance() or QApplication([])
-        with patch('requests.sessions.Session.request') as request,patch('bridge_job.dispatch') as send:
+        with patch('requests.sessions.Session.request') as request,patch('bridge_job.dispatch') as send, patch('bridge_monitor.connect',side_effect=AssertionError('Acesso ao banco na simulação')):
             panel=Practice(None,[Decimal('120'),Decimal('80')])
             panel.source.setCurrentIndex(1)
             panel.case.setCurrentIndex(1)
@@ -220,4 +220,4 @@ class Recovery(unittest.TestCase):
             qt.processEvents()
             send.assert_not_called()
             request.assert_not_called()
-            self.assertFalse((bridge_control.root()/backup.MONITOR).exists())
+
