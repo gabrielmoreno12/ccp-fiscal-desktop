@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## v0.99 Beta 2 — Temas Windows XP (v0.99-beta.2)
+
+- Disponibiliza Windows XP – Retro Black e Luna Blue em Configurações → Aparência.
+- Preserva os temas Claro e Escuro e os dados durante a troca de aparência.
+- Corrige a atualização tardia do histórico ao navegar para o Fechamento mensal.
+
 ## v0.99 RC1 — Homologação (v0.99-beta.1)
 
 - [Windows XP – Retro Black e Luna Blue](docs/temas-xp.md) em Aparência, com categorias recolhíveis, atalhos, console e barra de progresso segmentada. Claro e Escuro continuam disponíveis.
