@@ -29,6 +29,8 @@ Evidência esperada: `pytest` termina com código 0. Cole a saída no PR ou no r
 | CNPJ | `tests/test_core.py::test_valid_cnpj` | Aceita CNPJ válido e rejeita tamanho, dígito e sequência repetida |
 | Pasta da empresa | `tests/test_core.py::test_company_folder_sanitizes_windows_names` | Remove caracteres inválidos do Windows e mantém o CNPJ |
 | Classificação | `tests/test_report.py` | Nota normal, cancelada por evento e retenção de ISS |
+| Consulta completa | `tests/test_report.py::test_complete_requires_zero_failures` | `complete` só é verdadeiro com histórico fechado, NSU inicial 0 e zero falhas |
+| Lote pendente | `tests/test_batch.py` | Empresa com falhas de processamento permanece pendente para nova tentativa |
 | Razão social | `tests/test_company.py` | Usa o nome histórico, grava cache e não chama a rede quando o cache resolve |
 | Segredo | `tests/test_security.py` | PFX inválido falha sem ecoar a senha |
 

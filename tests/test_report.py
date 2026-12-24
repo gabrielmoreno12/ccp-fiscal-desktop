@@ -89,3 +89,35 @@ def test_iss_retention_flag():
     assert "ISS" in retentions(info, dps)
     parsed = note(info, dps, "123")
     assert "ISS" in parsed["retentions"]
+
+
+def test_complete_requires_zero_failures():
+    info, dps = _nfse()
+    parsed = note(info, dps, "123")
+    report = build_report(
+        notes={"123": parsed},
+        events={},
+        cnpj=CNPJ,
+        year=2026,
+        month=3,
+        complete=True,
+        failures=2,
+        nsu_start=0,
+    )
+    assert report["failures"] == 2
+    assert report["complete"] is False
+    assert report["counts"]["NORMAL"] == 1
+
+
+def test_complete_requires_nsu_start_zero():
+    report = build_report(
+        notes={},
+        events={},
+        cnpj=CNPJ,
+        year=2026,
+        month=3,
+        complete=True,
+        failures=0,
+        nsu_start=10,
+    )
+    assert report["complete"] is False

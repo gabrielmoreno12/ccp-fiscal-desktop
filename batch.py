@@ -31,8 +31,9 @@ def execute(cfg,companies,control,emit,run):
         try:
             control.checkpoint(); emit(('batch',c,'Consultando',None,i)); emit(f'Aplicativo: lote empresa {i+1}/{len(companies)}')
             result=run(dict(cfg,cnpj=c),lambda m:emit(m) if not isinstance(m,tuple) else None,None,control)
-            status=('Concluída' if result['rows'] else 'Sem notas localizadas') if result['complete'] else 'Parcial — conferir'
-            if not result['complete']:pending.append(c)
+            closed=bool(result['complete'] and not result.get('failures'))
+            status=('Concluída' if result['rows'] else 'Sem notas localizadas') if closed else 'Parcial — conferir'
+            if not closed:pending.append(c)
         except Cancelled:status='Cancelada / pendente'; pending.append(c)
         except Exception as e:
             status='Falha — diagnóstico'; pending.append(c); emit('Falha técnica: lote '+type(e).__name__+(' | '+str(e) if isinstance(e,RuntimeError) and str(e).startswith(('Certificado A1:', 'Falha TLS:')) else ''))
