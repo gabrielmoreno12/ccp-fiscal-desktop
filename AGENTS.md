@@ -12,13 +12,13 @@ Repositórios:
 - Código: https://github.com/gabrielmoreno12/ccp-fiscal-desktop
 - Distribuição: https://github.com/gabrielmoreno12/ccp-fiscal-releases
 
-## Branch de trabalho
+## Branch de trabalho (congelada)
 
-Trabalhar na branch de desenvolvimento ativa que contém a estrutura completa  
-(`installer/`, `updater.py`, testes, Bridge).  
-Atualmente: `develop/bridge-estabilidade-012`.
+**Branch oficial de desenvolvimento:** `develop/bridge-estabilidade-012`
 
-A branch `main` é uma versão simplificada e **não** deve ser usada para gerar releases com instalador.
+Toda alteração, correção, feature e publicação deve ser feita nesta branch ou em uma branch derivada dela.
+
+A branch `main` é uma versão simplificada (foco NFS-e) e **não deve ser usada** para desenvolvimento ou geração de releases com instalador.
 
 ## Documentação permanente
 

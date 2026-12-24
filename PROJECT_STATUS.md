@@ -7,6 +7,8 @@ Registro do estado real do projeto. Atualizado em 2026-12-24.
 | Componente | Versão | Observação |
 |------------|--------|------------|
 | Desktop (código) | v0.99-beta.5 | Branch `develop/bridge-estabilidade-012` |
+
+**Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.5 | Publicada com instalador + SHA-256 |
 | Bridge | 0.12.0 | Última mencionada nas releases |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
@@ -16,9 +18,13 @@ Registro do estado real do projeto. Atualizado em 2026-12-24.
 `5bd9a331653a26ffe605e788e080af315618943a`  
 (branch `develop/bridge-estabilidade-012`)
 
-## Branch principal de desenvolvimento
+**Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
+
+## Branch de trabalho (congelada)
 
 `develop/bridge-estabilidade-012` — contém a estrutura completa (installer, updater, testes, Bridge).
+
+**Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 
 A branch `main` possui uma versão simplificada focada em NFS-e e não gera o instalador completo.
 

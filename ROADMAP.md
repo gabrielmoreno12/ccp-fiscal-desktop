@@ -8,7 +8,7 @@ Prioridades classificadas conforme criticidade.
 - [ ] Garantir que o workflow impeça publicação de releases incompletas
 - [ ] Validar ciclo completo de atualização automática em Windows real
 - [ ] Consolidar documentação permanente (em andamento)
-- [ ] Garantir que agentes trabalhem sempre na branch completa correta
+- [x] Garantir que agentes trabalhem sempre na branch completa correta (`develop/bridge-estabilidade-012` congelada)
 
 ## P1 — Estabilidade e confiabilidade
 
