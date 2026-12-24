@@ -1,3 +1,10 @@
+# v0.99-beta.5
+
+- Publicação com instalador e SHA-256 a partir da branch completa.
+- Documentação permanente inicial (AGENTS, PROJECT_STATUS, RELEASE_PROCESS).
+- Fonte: 5bd9a331653a26ffe605e788e080af315618943a
+
+
 # v0.99-beta.4 • Bridge 0.12.0
 
 - Bloqueia resumo com subtotal ambíguo e guia sem competência. Exige o Desktop ativo para transmitir e preserva a reserva depois de uma interrupção.

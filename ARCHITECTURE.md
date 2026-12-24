@@ -1,0 +1,57 @@
+# ARCHITECTURE — CCP Fiscal
+
+## Visão geral
+
+- **Desktop**: aplicativo Windows (Python + PySide6) para gestão fiscal, consulta de documentos, apuração e integração com portais.
+- **Bridge**: extensão Chrome + host nativo (Native Messaging) para automação em e-CAC e PGDAS-D.
+- Comunicação Desktop ↔ Bridge via Native Messaging (stdio).
+
+## Tecnologias
+
+- Python 3.12, PySide6
+- SQLite (cache de empresas, histórico, estados)
+- keyring (credenciais)
+- requests / requests-pkcs12 (APIs e certificado A1)
+- defusedxml (parsing seguro)
+- PyInstaller + Inno Setup (empacotamento e instalador)
+- Chrome Extension (Manifest V3) + native host Python
+
+## Módulos principais (Desktop)
+
+| Módulo | Responsabilidade |
+|--------|------------------|
+| `app.py` | Interface principal, temas, navegação, threading de UI |
+| `core.py` | Consulta NFS-e Nacional (ADN), paginação NSU, download XML |
+| `batch.py` | Processamento em lote |
+| `company.py` | Resolução de nomes e cache SQLite |
+| `credentials.py` | Armazenamento seguro de senhas (keyring) |
+| `updater.py` | Atualização automática |
+| `certificate.py` | Tratamento de certificado A1/PKCS12 |
+| `sat.py` / `sat_fiscal.py` | Integração SAT SEFAZ-SC |
+| `das_*.py` | Conferência DAS / Simples Nacional |
+| `pgdas_*.py` | Assistência e documentos PGDAS-D |
+| `bridge_*.py` | Comunicação e controle do Bridge |
+| `report.py` | Relatórios e flags de conclusão |
+| `safety.py` | Validações e sanitização |
+
+## Persistência
+
+- Dados locais em `%LOCALAPPDATA%\CCP-NFSe`
+- Cache de empresas em SQLite
+- Credenciais via keyring do sistema
+- XMLs e relatórios organizados por empresa/período
+
+## Fluxos principais
+
+1. Consulta individual ou em lote de NFS-e → API ADN com certificado → XML + classificação.
+2. Processamento de documentos de entrada/saída e identificação de canceladas/substituídas/retenções.
+3. Conferência tributária e apuração.
+4. Comunicação com Bridge para preenchimento/transmissão assistida no e-CAC / PGDAS-D.
+5. Atualização automática via releases do repositório de distribuição.
+
+## Decisões relevantes
+
+- Arquitetura modular por domínio.
+- Threading cooperativo para não bloquear a UI.
+- Separação estrita entre código (desktop) e artefatos de distribuição (releases).
+- Segurança: sem credenciais no código, parsing seguro de XML, validação de URLs de update.
