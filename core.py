@@ -1,4 +1,4 @@
-from certificate import checked_pfx
+from certificate import checked_pfx, certificate_user_message, CertificateError
 import requests, base64, gzip, re, threading, queue, json, io
 from safety import atomic_document
 from pathlib import Path
@@ -63,10 +63,8 @@ def run_query(cfg,log,ask,staging,control=None):
         try:
             cert_bytes=checked_pfx(cfg['cert'],cfg['password'])
             s.mount(host+'/',Pkcs12Adapter(pkcs12_data=cert_bytes,pkcs12_password=cfg['password']))
-        except ValueError:
-            raise RuntimeError('Certificado A1: senha incorreta, PFX inválido, incompatível ou fora da validade') from None
-        except OSError:
-            raise RuntimeError('Certificado A1: arquivo indisponível; verifique sincronização local') from None
+        except (CertificateError, ValueError, OSError) as exc:
+            raise RuntimeError(certificate_user_message(exc)) from None
         log('Aplicativo: certificado carregado em nova sessão TLS')
         for batch in range(10000):
             checkpoint()

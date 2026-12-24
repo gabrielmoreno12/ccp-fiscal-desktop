@@ -1,6 +1,7 @@
 # Segurança do CCP Fiscal
 
 - Nunca publique certificados digitais A1 (PFX/P12), senhas, arquivos XML de clientes, relatórios, bancos de dados, arquivos de configuração ou tokens.
+- A validade e os avisos de vencimento do A1 são calculados só em memória. Não grave metadados do certificado, senha ou chave privada em disco, log ou mensagem de erro.
 - Use apenas dados fictícios em testes e revisões de código.
 - As configurações locais ficam em `%LOCALAPPDATA%\\CCP-NFSe` e não devem ser removidas pelo instalador.
 - O código-fonte **deve ser privado** se a intenção for distribuição apenas dos executáveis. Confira a visibilidade em **Settings → General → Danger Zone → Change repository visibility**. Esta configuração não é alterada pelo aplicativo.

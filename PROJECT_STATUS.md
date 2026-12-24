@@ -37,6 +37,7 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 - Integração com Bridge (Native Messaging) para e-CAC e PGDAS-D
 - Atualizador automático (detecção, download, verificação SHA-256)
 - Temas, backups, diagnóstico, homologação
+- Aviso antecipado de vencimento do certificado A1 por perfil de procurador (`CCP` e `WILSON`), com validade mantida só em memória
 
 ## Pendências e divergências conhecidas
 
