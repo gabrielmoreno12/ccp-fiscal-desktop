@@ -49,7 +49,7 @@ def build_report(notes,events,cnpj,year,month,complete,failures,nsu_start):
     rows=[]
     issued=[n for n in notes.values() if n['issuer']==cnpj and n['date'].startswith(f'{year:04d}-{month:02d}')]
     totals={k:Decimal(0) for k in ['NORMAL','CANCELADA','SUBSTITUIDA','DEVOLUCAO','ESTORNO','A CONFERIR']}; counts=dict.fromkeys(totals,0)
-    lines=['='*90,'CCP SOLUÇÕES CONTÁBEIS | CONSULTA DE NFS-e EMITIDAS','Origem: API Nacional da NFS-e (relatório gerencial, não oficial)',f'Empresa: {next((n["company"] for n in issued if n["company"]),"Não disponível")}',f'CNPJ: {cnpj}',f'Período de emissão DPS: 01/{month:02d}/{year} a {calendar.monthrange(year,month)[1]}/{month:02d}/{year}',f'Consulta: {"finalizada no histórico disponível" if complete and not failures and nsu_start==0 else "INCOMPLETA / CONFERIR"}', 'A API pode não disponibilizar todo o histórico ou todos os eventos.','='*90]
+    lines=['='*90,'CCP SOLUÇÕES CONTÁBEIS | CONSULTA DE NFS-e EMITIDAS','Origem: API Nacional da NFS-e (relatório gerencial, não oficial)',f'Empresa: {next((n["company"] for n in issued if n["company"]),"Não disponível")}',f'CNPJ: {cnpj}',f'Período de emissão DPS: 01/{month:02d}/{year} a {calendar.monthrange(year,month)[1]}/{month:02d}/{year}',f'Consulta: {"finalizada no histórico disponível" if complete and nsu_start==0 else "INCOMPLETA / CONFERIR"}', 'A API pode não disponibilizar todo o histórico ou todos os eventos.','='*90]
     replaced={n['replaces'] for n in notes.values() if n['replaces']}
     for n in sorted(issued,key=lambda n:(n['date'],n['number'])):
         ev=events.get(n['key'],set()); d=norm(n['desc'])
@@ -64,4 +64,4 @@ def build_report(notes,events,cnpj,year,month,complete,failures,nsu_start):
         lines += [f"Nota {n['number']} | Emissão {n['date']} | {money(n['amount'])} | {status}",f"Competência: {n['competence']} | Tomador: {n['taker']} | CPF/CNPJ/NIF: {n['taxid']}",f"Chave: {n['key']}",f"Descrição: {n['desc']}",'-'*90]
     if not issued:lines.append('Nenhuma nota emitida localizada no histórico consultado.')
     lines += ['RESUMO MENSAL',f'Total de notas: {len(issued)}',f'Valor bruto: {money(sum(totals.values()))}']+[f'{k}: {counts[k]} nota(s) | {money(v)}' for k,v in totals.items()]+['='*90,f'FATURAMENTO NORMAL IDENTIFICADO: {money(totals["NORMAL"])}','Total gerencial; não equivale necessariamente à base tributável.','Notas normais: autorizadas sem evento impeditivo identificado.']
-    return dict(rows=rows, totals=totals, counts=counts, cnpj=cnpj, year=year, month=month, complete=bool(complete and not failures and nsu_start==0), company=next((n['company'] for n in issued if n['company']),''))
+    return dict(rows=rows, totals=totals, counts=counts, cnpj=cnpj, year=year, month=month, complete=bool(complete and nsu_start==0), failures=failures, company=next((n['company'] for n in issued if n['company']),''))
