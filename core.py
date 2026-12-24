@@ -45,7 +45,7 @@ def run_query(cfg,log,ask,staging,control=None):
     year=int(cfg['year']); month=int(cfg['month']); date(year,month,1)
     if not valid_cnpj(cnpj) or nsu<0:raise ValueError('CNPJ ou NSU inválido')
     download=cfg['format']=='XML'
-    counts={'XML':0,'PDF oficial':0,'Falhas':0,'Fora do mês':0,'Eventos ignorados':0,'Outros prestadores':0}
+    counts={'XML':0,'Falhas':0,'Fora do mês':0,'Eventos ignorados':0,'Outros prestadores':0}
     seen=set(); complete=False; keys=[]; notes={}; events={}; nsu_start=nsu
     with requests.Session() as s:
         try:
@@ -127,6 +127,7 @@ def run_query(cfg,log,ask,staging,control=None):
                 except Exception as e:counts['Falhas']+=1;log(f'Falha NSU {num}: {e}')
             if next_nsu<=nsu:log('Sem avanço de NSU; consulta interrompida.');break
             nsu=next_nsu
+            log(('progress', nsu, len(notes)))
             wait(1)
     result=build_report(notes,events,cnpj,year,month,complete,counts['Falhas']+counts['Eventos ignorados'],nsu_start)
     from company import resolve
@@ -148,4 +149,3 @@ def run_query(cfg,log,ask,staging,control=None):
     log(('Fim da distribuição.' if complete else 'Consulta incompleta.')+' Último NSU: '+str(nsu))
     log(str(counts))
     return result
-
