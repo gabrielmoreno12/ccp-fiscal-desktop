@@ -22,8 +22,8 @@ def urlopen(req,timeout):
     return build_opener(ReleaseRedirect()).open(req,timeout=timeout)
 
 APP_VERSION = '0.99'
-APP_TAG = "v0.99-beta.4"
-APP_LABEL = 'v0.99 Beta 4' if APP_TAG == 'v0.99-beta.4' else APP_TAG
+APP_TAG = "v0.99-beta.5"
+APP_LABEL = 'v0.99 Beta 5' if APP_TAG == 'v0.99-beta.5' else APP_TAG
 REPO = "gabrielmoreno12/ccp-fiscal-releases"
 LATEST_URL = "https://api.github.com/repos/" + REPO + "/releases/latest"
 INSTALLER = "CCP_Fiscal_Setup.exe"
