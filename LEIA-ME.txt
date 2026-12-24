@@ -1,4 +1,4 @@
-CCP Fiscal Desktop 0.21 — BETA
+CCP Fiscal Desktop 0.99 beta 5 — BETA
 Extraia todos os arquivos e execute INSTALAR.bat no Windows 10/11.
 Feche a versão anterior antes de instalar. O instalador usa Python e WinGet, internet necessária.
 Configurações: certificado, senha, pasta, ambiente, NSU, tema e fonte.
@@ -17,3 +17,5 @@ V0.18: Consulta em lote: configure período e operação na tela fiscal, cole um
 V0.19: escolha mês, ano e operação diretamente na aba Consulta em lote. Consultar e baixar XML grava os arquivos por empresa e MM-AA. A tabela mostra XMLs gravados. Repetir pendências usa o período e operação originais.
 
 V0.21: nome obtido de notas de qualquer competência do prestador, cache SQLite e, em produção, consulta pública BrasilAPI pelo CNPJ. Somente CNPJ é enviado à BrasilAPI, sem certificado ou senha. Falha cadastral não altera resultado fiscal.
+
+V0.99 beta 5: remoção de contador morto, ajuste na flag de consulta completa (menos restritiva em falhas menores), mensagens de UI mais claras sobre consultas incompletas, indicador de progresso ao vivo (NSU e notas processadas) e atualização de versão.
