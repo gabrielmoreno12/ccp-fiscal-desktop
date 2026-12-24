@@ -34,6 +34,12 @@ def profile_account(name,profile):
 def profile_password(name,profile):
     return vault().get_password(SERVICE,profile_account(name,profile)) or ''
 
+def profile_password_or_empty(name,profile):
+    try:
+        return profile_password(name,profile)
+    except Exception:
+        return ''
+
 def save_profile(path,settings,name,cert,password,remember):
     items=profiles(settings)
     old=items.get(name,{})

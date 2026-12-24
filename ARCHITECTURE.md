@@ -26,7 +26,7 @@
 | `company.py` | Resolução de nomes e cache SQLite |
 | `credentials.py` | Armazenamento seguro de senhas (keyring) |
 | `updater.py` | Atualização automática |
-| `certificate.py` | Tratamento de certificado A1/PKCS12 |
+| `certificate.py` | Tratamento de certificado A1/PKCS12, validade em memória e avisos de vencimento |
 | `sat.py` / `sat_fiscal.py` | Integração SAT SEFAZ-SC |
 | `das_*.py` | Conferência DAS / Simples Nacional |
 | `pgdas_*.py` | Assistência e documentos PGDAS-D |
@@ -55,3 +55,4 @@
 - Threading cooperativo para não bloquear a UI.
 - Separação estrita entre código (desktop) e artefatos de distribuição (releases).
 - Segurança: sem credenciais no código, parsing seguro de XML, validação de URLs de update.
+- Validade do A1: leitura PKCS12 em memória, sem persistir metadados do certificado.
