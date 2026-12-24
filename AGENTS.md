@@ -141,6 +141,17 @@ O desenvolvimento é colaborativo. Respeite decisões documentadas (especialment
 - Evitar persistência desnecessária de estado fiscal entre sessões (resultados de lote são da sessão atual).
 - Manter compatibilidade com Windows 10/11.
 
+## Verificação
+
+Antes de considerar pronta uma alteração em `core.py`, `report.py` ou `company.py`, execute a skill [skills/verification.md](skills/verification.md):
+
+```bash
+pip install -r requirements.txt pytest
+pytest tests -q
+```
+
+A suíte não usa certificado real nem a API ADN. Mudança que dependa desses dois não está verificada só porque os testes passaram.
+
 ---
 
 **Última atualização deste arquivo:** 2026-12-23  
