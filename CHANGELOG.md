@@ -1,4 +1,4 @@
-# Não publicado — develop/bridge-estabilidade-012
+# v0.99-beta.6
 
 - FEAT-001: aviso antecipado de vencimento do certificado A1 por perfil de procurador (`CCP` e `WILSON`), com validade lida só em memória e erros distintos para certificado expirado, senha incorreta e PFX inválido.
 

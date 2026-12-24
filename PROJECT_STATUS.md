@@ -6,7 +6,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-24.
 
 | Componente | Versão | Observação |
 |------------|--------|------------|
-| Desktop (código) | v0.99-beta.5 | Branch `develop/bridge-estabilidade-012` |
+| Desktop (código) | v0.99-beta.6 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.5 | Publicada com instalador + SHA-256 |
