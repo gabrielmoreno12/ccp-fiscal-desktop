@@ -56,3 +56,4 @@
 - Separação estrita entre código (desktop) e artefatos de distribuição (releases).
 - Segurança: sem credenciais no código, parsing seguro de XML, validação de URLs de update.
 - Validade do A1: leitura PKCS12 em memória, sem persistir metadados do certificado.
+- Configurações: debounce na digitação do caminho/senha do A1 e cache em memória da validade, invalidado por caminho, stat do arquivo, senha ou remoção de credenciais.

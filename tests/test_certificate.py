@@ -20,6 +20,7 @@ from certificate import (
     available_password,
     checked_pfx,
     format_profile_status,
+    clear_status_cache,
     inspect_pfx,
     status_for_certificate,
     validity_level,
@@ -53,6 +54,14 @@ def _synthetic_pfx(path, password, not_before, not_after):
 
 
 class CertificateTests(unittest.TestCase):
+    def setUp(self):
+        clear_status_cache()
+        credentials.clear_password_cache()
+
+    def tearDown(self):
+        clear_status_cache()
+        credentials.clear_password_cache()
+
     def test_valid_and_expired(self):
         now = datetime.now(timezone.utc)
         with tempfile.TemporaryDirectory() as tmp:
@@ -254,6 +263,202 @@ class CertificateTests(unittest.TestCase):
                 self.assertEqual(str(err.exception), expected)
                 self.assertNotIn(PASSWORD, str(err.exception))
                 self.assertNotIn('wrong-password', str(err.exception))
+
+
+class CertificateCacheTests(unittest.TestCase):
+    def setUp(self):
+        clear_status_cache()
+        credentials.clear_password_cache()
+
+    def tearDown(self):
+        clear_status_cache()
+        credentials.clear_password_cache()
+
+    def test_cache_hit_avoids_reparse_when_path_stat_and_password_are_unchanged(self):
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cache-hit.pfx'
+            _synthetic_pfx(path, PASSWORD, now - timedelta(days=1), now + timedelta(days=40))
+            with patch.object(certificate, 'inspect_pfx', wraps=certificate.inspect_pfx) as mocked:
+                first = status_for_certificate(path, PASSWORD, now=now)
+                second = status_for_certificate(path, PASSWORD, now=now)
+            self.assertEqual(mocked.call_count, 1)
+            self.assertEqual(first['state'], 'ok')
+            self.assertEqual(second['level'], first['level'])
+            self.assertEqual(second['expires_on'], first['expires_on'])
+            cached = str(certificate._STATUS_CACHE)
+            self.assertNotIn(PASSWORD, cached)
+            self.assertNotIn('password', first)
+            self.assertNotIn(PASSWORD, str(first))
+
+    def test_cache_invalidates_on_path_mtime_password_and_explicit_clear(self):
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            first_path = Path(tmp) / 'first.pfx'
+            second_path = Path(tmp) / 'second.pfx'
+            _synthetic_pfx(first_path, PASSWORD, now - timedelta(days=1), now + timedelta(days=40))
+            _synthetic_pfx(second_path, PASSWORD, now - timedelta(days=1), now + timedelta(days=10))
+            with patch.object(certificate, 'inspect_pfx', wraps=certificate.inspect_pfx) as mocked:
+                original = status_for_certificate(first_path, PASSWORD, now=now)
+                moved = status_for_certificate(second_path, PASSWORD, now=now)
+                self.assertEqual(mocked.call_count, 2)
+                self.assertEqual(original['level'], 'valid')
+                self.assertEqual(moved['level'], 'warning_15')
+
+                _synthetic_pfx(first_path, PASSWORD, now - timedelta(days=1), now + timedelta(days=5))
+                stat = first_path.stat()
+                os.utime(first_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+                rewritten = status_for_certificate(first_path, PASSWORD, now=now)
+                self.assertEqual(mocked.call_count, 3)
+                self.assertEqual(rewritten['level'], 'warning_7')
+
+                wrong = status_for_certificate(first_path, 'other-password', now=now)
+                self.assertEqual(mocked.call_count, 4)
+                self.assertEqual(wrong['state'], 'wrong_password')
+
+                clear_status_cache()
+                refreshed = status_for_certificate(first_path, PASSWORD, now=now)
+                self.assertEqual(mocked.call_count, 5)
+                self.assertEqual(refreshed['state'], 'ok')
+
+            first_path.unlink()
+            self.assertEqual(status_for_certificate(first_path, PASSWORD, now=now)['state'], 'missing_file')
+            _synthetic_pfx(first_path, PASSWORD, now - timedelta(days=1), now + timedelta(days=40))
+            with patch.object(certificate, 'inspect_pfx', wraps=certificate.inspect_pfx) as mocked:
+                restored = status_for_certificate(first_path, PASSWORD, now=now)
+            self.assertEqual(mocked.call_count, 1)
+            self.assertEqual(restored['state'], 'ok')
+
+    def test_password_cache_avoids_repeated_keyring_reads_until_cleared(self):
+        vault = _Vault()
+        profile = {'cert': 'ccp.pfx', 'remember_password': True}
+        account = credentials.profile_account('CCP', profile)
+        vault.set_password(credentials.SERVICE, account, 'stored-secret')
+        with patch.object(credentials, 'vault', return_value=vault):
+            with patch.object(vault, 'get_password', wraps=vault.get_password) as mocked:
+                first = credentials.profile_password_or_empty('CCP', profile)
+                second = credentials.profile_password_or_empty('CCP', profile)
+            self.assertEqual(first, 'stored-secret')
+            self.assertEqual(second, 'stored-secret')
+            self.assertEqual(mocked.call_count, 1)
+            credentials.clear_password_cache()
+            vault.set_password(credentials.SERVICE, account, 'rotated-secret')
+            self.assertEqual(credentials.profile_password_or_empty('CCP', profile), 'rotated-secret')
+
+
+class CertificateUiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=self.tmp, QT_QPA_PLATFORM='offscreen'))
+        self.vault = _Vault()
+        self.enterContext(patch.object(credentials, 'vault', return_value=self.vault))
+        from PySide6.QtWidgets import QApplication
+        from app import Window
+        self.qt = QApplication.instance() or QApplication([])
+        for name in ('check_updates', 'start_batch', 'start', 'start_sat'):
+            self.enterContext(patch.object(Window, name))
+        self.enterContext(patch('slate_ui.refresh'))
+        clear_status_cache()
+        credentials.clear_password_cache()
+        self.w = Window()
+        self.qt.processEvents()
+
+    def tearDown(self):
+        from PySide6.QtCore import QEvent
+        self.w.close()
+        self.w.deleteLater()
+        self.qt.sendPostedEvents(self.w, QEvent.Type.DeferredDelete)
+        clear_status_cache()
+        credentials.clear_password_cache()
+
+    def _install_certificate(self, password=PASSWORD):
+        now = datetime.now(timezone.utc)
+        path = Path(self.tmp) / 'ui.pfx'
+        _synthetic_pfx(path, password, now - timedelta(days=1), now + timedelta(days=40))
+        self.w.fields['cert'].blockSignals(True)
+        self.w.fields['password'].blockSignals(True)
+        self.w.fields['cert'].setText(str(path))
+        self.w.fields['password'].setText(password)
+        self.w.fields['cert'].blockSignals(False)
+        self.w.fields['password'].blockSignals(False)
+        self.w.session_passwords[self.w.active_profile] = password
+        self.w._flush_cert_status_refresh()
+        self.qt.processEvents()
+        return path
+
+    def test_cert_text_edited_is_connected_once(self):
+        import app
+        source = Path(app.__file__).read_text(encoding='utf-8')
+        self.assertEqual(source.count("self.fields['cert'].textEdited.connect"), 1)
+        self.assertEqual(self.w.fields['cert'].receivers('2textEdited(QString)'), 1)
+
+    def test_keystrokes_debounce_pkcs12_and_keyring_reads(self):
+        from PySide6.QtTest import QTest
+        from app import CERT_STATUS_DEBOUNCE_MS
+
+        path = self._install_certificate()
+        self.w.profiles[self.w.active_profile]['remember_password'] = True
+        self.w.profiles['WILSON'] = {'cert': str(path), 'remember_password': True}
+        account = credentials.profile_account('WILSON', self.w.profiles['WILSON'])
+        self.vault.set_password(credentials.SERVICE, account, PASSWORD)
+        self.w.session_passwords.pop('WILSON', None)
+        clear_status_cache()
+        credentials.clear_password_cache()
+
+        with patch.object(certificate, 'inspect_pfx', wraps=certificate.inspect_pfx) as inspect_mock, \
+             patch.object(self.vault, 'get_password', wraps=self.vault.get_password) as keyring_mock:
+            for char in 'xyz':
+                self.w.fields['password'].insert(char)
+                self.qt.processEvents()
+            self.assertEqual(inspect_mock.call_count, 0)
+            self.assertEqual(keyring_mock.call_count, 0)
+            self.assertTrue(self.w._cert_status_timer.isActive())
+            QTest.qWait(CERT_STATUS_DEBOUNCE_MS + 80)
+            self.qt.processEvents()
+            self.assertGreaterEqual(inspect_mock.call_count, 1)
+            self.assertGreaterEqual(keyring_mock.call_count, 1)
+            after_debounce = inspect_mock.call_count
+            keyring_after = keyring_mock.call_count
+            self.w._flush_cert_status_refresh()
+            self.assertEqual(inspect_mock.call_count, after_debounce)
+            self.assertEqual(keyring_mock.call_count, keyring_after)
+
+            inspect_mock.reset_mock()
+            keyring_mock.reset_mock()
+            self.w.fields['cert'].insert('a')
+            self.qt.processEvents()
+            self.assertEqual(inspect_mock.call_count, 0)
+            self.assertEqual(keyring_mock.call_count, 0)
+            self.assertTrue(self.w._cert_status_timer.isActive())
+            self.w.fields['password'].blockSignals(True)
+            self.w.fields['cert'].blockSignals(True)
+            self.w.fields['password'].setText(PASSWORD)
+            self.w.fields['cert'].setText(str(path))
+            self.w.fields['password'].blockSignals(False)
+            self.w.fields['cert'].blockSignals(False)
+            self.w.session_passwords[self.w.active_profile] = PASSWORD
+            clear_status_cache()
+            self.w.fields['password'].editingFinished.emit()
+            self.qt.processEvents()
+            self.assertFalse(self.w._cert_status_timer.isActive())
+            self.assertGreaterEqual(inspect_mock.call_count, 1)
+
+    def test_remove_credentials_clears_memory_caches(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        path = self._install_certificate()
+        status_for_certificate(path, PASSWORD)
+        self.assertTrue(certificate._STATUS_CACHE)
+        profile = {'remember_password': True}
+        self.vault.set_password(credentials.SERVICE, credentials.profile_account('CCP', profile), PASSWORD)
+        credentials.profile_password_or_empty('CCP', profile)
+        self.assertTrue(credentials._PASSWORD_CACHE)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            self.w.remove()
+        self.assertEqual(certificate._STATUS_CACHE, {})
+        self.assertEqual(credentials._PASSWORD_CACHE, {})
+        self.assertEqual(self.w.fields['cert'].text(), '')
+        self.assertEqual(self.w.fields['password'].text(), '')
 
 
 class _Vault:

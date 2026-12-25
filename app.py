@@ -27,6 +27,8 @@ import xp_ui
 import xp_style
 from exercises import EXERCISES
 
+CERT_STATUS_DEBOUNCE_MS = 300
+
 # Separate roles keep display text, fiscal values and row identity independent.
 DAS_NUMBER = int(Qt.ItemDataRole.UserRole) + 1
 DAS_RECORD = DAS_NUMBER + 1
@@ -312,7 +314,6 @@ class Window(QMainWindow):
         profile_row=QHBoxLayout(); profile_row.addWidget(self.profile_combo,1); profile_row.addWidget(add_profile); fl.addRow('Procurador',profile_row)
         self.profile_combo.currentTextChanged.connect(self.switch_profile)
         field(fl,'cert','Certificado A1',self.saved_cert); field(fl,'password','Senha','')
-        self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear())
         self.cert_validity=QLabel(); self.cert_validity.setWordWrap(True); self.cert_validity.setObjectName('quiet'); fl.addRow('Validade A1',self.cert_validity)
         self.remcert=QCheckBox('Lembrar certificado'); self.remcert.setChecked(bool(self.saved_cert)); self.rempw=QCheckBox('Lembrar senha'); self.rempw.setChecked(bool(self.profiles[self.active_profile].get('remember_password'))); checks=QHBoxLayout(); checks.addWidget(self.remcert); checks.addWidget(self.rempw); checks.addStretch(); fl.addRow('',checks)
         b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow('',b)
@@ -375,7 +376,8 @@ class Window(QMainWindow):
         if self.rempw.isChecked() and Path(self.saved_cert).is_file():
             try:self.fields['password'].setText(credentials.profile_password(self.active_profile,self.profiles[self.active_profile]))
             except Exception:self.record('Falha técnica: leitura de credenciais')
-        self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self.update_status); self.fields['password'].textChanged.connect(self._remember_session_password)
+        self._cert_status_timer=QTimer(self); self._cert_status_timer.setSingleShot(True); self._cert_status_timer.setInterval(CERT_STATUS_DEBOUNCE_MS); self._cert_status_timer.timeout.connect(self.update_status)
+        self.fields['cert'].textEdited.connect(lambda _:self.fields['password'].clear()); self.fields['cert'].textChanged.connect(self._schedule_cert_status_refresh); self.fields['cert'].editingFinished.connect(self._flush_cert_status_refresh); self.fields['password'].textChanged.connect(self._remember_session_password); self.fields['password'].editingFinished.connect(self._flush_cert_status_refresh)
         if self.fields['password'].text():self.session_passwords[self.active_profile]=self.fields['password'].text()
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(self.size.count()-1,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('10'))
@@ -1599,11 +1601,15 @@ class Window(QMainWindow):
         else:QMessageBox.warning(self,'DANFE','Não foi possível abrir o navegador. A chave foi copiada.')
     def navigate(self,i):
         slate.navigate(self,i)
+    def _schedule_cert_status_refresh(self,*_):
+        self._cert_status_timer.start()
+    def _flush_cert_status_refresh(self,*_):
+        self._cert_status_timer.stop(); self.update_status()
     def _remember_session_password(self,*_):
         password=self.fields['password'].text()
         if password:self.session_passwords[self.active_profile]=password
         else:self.session_passwords.pop(self.active_profile,None)
-        self.update_status()
+        self._schedule_cert_status_refresh()
     def _profile_cert_path(self,name):
         if name==self.active_profile:return self.fields['cert'].text()
         return self.profiles.get(name,{}).get('cert','')
@@ -1644,6 +1650,7 @@ class Window(QMainWindow):
         if p:
             if k=='cert' and os.path.normcase(os.path.abspath(p))!=os.path.normcase(os.path.abspath(self.fields[k].text())):self.fields['password'].clear()
             self.fields[k].setText(p)
+            if k=='cert':self._flush_cert_status_refresh()
     def switch_profile(self,name):
         if not name or name==self.active_profile:return
         if self.busy or self.update_busy:
@@ -1662,7 +1669,7 @@ class Window(QMainWindow):
         self.active_profile=name; self.fields['password'].clear(); self.fields['cert'].setText(profile.get('cert','')); self.fields['password'].setText(pw or self.session_passwords.get(name,''))
         self.fields['password'].blockSignals(False); self.fields['cert'].blockSignals(False)
         if self.fields['password'].text():self.session_passwords[name]=self.fields['password'].text()
-        self.remcert.setChecked(bool(profile.get('cert'))); self.rempw.setChecked(bool(profile.get('remember_password'))); self.update_status()
+        self.remcert.setChecked(bool(profile.get('cert'))); self.rempw.setChecked(bool(profile.get('remember_password'))); self._flush_cert_status_refresh()
     def add_profile(self):
         if self.busy or self.update_busy:return
         name,ok=QInputDialog.getText(self,'Adicionar procurador','Nome do procurador:')
@@ -1677,13 +1684,13 @@ class Window(QMainWindow):
             cert=self.fields['cert'].text(); pw=self.fields['password'].text()
             if self.rempw.isChecked() and (not self.remcert.isChecked() or not pw):raise ValueError()
             if self.remcert.isChecked() and not Path(cert).is_file():raise ValueError()
-            settings=credentials.load(self.settings); settings.update(profiles=self.profiles,cnpj=self.fields['cnpj'].text(),out=self.fields['out'].text(),env=self.env.currentText()); credentials.save_profile(self.settings,settings,self.active_profile,cert if self.remcert.isChecked() else '',pw,self.rempw.isChecked()); self.profiles=credentials.profiles(settings); self.record('Aplicativo: configurações salvas'); self.update_status(); return True
+            settings=credentials.load(self.settings); settings.update(profiles=self.profiles,cnpj=self.fields['cnpj'].text(),out=self.fields['out'].text(),env=self.env.currentText()); credentials.save_profile(self.settings,settings,self.active_profile,cert if self.remcert.isChecked() else '',pw,self.rempw.isChecked()); self.profiles=credentials.profiles(settings); credentials.clear_password_cache(); certificate.clear_status_cache(); self.record('Aplicativo: configurações salvas'); self._flush_cert_status_refresh(); return True
         except Exception: self.record('Falha técnica: armazenamento de credenciais'); QMessageBox.warning(self,'Configurações','Confira certificado, senha e credenciais do Windows.'); return False
     def remove(self):
         if self.busy or self.update_busy:return
         if QMessageBox.question(self,'Credenciais','Remover somente as credenciais de '+self.active_profile+'?')!=QMessageBox.StandardButton.Yes:return
         try:
-            s=credentials.load(self.settings); s['profiles']=self.profiles; credentials.save_profile(self.settings,s,self.active_profile,'','',False); self.profiles=credentials.profiles(s); self.session_passwords.pop(self.active_profile,None); self.fields['cert'].clear(); self.fields['password'].clear(); self.remcert.setChecked(False); self.rempw.setChecked(False); self.record('Aplicativo: credenciais removidas'); self.update_status()
+            s=credentials.load(self.settings); s['profiles']=self.profiles; credentials.save_profile(self.settings,s,self.active_profile,'','',False); self.profiles=credentials.profiles(s); self.session_passwords.pop(self.active_profile,None); credentials.clear_password_cache(); certificate.clear_status_cache(); self.fields['cert'].clear(); self.fields['password'].clear(); self.remcert.setChecked(False); self.rempw.setChecked(False); self.record('Aplicativo: credenciais removidas'); self._flush_cert_status_refresh()
         except Exception:self.record('Falha técnica: remoção de credenciais'); QMessageBox.warning(self,'Credenciais','Não foi possível remover as credenciais.')
     def folder(self):
         try:p=Path(self.fields['out'].text()); p.mkdir(parents=True,exist_ok=True); os.startfile(str(p))
