@@ -17,6 +17,8 @@ A Conferência de DAS do Comércio lê o cache SAT-SC da mesma empresa e compet�
 - Vendas usam as regras de `sat_fiscal.py`: CFOP de venda, `vProd - vDesc`, exclusão de canceladas, devoluções (`finNFe` diferente de 1) e CFOPs fora da lista.
 - Cache ausente **não** é tratado como receita zero confirmada.
 - Cache incompleto, sincronização 9999 ou nota denegada/a conferir não fecha a conferência como igualdade exata.
+- A conferência só aceita o cache como completo quando a última sincronização 118 sem truncamento ocorreu **depois** do fechamento da competência em `America/Sao_Paulo` mais o prazo mínimo de 24h do SAT-SC. Cache anterior a esse instante exige nova sincronização e revisão manual.
+- Limite de 200 páginas grava sincronização incompleta no `sat.sqlite`; o status 118 anterior não permanece como conferência confirmada.
 - Relatório SN com Anexo I e Anexo III misturados continua fora do escopo.
 - O cruzamento de NFS-e do Anexo III (Serviços) permanece inalterado.
 - O envio automático pelo Bridge continua restrito ao piloto do Anexo III.

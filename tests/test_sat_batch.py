@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 from batch import Cancelled, Control
-from sat import read_cache
+from sat import period_ready_at, read_cache
 from sat_batch import execute, period_key, previous_competence, registered_companies
 from sat_storage import sat_database
 import registry
@@ -35,10 +35,13 @@ def event_xml(key):
     </infEvento></retEvento></procEventoNFe>'''.encode()
 
 
-def seed(base, cnpj, docs, status='118 — DF-e localizados'):
+def seed(base, cnpj, docs, status='118 — DF-e localizados', synced_at=None):
     Path(base).mkdir(parents=True, exist_ok=True)
+    if synced_at is None:
+        synced_at = period_ready_at(PERIOD) + 3600
     with sat_database(base) as db:
-        db.execute('INSERT OR REPLACE INTO state VALUES (?,?,?,?)', (cnpj, len(docs), 0, status))
+        db.execute('INSERT OR REPLACE INTO state (cnpj, nsu, until, status, synced_at) VALUES (?,?,?,?,?)',
+                   (cnpj, len(docs), 0, status, synced_at))
         for nsu, xml in enumerate(docs, 1):
             db.execute('INSERT OR REPLACE INTO docs VALUES (?,?,?)', (cnpj, nsu, xml))
         db.commit()

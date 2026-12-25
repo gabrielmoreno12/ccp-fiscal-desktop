@@ -12,8 +12,9 @@ class StorageTests(unittest.TestCase):
                 db.execute("INSERT INTO state VALUES ('test',42,123,'ok')")
             db.close()
             with sat_database(tmp) as db:
-                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],2)
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],3)
                 self.assertEqual(db.execute('SELECT nsu FROM state').fetchone()[0],42)
+                self.assertIn('synced_at',[row[1] for row in db.execute('PRAGMA table_info(state)')])
                 with self.assertRaises(RuntimeError):
                     with sat_database(tmp): pass
                 db.execute('UPDATE state SET nsu=99')

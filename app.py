@@ -1565,7 +1565,7 @@ class Window(QMainWindow):
         layout.addWidget(tabs,1)
         layout.addWidget(QLabel('Saídas: itens de venda por CFOP, menos descontos; exclui canceladas e demais operações. Indicador gerencial.'))
     def start_sat(self,online):
-        if self.busy or self.update_busy:return
+        if self.busy or self.update_busy or not self.das_button.isEnabled():return
         cfg=self.get_config(); cnpj=re.sub(r'[./\s-]','',self.sat_cnpj.text()).upper()
         if not re.fullmatch(r'[A-Z0-9]{12}[0-9]{2}',cnpj) or (online and (not cfg.get('cert') or not cfg.get('password'))):
             QMessageBox.warning(self,'SAT','Informe CNPJ e configure certificado e senha.'); return
@@ -1581,7 +1581,7 @@ class Window(QMainWindow):
             finally:cfg['password']=''
         threading.Thread(target=worker,daemon=True).start()
     def start_sat_batch(self):
-        if self.busy or self.update_busy:return
+        if self.busy or self.update_busy or not self.das_button.isEnabled():return
         from sat_batch import registered_companies, period_key, execute as run_sat_batch
         cfg=self.get_config()
         if not cfg.get('cert') or not cfg.get('password') or not Path(cfg['cert']).is_file():

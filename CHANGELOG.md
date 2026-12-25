@@ -1,6 +1,7 @@
 # Em desenvolvimento — develop/bridge-estabilidade-012
 
 - FEAT-003: consulta SAT-SC em lote por competência, com mês anterior como padrão, cache local por empresa e cruzamento desse cache na Conferência de DAS do Comércio (Anexo I). Cache ausente ou incompleto não é tratado como receita zero confirmada. Serviços (Anexo III) permanece no cruzamento de NFS-e.
+- SAT-SC: o cache só é tratado como completo após sincronização 118 sem truncamento posterior ao fechamento da competência + 24h; o limite de páginas persiste status incompleto; a consulta SAT fica bloqueada enquanto a Conferência de DAS está em andamento.
 
 # v0.99-beta.6
 

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from das_sat import INCOMPLETE, MISSING, ORIGIN, cross_check
 from das_tax import calculate_commerce
+from sat import period_ready_at
 from sat_storage import sat_database
 
 CNPJ = '12345678000195'
@@ -35,10 +36,13 @@ def event_xml(key):
     </infEvento></retEvento></procEventoNFe>'''.encode()
 
 
-def seed(base, cnpj, docs, status='118 — DF-e localizados'):
+def seed(base, cnpj, docs, status='118 — DF-e localizados', synced_at=None):
     Path(base).mkdir(parents=True, exist_ok=True)
+    if synced_at is None:
+        synced_at = period_ready_at(PERIOD) + 3600
     with sat_database(base) as db:
-        db.execute('INSERT OR REPLACE INTO state VALUES (?,?,?,?)', (cnpj, len(docs), 0, status))
+        db.execute('INSERT OR REPLACE INTO state (cnpj, nsu, until, status, synced_at) VALUES (?,?,?,?,?)',
+                   (cnpj, len(docs), 0, status, synced_at))
         for nsu, xml in enumerate(docs, 1):
             db.execute('INSERT OR REPLACE INTO docs VALUES (?,?,?)', (cnpj, nsu, xml))
         db.commit()

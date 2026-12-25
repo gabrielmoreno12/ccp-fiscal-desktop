@@ -35,6 +35,8 @@ def cross_check(base, data, calc, lines):
         if evidence['sales'] is not None:
             lines.append('Receita SAT-SC parcial: ' + str(evidence['sales']))
         lines.append(INCOMPLETE)
+        if 'fechamento da competência' in evidence['status']:
+            lines.append('Sincronize o SAT-SC novamente após o fechamento da competência e o prazo mínimo de 24h.')
         lines.append('REVISÃO MANUAL OBRIGATÓRIA — comércio: evidência SAT-SC incompleta.')
         return lines
     actual = evidence['sales']

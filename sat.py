@@ -26,6 +26,7 @@ import time, re, base64, gzip, io
 from sat_storage import sat_database, period_documents, backup_database
 from decimal import Decimal
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from lxml import etree
 from zeep import Client, Settings
 from zeep.transports import Transport
@@ -66,6 +67,35 @@ def sat_status(code,msg):
 def confirmed_status(status):
     text=str(status or '')
     return text.startswith('118') and not text.startswith('CACHE')
+
+PREDATES_CLOSE='Cache SAT-SC anterior ao fechamento da competência (+ 24h); sincronize novamente.'
+PAGE_LIMIT_STATUS='Limite de páginas atingido. Sincronização incompleta'
+
+def sao_paulo_tz():
+    try:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        return ZoneInfo('America/Sao_Paulo')
+    except ZoneInfoNotFoundError:
+        return timezone(timedelta(hours=-3))
+
+def period_ready_at(period):
+    """UTC timestamp strictly after competence close in America/Sao_Paulo plus 24h."""
+    year,month=int(period[:4]),int(period[5:7])
+    if month==12:
+        year,month=year+1,1
+    else:
+        month+=1
+    close=datetime(year,month,1,tzinfo=sao_paulo_tz())
+    return (close+timedelta(hours=24)).timestamp()
+
+def cache_covers_period(synced_at,period):
+    if synced_at is None:
+        return False
+    try:
+        stamp=float(synced_at)
+    except (TypeError,ValueError):
+        return False
+    return stamp>period_ready_at(period)
 
 def classify_period(db,cnpj,period):
     rows=[]; cancelled=set(); authorized=set()
@@ -119,22 +149,27 @@ def read_cache(base,cnpj,period):
     if not path.is_file():
         return empty
     with sat_database(base) as db:
-        state=db.execute('SELECT nsu,until,status FROM state WHERE cnpj=?',(cnpj,)).fetchone()
+        state=db.execute('SELECT nsu,until,status,synced_at FROM state WHERE cnpj=?',(cnpj,)).fetchone()
         docs=db.execute('SELECT count(*) FROM docs WHERE cnpj=?',(cnpj,)).fetchone()[0]
         if state is None and not docs:
             return empty
         status=(state[2] if state else 'Sem sincronização')
         until=state[1] if state else 0
+        synced_at=state[3] if state else None
         rows=classify_period(db,cnpj,period)
         totals=sales_from_rows(rows)
-        complete=bool(state) and confirmed_status(status) and totals['review']==0
-        return dict(cnpj=cnpj,period=period,missing=False,complete=complete,status=status,until=until,rows=rows,**totals)
+        fresh=cache_covers_period(synced_at,period)
+        complete=bool(state) and confirmed_status(status) and totals['review']==0 and fresh
+        if bool(state) and confirmed_status(status) and not fresh:
+            status=status+' | '+PREDATES_CLOSE
+        return dict(cnpj=cnpj,period=period,missing=False,complete=complete,status=status,until=until,synced_at=synced_at,rows=rows,**totals)
 
 def sync(base,cert,password,cnpj,period,online=True,control=None):
     with sat_database(base) as db:
         nsu,until,status=db.execute('SELECT nsu,until,status FROM state WHERE cnpj=?',(cnpj,)).fetchone() or (0,0,'Sem sincronização')
-        def save(n,u,s):
-            db.execute('INSERT OR REPLACE INTO state VALUES (?,?,?,?)',(cnpj,n,u,s))
+        def save(n,u,s,synced=None):
+            # Intermediate and failed saves clear synced_at so a partial cache cannot look complete.
+            db.execute('INSERT OR REPLACE INTO state (cnpj,nsu,until,status,synced_at) VALUES (?,?,?,?,?)',(cnpj,n,u,s,synced))
         refreshed=False
         if online and time.time()>=until:
             with requests.Session() as session:
@@ -170,6 +205,7 @@ def sync(base,cert,password,cnpj,period,online=True,control=None):
                         raw=tostring(root)
                     code,msg,last,docs=parse_reply(raw)
                     status=sat_status(code,msg)
+                    complete_sync=False
                     if code==118:
                         if last<=nsu or docs[0][0]<=nsu or docs[-1][0]!=last: raise ValueError('Continuação NSU inconsistente')
                         for n,x in docs:
@@ -178,13 +214,15 @@ def sync(base,cert,password,cnpj,period,online=True,control=None):
                             db.execute('INSERT OR IGNORE INTO docs VALUES (?,?,?)',(cnpj,n,x))
                         nsu=last
                         until=time.time()+43200 if len(docs)<50 else 0
+                        complete_sync=len(docs)<50
                     else: until=time.time()+(3600 if code==110 else 43200)
-                    save(nsu,until,status); db.commit()
+                    save(nsu,until,status,time.time() if complete_sync else None); db.commit()
                     if code!=118 or len(docs)<50:
                         refreshed=code==118
                         break
                 else:
-                    status='Limite de páginas atingido. Sincronização incompleta'
+                    status=PAGE_LIMIT_STATUS
+                    save(nsu,until,status); db.commit()
         if not refreshed:
             status='CACHE — '+status+' | Atualização não confirmada'
         backup_database(db,base)
