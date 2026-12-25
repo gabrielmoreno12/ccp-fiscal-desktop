@@ -16,7 +16,7 @@ def desktop_ready(job):
     if not job.get('desktopRequired'):return True
     try:
         age=time.time()-(root()/('live-'+job['id'])).stat().st_mtime
-        # Windows can report a live-file mtime slightly ahead of time.time().
+        # Windows file times can sit slightly ahead of time.time(); keep the 12s stale window.
         return -2 <= age < 12
     except OSError:return False
 
