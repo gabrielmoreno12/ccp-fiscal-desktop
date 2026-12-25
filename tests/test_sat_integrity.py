@@ -276,6 +276,7 @@ class DasSatConcurrencyTests(unittest.TestCase):
                     window.start_sat(False)
                     warning.assert_called()
             finally:
+                window.das_button.setEnabled(True)
                 window.close()
                 window.deleteLater()
                 qt.processEvents()

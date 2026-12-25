@@ -65,8 +65,13 @@ class BridgeStability(unittest.TestCase):
         self.assertFalse(jobs.reserve(j['id'],j['das']))
         self.assertNotIn('job',native.handle(dict(action='job-poll',protocol=12)))
         jobs.heartbeat(j)
-        self.assertEqual(native.handle(dict(action='job-poll',protocol=12))['job']['id'],j['id'])
+        self.assertTrue(jobs.desktop_ready(j))
+        poll=native.handle(dict(action='job-poll',protocol=12))
+        self.assertEqual(poll['job']['id'],j['id'])
         self.assertFalse(native.handle(dict(action='reserve',id=j['id'],total=j['das']))['ok'])
+        future=time.time()+1
+        os.utime(jobs.root()/('live-'+j['id']),(future,future))
+        self.assertTrue(jobs.desktop_ready(j))
 
     def test_visible_annotations_only(self):
         with closing(journal.connect()) as db,db:

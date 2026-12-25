@@ -14,7 +14,10 @@ def heartbeat(job):
 
 def desktop_ready(job):
     if not job.get('desktopRequired'):return True
-    try:return 0 <= time.time()-(root()/('live-'+job['id'])).stat().st_mtime < 12
+    try:
+        age=time.time()-(root()/('live-'+job['id'])).stat().st_mtime
+        # Windows can report a live-file mtime slightly ahead of time.time().
+        return -2 <= age < 12
     except OSError:return False
 
 def publish(job):
