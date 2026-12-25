@@ -64,7 +64,8 @@ def apply(app, dark, size, compact):
     app.setFont(font)
     pad = 4 if compact else 7
     small = max(9, size-1)
-    app.setStyleSheet(f"""
+    key = (bool(dark), int(size), bool(compact))
+    sheet = f"""
     QMainWindow, QDialog, QMessageBox, QStatusBar {{background:{bg};color:{text}}}
     QMenu, QToolTip {{background:{surface};color:{text};border:1px solid {outline};padding:3px}}
     QMenu::item {{padding:4px 24px 4px 8px}}
@@ -133,4 +134,9 @@ def apply(app, dark, size, compact):
     QTabBar::tab:selected {{background:{surface};border-top:2px solid #e68b2c;color:{link}}}
     QProgressBar {{background:{surface};color:{text};border:1px inset {entry};text-align:center;padding:1px}}
     QProgressBar::chunk {{width:8px;margin-right:2px;background:{gradient('#7ee067','#24bc32','#189e28')}}}
-    """)
+    """
+    # Reapplying the same large stylesheet while earlier offscreen windows are
+    # still being destroyed has crashed Qt on Windows CI.
+    if getattr(app, '_ccp_xp_style', None) != key or app.styleSheet() != sheet:
+        app.setStyleSheet(sheet)
+        app._ccp_xp_style = key

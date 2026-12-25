@@ -148,6 +148,8 @@ class DasSatTests(unittest.TestCase):
             finally:
                 window.close()
                 window.deleteLater()
+                from PySide6.QtCore import QEvent
+                qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 qt.processEvents()
 
     def test_commerce_audit_reads_local_cache(self):
@@ -173,6 +175,8 @@ class DasSatTests(unittest.TestCase):
             finally:
                 window.close()
                 window.deleteLater()
+                from PySide6.QtCore import QEvent
+                qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 qt.processEvents()
 
     def test_mixed_annex_stays_out_of_scope(self):
@@ -207,4 +211,6 @@ Anexo: Anexo III - Serviços'''
             finally:
                 window.close()
                 window.deleteLater()
+                from PySide6.QtCore import QEvent
+                qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 qt.processEvents()
