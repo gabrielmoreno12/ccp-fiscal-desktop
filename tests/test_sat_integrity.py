@@ -276,7 +276,9 @@ class DasSatConcurrencyTests(unittest.TestCase):
                     window.start_sat(False)
                     warning.assert_called()
             finally:
+                from PySide6.QtCore import QEvent
                 window.das_button.setEnabled(True)
                 window.close()
                 window.deleteLater()
+                qt.sendPostedEvents(window, QEvent.Type.DeferredDelete)
                 qt.processEvents()
