@@ -11,6 +11,12 @@ class Vault:
     def delete_password(self,s,a): del self.data[s,a]
 
 class ProfilesTests(unittest.TestCase):
+    def setUp(self):
+        credentials.clear_password_cache()
+
+    def tearDown(self):
+        credentials.clear_password_cache()
+
     def test_isolation_and_legacy(self):
         v=Vault()
         v.set_password(credentials.SERVICE,credentials.ACCOUNT,'old')

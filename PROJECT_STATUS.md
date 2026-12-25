@@ -9,7 +9,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-24.
 | Desktop (código) | v0.99-beta.6 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
-| Desktop (última release com assets) | v0.99-beta.5 | Publicada com instalador + SHA-256 |
+| Desktop (última release com assets) | v0.99-beta.6 | Publicada com instalador + SHA-256 |
 | Bridge | 0.12.0 | Última mencionada nas releases |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
@@ -38,6 +38,7 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 - Atualizador automático (detecção, download, verificação SHA-256)
 - Temas, backups, diagnóstico, homologação
 - Aviso antecipado de vencimento do certificado A1 por perfil de procurador (`CCP` e `WILSON`), com validade mantida só em memória
+- Debounce e cache em memória na leitura de validade do certificado A1 nas Configurações, sem PKCS12/keyring a cada tecla
 
 ## Pendências e divergências conhecidas
 
