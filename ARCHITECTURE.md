@@ -27,8 +27,9 @@
 | `credentials.py` | Armazenamento seguro de senhas (keyring) |
 | `updater.py` | Atualização automática |
 | `certificate.py` | Tratamento de certificado A1/PKCS12, validade em memória e avisos de vencimento |
-| `sat.py` / `sat_fiscal.py` | Integração SAT SEFAZ-SC |
-| `das_*.py` | Conferência DAS / Simples Nacional |
+| `sat.py` / `sat_fiscal.py` / `sat_storage.py` | Integração SAT SEFAZ-SC, classificação de vendas e cache SQLite |
+| `sat_batch.py` | Consulta SAT-SC em lote por competência, com isolamento de falha por empresa |
+| `das_*.py` | Conferência DAS / Simples Nacional; `das_sat.py` cruza o cache SAT-SC no Anexo I |
 | `pgdas_*.py` | Assistência e documentos PGDAS-D |
 | `bridge_*.py` | Comunicação e controle do Bridge |
 | `report.py` | Relatórios e flags de conclusão |
@@ -44,10 +45,11 @@
 ## Fluxos principais
 
 1. Consulta individual ou em lote de NFS-e → API ADN com certificado → XML + classificação.
-2. Processamento de documentos de entrada/saída e identificação de canceladas/substituídas/retenções.
-3. Conferência tributária e apuração.
-4. Comunicação com Bridge para preenchimento/transmissão assistida no e-CAC / PGDAS-D.
-5. Atualização automática via releases do repositório de distribuição.
+2. Consulta SAT-SC individual ou em lote por competência → distribuição SEF/SC → cache local `sat.sqlite`.
+3. Processamento de documentos de entrada/saída e identificação de canceladas/substituídas/retenções.
+4. Conferência tributária e apuração: NFS-e no Anexo III e cache SAT-SC no Anexo I.
+5. Comunicação com Bridge para preenchimento/transmissão assistida no e-CAC / PGDAS-D.
+6. Atualização automática via releases do repositório de distribuição.
 
 ## Decisões relevantes
 

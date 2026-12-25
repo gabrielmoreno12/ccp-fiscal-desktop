@@ -31,9 +31,9 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 ## Funcionalidades implementadas (app completo)
 
 - Consulta e download de NFS-e Nacional (ADN)
-- Integração com SAT SEFAZ-SC
+- Integração com SAT SEFAZ-SC, inclusive consulta em lote por competência
 - Processamento em lote
-- Conferência de DAS / Simples Nacional
+- Conferência de DAS / Simples Nacional, com cruzamento de NFS-e no Anexo III e do cache SAT-SC no Anexo I
 - Integração com Bridge (Native Messaging) para e-CAC e PGDAS-D
 - Atualizador automático (detecção, download, verificação SHA-256)
 - Temas, backups, diagnóstico, homologação

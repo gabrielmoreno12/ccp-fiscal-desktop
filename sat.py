@@ -63,7 +63,74 @@ def sat_status(code,msg):
         return '9999 — Falha SEF/SC; cache possivelmente incompleto'+(' | Referência: '+ref.group(0) if ref else '')
     return f'{code} — Retorno SAT; conferir código'
 
-def sync(base,cert,password,cnpj,period,online=True):
+def confirmed_status(status):
+    text=str(status or '')
+    return text.startswith('118') and not text.startswith('CACHE')
+
+def classify_period(db,cnpj,period):
+    rows=[]; cancelled=set(); authorized=set()
+    for (xml,) in period_documents(db,cnpj,period):
+        root=fromstring(xml)
+        if root.tag.split('}')[-1]=='procEventoNFe':
+            ev=root.find('./{*}retEvento/{*}infEvento')
+            if ev is not None and ev.findtext('{*}tpEvento')=='110111' and ev.findtext('{*}cStat') in ('135','155'):
+                cancelled.add(ev.findtext('{*}chNFe'))
+            continue
+        inf=root.find('./{*}NFe/{*}infNFe')
+        if inf is None: continue
+        def v(p): return inf.findtext(p) or ''
+        dt=v('./{*}ide/{*}dhEmi') or v('./{*}ide/{*}dEmi')
+        if not dt.startswith(period): continue
+        emit=v('./{*}emit/{*}CNPJ'); dest=v('./{*}dest/{*}CNPJ')
+        key=inf.get('Id','')[3:]
+        prot=root.find('./{*}protNFe/{*}infProt')
+        if prot is not None and prot.findtext('{*}cStat') in ('100','150') and prot.findtext('{*}chNFe')==key:authorized.add(key)
+        cfop=', '.join(sorted({e.text for e in inf.findall('./{*}det/{*}prod/{*}CFOP') if e.text}))
+        for actor,other,role in [(emit,'dest','Saídas'),(dest,'emit','Entradas')]:
+            if actor==cnpj:
+                # NF-e de entrada emitida pelo próprio estabelecimento inverte o papel.
+                direction=role if v('./{*}ide/{*}tpNF')!='0' else ('Entradas' if role=='Saídas' else 'Saídas')
+                rows.append((direction,key,v('./{*}ide/{*}nNF'),dt[:10],v('./{*}'+other+'/{*}xNome'),cfop,Decimal(v('./{*}total/{*}ICMSTot/{*}vNF') or '0'),xml,sales_amount(inf) if emit==cnpj and direction=='Saídas' else Decimal(0)))
+    unique={}
+    for row in rows: unique[(row[0],row[1])]=row
+    return [(r,'CANCELADA' if r[1] in cancelled else 'Recebida' if r[1] in authorized else 'A CONFERIR') for r in unique.values()]
+
+def sales_from_rows(rows):
+    total=Decimal(0); review=0; cancelled=0; sales=0
+    for row,status in rows:
+        if row[0]!='Saídas':
+            continue
+        if status=='CANCELADA':
+            cancelled+=1
+            continue
+        if status!='Recebida':
+            review+=1
+            continue
+        if row[8]>0:
+            sales+=1
+            total+=row[8]
+    return dict(sales=total,review=review,cancelled=cancelled,sale_notes=sales)
+
+def read_cache(base,cnpj,period):
+    """Read local SAT-SC evidence. Missing cache is not zero confirmed revenue."""
+    path=Path(base)/'sat.sqlite'
+    empty=dict(cnpj=cnpj,period=period,missing=True,complete=False,status='Cache SAT-SC ausente',
+               until=0,rows=[],sales=None,review=0,cancelled=0,sale_notes=0)
+    if not path.is_file():
+        return empty
+    with sat_database(base) as db:
+        state=db.execute('SELECT nsu,until,status FROM state WHERE cnpj=?',(cnpj,)).fetchone()
+        docs=db.execute('SELECT count(*) FROM docs WHERE cnpj=?',(cnpj,)).fetchone()[0]
+        if state is None and not docs:
+            return empty
+        status=(state[2] if state else 'Sem sincronização')
+        until=state[1] if state else 0
+        rows=classify_period(db,cnpj,period)
+        totals=sales_from_rows(rows)
+        complete=bool(state) and confirmed_status(status) and totals['review']==0
+        return dict(cnpj=cnpj,period=period,missing=False,complete=complete,status=status,until=until,rows=rows,**totals)
+
+def sync(base,cert,password,cnpj,period,online=True,control=None):
     with sat_database(base) as db:
         nsu,until,status=db.execute('SELECT nsu,until,status FROM state WHERE cnpj=?',(cnpj,)).fetchone() or (0,0,'Sem sincronização')
         def save(n,u,s):
@@ -80,6 +147,7 @@ def sync(base,cert,password,cnpj,period,online=True):
                 if len(fields)!=1: raise ValueError('Contrato SOAP não reconhecido')
                 name,element=fields[0]
                 for _ in range(200):
+                    if control is not None: control.checkpoint()
                     payload=request_xml(cnpj,nsu)
                     # Persist conservative delay before network call, including uncertain failures.
                     save(nsu,time.time()+43200,'Consulta interrompida ou pendente'); db.commit()
@@ -120,30 +188,5 @@ def sync(base,cert,password,cnpj,period,online=True):
         if not refreshed:
             status='CACHE — '+status+' | Atualização não confirmada'
         backup_database(db,base)
-        rows=[]; cancelled=set(); authorized=set()
-        for (xml,) in period_documents(db,cnpj,period):
-            root=fromstring(xml)
-            if root.tag.split('}')[-1]=='procEventoNFe':
-                ev=root.find('./{*}retEvento/{*}infEvento')
-                if ev is not None and ev.findtext('{*}tpEvento')=='110111' and ev.findtext('{*}cStat') in ('135','155'):
-                    cancelled.add(ev.findtext('{*}chNFe'))
-                continue
-            inf=root.find('./{*}NFe/{*}infNFe')
-            if inf is None: continue
-            def v(p): return inf.findtext(p) or ''
-            dt=v('./{*}ide/{*}dhEmi') or v('./{*}ide/{*}dEmi')
-            if not dt.startswith(period): continue
-            emit=v('./{*}emit/{*}CNPJ'); dest=v('./{*}dest/{*}CNPJ')
-            key=inf.get('Id','')[3:]
-            prot=root.find('./{*}protNFe/{*}infProt')
-            if prot is not None and prot.findtext('{*}cStat') in ('100','150') and prot.findtext('{*}chNFe')==key:authorized.add(key)
-            cfop=', '.join(sorted({e.text for e in inf.findall('./{*}det/{*}prod/{*}CFOP') if e.text}))
-            for actor,other,role in [(emit,'dest','Saídas'),(dest,'emit','Entradas')]:
-                if actor==cnpj:
-                    # NF-e de entrada emitida pelo próprio estabelecimento inverte o papel.
-                    direction=role if v('./{*}ide/{*}tpNF')!='0' else ('Entradas' if role=='Saídas' else 'Saídas')
-                    rows.append((direction,key,v('./{*}ide/{*}nNF'),dt[:10],v('./{*}'+other+'/{*}xNome'),cfop,Decimal(v('./{*}total/{*}ICMSTot/{*}vNF') or '0'),xml,sales_amount(inf) if emit==cnpj and direction=='Saídas' else Decimal(0)))
-        unique={}
-        for row in rows: unique[(row[0],row[1])]=row
-        return status,until,[(r,'CANCELADA' if r[1] in cancelled else 'Recebida' if r[1] in authorized else 'A CONFERIR') for r in unique.values()]
+        return status,until,classify_period(db,cnpj,period)
 

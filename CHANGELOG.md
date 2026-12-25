@@ -1,3 +1,7 @@
+# Em desenvolvimento — develop/bridge-estabilidade-012
+
+- FEAT-003: consulta SAT-SC em lote por competência, com mês anterior como padrão, cache local por empresa e cruzamento desse cache na Conferência de DAS do Comércio (Anexo I). Cache ausente ou incompleto não é tratado como receita zero confirmada. Serviços (Anexo III) permanece no cruzamento de NFS-e.
+
 # v0.99-beta.6
 
 - FEAT-001: aviso antecipado de vencimento do certificado A1 por perfil de procurador (`CCP` e `WILSON`), com validade lida só em memória e erros distintos para certificado expirado, senha incorreta e PFX inválido.
