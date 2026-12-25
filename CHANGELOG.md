@@ -6,6 +6,7 @@
 # v0.99-beta.6
 
 - FEAT-001: aviso antecipado de vencimento do certificado A1 por perfil de procurador (`CCP` e `WILSON`), com validade lida só em memória e erros distintos para certificado expirado, senha incorreta e PFX inválido.
+- FEAT-002: debounce e cache em memória na leitura de validade do certificado A1; a UI deixa de descriptografar PKCS12 e consultar o keyring a cada tecla nas Configurações.
 
 # v0.99-beta.5
 
