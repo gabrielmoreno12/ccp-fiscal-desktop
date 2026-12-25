@@ -15,7 +15,7 @@ class SatStatusTests(unittest.TestCase):
         from sat_storage import sat_database
         with tempfile.TemporaryDirectory() as base,patch('sat.requests.Session') as network:
             with sat_database(base) as db:
-                db.execute('INSERT INTO state VALUES (?,?,?,?)',('test',1,time.time()+3600,'118 — DF-e localizados'))
+                db.execute('INSERT INTO state (cnpj,nsu,until,status,synced_at) VALUES (?,?,?,?,?)',('test',1,time.time()+3600,'118 — DF-e localizados',time.time()))
                 db.commit()
             status,_,rows=sync(base,'','','test','2026-11')
             network.assert_not_called()

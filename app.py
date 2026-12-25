@@ -89,7 +89,7 @@ class DasTable(QTableWidget):
     """One model and one selection, with a synchronized overlay for frozen columns."""
     def __init__(self):
         super().__init__(0,8)
-        self.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita NFS-e','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
+        self.setHorizontalHeaderLabels(['Empresa / relatório','Receita SN','Receita conferida','Dif. receita','DAS SN','DAS Proposto','Dif. DAS','Situação'])
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         xp_ui.company_rows(self)
         self.setItemDelegate(DasDivider(self))
@@ -1024,8 +1024,9 @@ class Window(QMainWindow):
                     self.das_override.pop(old.split('\nPendência: ',1)[0],None)
                     self.das_rows.pop(i);self.das_table.removeRow(i);break
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
-        keys=['Receita Domínio','Receita NFS-e','Diferença receita','DAS Domínio','DAS calculado','Diferença DAS']
-        values=[fields.get(k) for k in keys]
+        conferred=fields.get('Receita NFS-e')
+        if conferred is None: conferred=fields.get('Receita SAT-SC')
+        values=[fields.get('Receita Domínio'),conferred,fields.get('Diferença receita'),fields.get('DAS Domínio'),fields.get('DAS calculado'),fields.get('Diferença DAS')]
         preview='Apuração bloqueada' in fields
         status='Bloqueado' if preview or values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
         key=journal.key_for(report)
@@ -1222,12 +1223,12 @@ class Window(QMainWindow):
                 if calc.get('mixed'):lines.append('Atividade mista: segregações distintas')
                 if calc.get('factor_r'):lines.append('Fator R: sujeito conforme relatório SN')
                 lines.extend(name+': CCP '+str(value)+' | Domínio '+str(calc['reported'][name])+' | Diferença '+str(calc['differences'][name]) for name,value in calc['amounts'].items())
-                if calc.get('annex')=='I':
-                    lines.append('REVISÃO MANUAL OBRIGATÓRIA — comércio: faturamento NF-e/SAT e segregações não conferidos independentemente.')
-                    return '\n'.join(lines)
             key=(data['cnpj'],data['year'],data['month'])
             if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
             seen.add(key)
+            if calc and calc.get('annex')=='I':
+                from das_sat import cross_check
+                return '\n'.join(cross_check(self.base,data,calc,lines))
             from safety import das_evidence
             result=next((x for x in cached if x.get('env')=='Produção' and
                          (x.get('cnpj'),x.get('year'),x.get('month'))==key),None)
@@ -1542,13 +1543,20 @@ class Window(QMainWindow):
         self.sat_context=None
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
         heading=QLabel('NF-C SAT SEF — Comércio'); heading.setObjectName('heading'); layout.addWidget(heading)
+        from sat_batch import previous_competence
+        prev_year,prev_month=previous_competence()
         form=QHBoxLayout(); self.sat_cnpj=QLineEdit(); self.sat_cnpj.setPlaceholderText('CNPJ'); form.addWidget(self.sat_cnpj)
-        self.sat_month=QSpinBox(); self.sat_month.setRange(1,12); self.sat_month.setValue(date.today().month); form.addWidget(self.sat_month)
-        self.sat_year=QSpinBox(); self.sat_year.setRange(2006,2100); self.sat_year.setValue(date.today().year); form.addWidget(self.sat_year); layout.addLayout(form)
-        self.sat_status=QLabel('Distribuição com atraso mínimo de 24 horas.'); self.sat_status.setWordWrap(True); layout.addWidget(self.sat_status)
+        self.sat_month=QSpinBox(); self.sat_month.setRange(1,12); self.sat_month.setValue(prev_month); form.addWidget(self.sat_month)
+        self.sat_year=QSpinBox(); self.sat_year.setRange(2006,2100); self.sat_year.setValue(prev_year); form.addWidget(self.sat_year); layout.addLayout(form)
+        self.sat_status=QLabel('Distribuição com atraso mínimo de 24 horas. A competência padrão é o mês anterior.'); self.sat_status.setWordWrap(True); layout.addWidget(self.sat_status)
         self.sat_go=QPushButton('Consultar notas'); self.sat_go.setObjectName('primary'); self.sat_go.clicked.connect(lambda:self.start_sat(True))
-        self.sat_local=QPushButton('Consultar cache'); self.sat_local.clicked.connect(lambda:self.start_sat(False)); self.sat_download=QPushButton('Baixar XMLs'); self.sat_download.setEnabled(False); self.sat_download.clicked.connect(self.download_sat); xp_ui.page_header(layout,heading,self.sat_go,self.sat_local,self.sat_download)
+        self.sat_local=QPushButton('Consultar cache'); self.sat_local.clicked.connect(lambda:self.start_sat(False)); self.sat_download=QPushButton('Baixar XMLs'); self.sat_download.setEnabled(False); self.sat_download.clicked.connect(self.download_sat)
+        self.sat_batch_go=QPushButton('Consultar cadastro em lote'); self.sat_batch_go.clicked.connect(self.start_sat_batch)
+        self.sat_batch_cancel=QPushButton('Cancelar lote'); self.sat_batch_cancel.setEnabled(False); self.sat_batch_cancel.clicked.connect(self.cancel_sat_batch)
+        xp_ui.page_header(layout,heading,self.sat_go,self.sat_local,self.sat_download,self.sat_batch_go,self.sat_batch_cancel)
         self.sat_progress=xp_ui.Progress(); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
+        self.sat_batch_table=QTableWidget(0,5); self.sat_batch_table.setHorizontalHeaderLabels(['CNPJ','Situação','Notas','Vendas SAT-SC','Cache']); self.sat_batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch); self.sat_batch_table.setShowGrid(False); self.sat_batch_table.setAlternatingRowColors(True); self.sat_batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.sat_batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.sat_batch_table.verticalHeader().hide(); self.sat_batch_table.setMaximumHeight(180); layout.addWidget(self.sat_batch_table)
+        self.sat_batch_indices={}; self.sat_control=None
         tabs=QTabWidget(); self.sat_tables={}; self.sat_totals={}; self.sat_metrics={}
         for name in ('Entradas','Saídas'):
             pane=QWidget(); pl=QVBoxLayout(pane); cards=QHBoxLayout(); metrics=[]
@@ -1559,20 +1567,64 @@ class Window(QMainWindow):
         layout.addWidget(tabs,1)
         layout.addWidget(QLabel('Saídas: itens de venda por CFOP, menos descontos; exclui canceladas e demais operações. Indicador gerencial.'))
     def start_sat(self,online):
-        if self.busy or self.update_busy:return
+        if self.busy or self.update_busy or not self.das_button.isEnabled():return
         cfg=self.get_config(); cnpj=re.sub(r'[./\s-]','',self.sat_cnpj.text()).upper()
         if not re.fullmatch(r'[A-Z0-9]{12}[0-9]{2}',cnpj) or (online and (not cfg.get('cert') or not cfg.get('password'))):
             QMessageBox.warning(self,'SAT','Informe CNPJ e configure certificado e senha.'); return
         period=f'{self.sat_year.value():04d}-{self.sat_month.value():02d}'
         self.sat_result=None; self.sat_export_confirmed=False; self.sat_context=(cnpj,period); self.sat_download.setEnabled(False)
-        self.busy=True; self.sat_go.setEnabled(False); self.sat_local.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show(); self.sat_status.setText('Processando…')
+        self.busy=True; self.sat_go.setEnabled(False); self.sat_local.setEnabled(False); self.sat_batch_go.setEnabled(False); self.sat_progress.setRange(0,0); self.sat_progress.show(); self.sat_status.setText('Processando…')
         for table in self.sat_tables.values():table.setRowCount(0)
         for metrics in self.sat_metrics.values():
             for val in metrics:val.setText('—')
         def worker():
             try:self.q.put(('sat_done',True,sync(self.base,cfg['cert'],cfg['password'],cnpj,period,online)))
             except Exception as exc:self.q.put(('sat_done',False,str(exc) if isinstance(exc,RuntimeError) and str(exc).startswith('Certificado A1:') else type(exc).__name__))
+            finally:cfg['password']=''
         threading.Thread(target=worker,daemon=True).start()
+    def start_sat_batch(self):
+        if self.busy or self.update_busy or not self.das_button.isEnabled():return
+        from sat_batch import registered_companies, period_key, execute as run_sat_batch
+        cfg=self.get_config()
+        if not cfg.get('cert') or not cfg.get('password') or not Path(cfg['cert']).is_file():
+            QMessageBox.warning(self,'SAT','Configure certificado e senha.'); return
+        try:companies=registered_companies(self.registry_path)
+        except Exception as exc:
+            QMessageBox.warning(self,'SAT',str(exc) if isinstance(exc,ValueError) else 'Cadastro de empresas indisponível.'); return
+        if not companies:
+            QMessageBox.warning(self,'SAT','Nenhuma empresa com CNPJ vinculado no cadastro.'); return
+        period=period_key(self.sat_year.value(),self.sat_month.value())
+        if QMessageBox.question(self,'SAT em lote',f'Consultar SAT-SC de {len(companies)} empresa(s) na competência {period}?')!=QMessageBox.StandardButton.Yes:return
+        self.sat_control=Control(); self.busy=True; self.sat_go.setEnabled(False); self.sat_local.setEnabled(False); self.sat_batch_go.setEnabled(False); self.sat_batch_cancel.setEnabled(True); self.sat_download.setEnabled(False)
+        self.sat_progress.setRange(0,len(companies)); self.sat_progress.setValue(0); self.sat_progress.show(); self.sat_status.setText('Consultando SAT-SC em lote… '+period)
+        self.sat_batch_table.setRowCount(0); self.sat_batch_indices.clear()
+        for cnpj in companies:self.sat_batch_update(cnpj,'Aguardando',None,0)
+        def worker():
+            try:
+                pending,_=run_sat_batch(self.base,cfg['cert'],cfg['password'],companies,period,self.sat_control,self.q.put,online=True)
+                self.q.put(('sat_batch_done',pending,period))
+            except Exception as exc:
+                self.q.put(('sat_batch_done',[True],period))
+                self.q.put('Falha técnica: lote SAT '+type(exc).__name__)
+            finally:cfg['password']=''
+        threading.Thread(target=worker,daemon=True).start()
+    def cancel_sat_batch(self):
+        if self.sat_control:self.sat_control.cancel(); self.sat_status.setText('Cancelando lote SAT após a empresa atual…')
+    def sat_batch_update(self,cnpj,status,result,done):
+        row=self.sat_batch_indices.get(cnpj)
+        if row is None:
+            row=self.sat_batch_table.rowCount(); self.sat_batch_table.insertRow(row); self.sat_batch_indices[cnpj]=row
+        notes=str(len(result['rows'])) if result else '—'
+        sales=money(result['sales']) if result and result.get('complete') else ('—' if not result or result.get('sales') is None else money(result['sales'])+' (parcial)')
+        cache='Confirmado' if result and result.get('complete') else ('Parcial' if result else '—')
+        for i,val in enumerate((cnpj,status,notes,sales,cache)):
+            item=QTableWidgetItem(val)
+            if i>=2:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
+            self.sat_batch_table.setItem(row,i,item)
+        self.sat_progress.setValue(done)
+    def sat_batch_done(self,pending,period):
+        self.busy=False; self.sat_control=None; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_batch_go.setEnabled(True); self.sat_batch_cancel.setEnabled(False); self.sat_progress.hide()
+        self.sat_status.setText(f'Lote SAT encerrado — {period} — {len(pending)} pendência(s). Cache local atualizado por empresa.'); self.style_sat_status(); self.record('Aplicativo: lote SAT encerrado')
     def download_sat(self):
         if self.busy or self.update_busy or not self.sat_result:return
         if not getattr(self,'sat_export_confirmed',False):
@@ -1853,8 +1905,12 @@ class Window(QMainWindow):
         while not self.q.empty():
             m=self.q.get()
             if isinstance(m,tuple):
-                if m[0]=='sat_done':
-                    self.busy=False; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_progress.hide()
+                if m[0]=='sat_batch':
+                    self.sat_batch_update(*m[1:])
+                elif m[0]=='sat_batch_done':
+                    self.sat_batch_done(*m[1:])
+                elif m[0]=='sat_done':
+                    self.busy=False; self.sat_go.setEnabled(True); self.sat_local.setEnabled(True); self.sat_batch_go.setEnabled(True); self.sat_progress.hide()
                     if m[1]:
                         status,until,rows=m[2]; self.sat_result=rows; self.sat_export_confirmed=status.startswith('118'); self.sat_download.setEnabled(self.sat_export_confirmed and any(st=='Recebida' for _,st in rows)); msg=status+(' | Próxima consulta: '+datetime.fromtimestamp(until).strftime('%d/%m %H:%M') if until>time.time() else '')
                         if status.startswith('9999'):

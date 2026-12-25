@@ -65,6 +65,10 @@ class BridgeStability(unittest.TestCase):
         self.assertFalse(jobs.reserve(j['id'],j['das']))
         self.assertNotIn('job',native.handle(dict(action='job-poll',protocol=12)))
         jobs.heartbeat(j)
+        live=jobs.root()/('live-'+j['id'])
+        future=time.time()+1
+        os.utime(live,(future,future))
+        self.assertTrue(jobs.desktop_ready(j))
         self.assertEqual(native.handle(dict(action='job-poll',protocol=12))['job']['id'],j['id'])
         self.assertFalse(native.handle(dict(action='reserve',id=j['id'],total=j['das']))['ok'])
 

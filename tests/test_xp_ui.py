@@ -17,6 +17,9 @@ class XPTest(unittest.TestCase):
         for name in ('check_updates','start_batch','start','start_sat'):
             self.enterContext(patch.object(Window, name))
         self.enterContext(patch('slate_ui.refresh'))
+        from PySide6.QtCore import QEvent
+        self.qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.qt.processEvents()
         self.w = self.open_window()
 
     def open_window(self):
@@ -31,7 +34,8 @@ class XPTest(unittest.TestCase):
         self.w.close()
         from PySide6.QtCore import QEvent
         self.w.deleteLater()
-        self.qt.sendPostedEvents(self.w, QEvent.Type.DeferredDelete)
+        self.qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.qt.processEvents()
 
     def tearDown(self):
         self.close_window()

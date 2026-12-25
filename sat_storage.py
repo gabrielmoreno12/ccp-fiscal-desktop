@@ -17,20 +17,27 @@ def sat_database(base):
         db=sqlite3.connect(str(Path(base)/'sat.sqlite'),timeout=10)
         db.execute('PRAGMA busy_timeout=10000')
         version=db.execute('PRAGMA user_version').fetchone()[0]
-        if version not in (0,1,2):
+        if version not in (0,1,2,3):
             raise RuntimeError('Versão do cache SAT incompatível')
         if db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:
             raise RuntimeError('Cache SAT com falha de integridade; preserve o arquivo')
         db.execute('PRAGMA journal_mode=WAL')
         db.execute('PRAGMA synchronous=FULL')
-        if version<2 and db.execute('SELECT count(*) FROM sqlite_master WHERE type="table" AND name="docs"').fetchone()[0]:
+        tables={row[0] for row in db.execute('SELECT name FROM sqlite_master WHERE type="table"')}
+        state_columns={row[1] for row in db.execute('PRAGMA table_info(state)')} if 'state' in tables else set()
+        needs_docs_index=version<2 and 'docs' in tables
+        needs_synced_at=bool(state_columns) and 'synced_at' not in state_columns
+        if needs_docs_index or needs_synced_at:
             backup_database(db,base,force=True)
         with db:
-            db.execute('CREATE TABLE IF NOT EXISTS state (cnpj TEXT PRIMARY KEY, nsu INTEGER, until REAL, status TEXT)')
+            db.execute('CREATE TABLE IF NOT EXISTS state (cnpj TEXT PRIMARY KEY, nsu INTEGER, until REAL, status TEXT, synced_at REAL)')
             db.execute('CREATE TABLE IF NOT EXISTS docs (cnpj TEXT, nsu INTEGER, xml BLOB, PRIMARY KEY(cnpj,nsu))')
             db.execute('CREATE TABLE IF NOT EXISTS doc_index (cnpj TEXT, nsu INTEGER, period TEXT, PRIMARY KEY(cnpj,nsu))')
             db.execute('CREATE INDEX IF NOT EXISTS doc_period ON doc_index(cnpj,period,nsu)')
-            db.execute('PRAGMA user_version=2')
+            columns={row[1] for row in db.execute('PRAGMA table_info(state)')}
+            if 'synced_at' not in columns:
+                db.execute('ALTER TABLE state ADD COLUMN synced_at REAL')
+            db.execute('PRAGMA user_version=3')
         yield db
     finally:
         try:
