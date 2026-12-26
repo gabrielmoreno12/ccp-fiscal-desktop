@@ -1,3 +1,7 @@
+# Unreleased
+
+- RISK-004: a restauração de backups SAT, do monitor e do histórico assistido aceita esquemas anteriores. Colunas acrescentadas depois da cópia (`synced_at`, `company`, `shares`) ficam nulas ou no padrão do esquema atual. Cache SAT restaurado sem `synced_at` permanece incompleto até nova sincronização (RISK-002).
+
 # v0.99-beta.7
 
 - FEAT-002: debounce e cache em memória na leitura de validade do certificado A1; a UI deixa de descriptografar PKCS12 e consultar o keyring a cada tecla nas Configurações.
