@@ -1,4 +1,4 @@
-# Unreleased
+# v0.99-beta.8
 
 - FEAT-004: cronômetro de transmissão na aba PGDAS-D. Inicia em `00:00` no envio, usa relógio monotônico e para somente depois do último PDF da última empresa, inclusive em cancelamento, falha ou fechamento da janela.
 - RISK-004: a restauração de backups SAT, do monitor e do histórico assistido aceita esquemas anteriores. Colunas acrescentadas depois da cópia (`synced_at`, `company`, `shares`) ficam nulas ou no padrão do esquema atual. Cache SAT restaurado sem `synced_at` permanece incompleto até nova sincronização (RISK-002).
