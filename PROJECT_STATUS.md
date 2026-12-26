@@ -9,13 +9,13 @@ Registro do estado real do projeto. Atualizado em 2026-12-24.
 | Desktop (código) | v0.99-beta.8 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
-| Desktop (última release com assets) | v0.99-beta.7 | Publicada com instalador + SHA-256 |
+| Desktop (última release com assets) | v0.99-beta.8 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (68.686.357 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
 | Bridge | 0.12.0 | Última mencionada nas releases |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
-## Último commit aprovado (fonte da beta.5)
+## Último commit aprovado (fonte da beta.8)
 
-`5bd9a331653a26ffe605e788e080af315618943a`  
+`ab8612d28882895b31a9792ec1bf3739ef3554f0`  
 (branch `develop/bridge-estabilidade-012`)
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
