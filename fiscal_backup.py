@@ -183,6 +183,39 @@ def merge_locks(base,path):
         except FileExistsError:pass
 
 
+def table_info(db,table):
+    rows=list(db.execute(f'PRAGMA table_info({table})'))
+    names=[row[1] for row in rows]
+    if not names or not all(re.fullmatch('[a-z_]+',x) for x in names):
+        raise ValueError('Tabela inválida')
+    return rows
+
+
+def source_has_table(src,table):
+    return bool(src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone())
+
+
+def merge_table(src,db,table,suffix=''):
+    """Insert backup rows using columns present in both schemas.
+
+    Columns added after the snapshot stay NULL or take the current default, so
+    older copies remain restorable after a schema migration.
+    """
+    target=table_info(db,table)
+    source={row[1] for row in table_info(src,table)}
+    fields=[row[1] for row in target if row[1] in source]
+    if not fields:raise ValueError('Tabela inválida')
+    for _cid,name,_typ,notnull,default,pk in target:
+        if name not in source and notnull and default is None and not pk:
+            raise ValueError('Tabela inválida')
+    if suffix and not {'cnpj','period','transmitted'}<=set(fields):
+        raise ValueError('Tabela inválida')
+    cols=','.join(fields)
+    marks=','.join('?' for _ in fields)
+    sql=f'INSERT OR IGNORE INTO {table} ({cols}) VALUES ({marks}){suffix}'
+    db.executemany(sql,src.execute(f'SELECT {cols} FROM {table}'))
+
+
 def merge_db(base,path,name):
     """Copy data into application-owned schemas, retaining current keys and send history."""
     from bridge_monitor import initialize
@@ -196,20 +229,21 @@ def merge_db(base,path,name):
         with db:
             db.execute('BEGIN IMMEDIATE')
             tables=TABLES[name]
-            if name==MONITOR and src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='validated_pdf'").fetchone():
+            if name==MONITOR and source_has_table(src,'validated_pdf'):
                 tables+=('validated_pdf',)
+            required=set(TABLES[name])
             for table in tables:
-                fields=[x[1] for x in db.execute(f'PRAGMA table_info({table})')]
-                if not fields or not all(re.fullmatch('[a-z_]+',x) for x in fields):raise ValueError('Tabela inválida')
-                cols=','.join(fields)
-                marks=','.join('?' for _ in fields)
-                sql=f'INSERT OR IGNORE INTO {table} ({cols}) VALUES ({marks})'
-                if table=='assisted':
-                    sql+= ' ON CONFLICT(cnpj,period) DO UPDATE SET transmitted=1 WHERE excluded.transmitted=1'
-                db.executemany(sql,src.execute(f'SELECT {cols} FROM {table}'))
-            if name==MONITOR and src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_lot'").fetchone():
+                if not source_has_table(src,table):
+                    if table in required:raise ValueError('Banco de dados inválido')
+                    continue
+                suffix=' ON CONFLICT(cnpj,period) DO UPDATE SET transmitted=1 WHERE excluded.transmitted=1' if table=='assisted' else ''
+                merge_table(src,db,table,suffix)
+            if name==MONITOR and source_has_table(src,'pending_lot'):
                 from lot_store import SCHEMA
                 db.execute(SCHEMA)
+                needed={'seq','cnpj','period','fingerprint','folder','phase','job','das'}
+                if not needed<={row[1] for row in table_info(src,'pending_lot')}:
+                    raise ValueError('Tabela inválida')
                 if not db.execute('SELECT 1 FROM pending_lot').fetchone():
                     # A historical snapshot cannot prove that a waiting item has never run.
                     rows=src.execute("SELECT seq,cnpj,period,fingerprint,folder,CASE WHEN phase='waiting' THEN 'review' ELSE phase END,job,das FROM pending_lot")

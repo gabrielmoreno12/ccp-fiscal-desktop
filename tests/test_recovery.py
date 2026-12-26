@@ -1,8 +1,11 @@
 """Offline tests with simulated companies, local databases and mock I/O."""
+from contextlib import closing
 from decimal import Decimal
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,10 +16,37 @@ import bridge_control
 import bridge_monitor
 import lot_store
 import registry
+from sat import PREDATES_CLOSE, period_ready_at, read_cache
 from sat_storage import sat_database
 from pgdas_assisted import History
 
 A,B='00000000001082','00000000001163'
+PERIOD='2026-11'
+
+
+def nfe_xml(key, cnpj, period=PERIOD):
+    return f'''<nfeProc><NFe><infNFe Id="NFe{key}">
+      <ide><finNFe>1</finNFe><tpNF>1</tpNF><nNF>1</nNF><dhEmi>{period}-10T10:00:00-03:00</dhEmi></ide>
+      <emit><CNPJ>{cnpj}</CNPJ><xNome>Emitente ficticio</xNome></emit>
+      <dest><CNPJ>{B}</CNPJ><xNome>Destino ficticio</xNome></dest>
+      <det><prod><CFOP>5102</CFOP><vProd>100.00</vProd><vDesc>10.00</vDesc><indTot>1</indTot></prod></det>
+      <total><ICMSTot><vNF>100.00</vNF></ICMSTot></total>
+    </infNFe></NFe>
+    <protNFe><infProt><cStat>100</cStat><chNFe>{key}</chNFe></infProt></protNFe></nfeProc>'''.encode()
+
+
+def rewrite_backup_db(copy, name, builder):
+    path=copy/name
+    path.unlink(missing_ok=True)
+    for extra in copy.glob(name+'*'):
+        extra.unlink()
+    builder(path)
+    manifest=json.loads((copy/backup.MANIFEST).read_text(encoding='utf-8'))
+    digest=sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
+    manifest['files'][name]=digest.hexdigest()
+    (copy/backup.MANIFEST).write_text(json.dumps(manifest),encoding='utf-8')
 
 
 class Recovery(unittest.TestCase):
@@ -123,6 +153,136 @@ class Recovery(unittest.TestCase):
         backup.restore(self.base,copy,backup.SAT)
         with sat_database(self.base) as db:
             self.assertEqual(db.execute('SELECT nsu FROM docs ORDER BY nsu').fetchall(),[(1,),(2,)])
+
+    def test_restore_schema_v2_sat_without_synced_at(self):
+        xml=nfe_xml('1'*44,A)
+        with sat_database(self.base) as db:
+            db.execute('INSERT INTO docs VALUES (?,?,?)',(A,1,xml))
+            db.commit()
+        copy=backup.snapshot(self.base)
+
+        def v2(path):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('CREATE TABLE state (cnpj TEXT PRIMARY KEY, nsu INTEGER, until REAL, status TEXT)')
+                db.execute('CREATE TABLE docs (cnpj TEXT, nsu INTEGER, xml BLOB, PRIMARY KEY(cnpj,nsu))')
+                db.execute('CREATE TABLE doc_index (cnpj TEXT, nsu INTEGER, period TEXT, PRIMARY KEY(cnpj,nsu))')
+                db.execute('INSERT INTO state VALUES (?,?,?,?)',(A,1,0,'118 — DF-e localizados'))
+                db.execute('INSERT INTO docs VALUES (?,?,?)',(A,1,xml))
+                db.execute('INSERT INTO doc_index VALUES (?,?,?)',(A,1,PERIOD))
+                db.execute('PRAGMA user_version=2')
+
+        rewrite_backup_db(copy,backup.SAT,v2)
+        self.assertIn(backup.SAT,backup.verify(copy))
+        (self.base/backup.SAT).unlink()
+        backup.restore(self.base,copy,backup.SAT)
+        with sat_database(self.base) as db:
+            row=db.execute('SELECT nsu,until,status,synced_at FROM state WHERE cnpj=?',(A,)).fetchone()
+            self.assertEqual(row[:3],(1,0,'118 — DF-e localizados'))
+            self.assertIsNone(row[3])
+            self.assertEqual(db.execute('SELECT count(*) FROM docs WHERE cnpj=?',(A,)).fetchone()[0],1)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],3)
+        evidence=read_cache(self.base,A,PERIOD)
+        self.assertFalse(evidence['complete'])
+        self.assertIsNone(evidence['synced_at'])
+        self.assertIn(PREDATES_CLOSE,evidence['status'])
+
+    def test_restore_current_sat_keeps_synced_at_and_current_keys(self):
+        xml=nfe_xml('1'*44,A)
+        fresh=period_ready_at(PERIOD)+1
+        with sat_database(self.base) as db:
+            db.execute('INSERT INTO state (cnpj,nsu,until,status,synced_at) VALUES (?,?,?,?,?)',
+                       (A,1,0,'118 — DF-e localizados',fresh))
+            db.execute('INSERT INTO docs VALUES (?,?,?)',(A,1,xml))
+            db.commit()
+        copy=backup.snapshot(self.base)
+        with sat_database(self.base) as db:
+            db.execute('DELETE FROM docs')
+            db.execute('DELETE FROM doc_index')
+            db.execute('UPDATE state SET nsu=9, synced_at=? WHERE cnpj=?',(fresh+10,A))
+            db.execute('INSERT INTO docs VALUES (?,?,?)',(A,9,xml))
+            db.commit()
+        backup.restore(self.base,copy,backup.SAT)
+        with sat_database(self.base) as db:
+            row=db.execute('SELECT nsu,synced_at FROM state WHERE cnpj=?',(A,)).fetchone()
+            self.assertEqual(row,(9,fresh+10))
+            self.assertEqual(db.execute('SELECT nsu FROM docs ORDER BY nsu').fetchall(),[(1,),(9,)])
+        (self.base/backup.SAT).unlink()
+        backup.restore(self.base,copy,backup.SAT)
+        with sat_database(self.base) as db:
+            self.assertEqual(db.execute('SELECT synced_at FROM state WHERE cnpj=?',(A,)).fetchone()[0],fresh)
+        evidence=read_cache(self.base,A,PERIOD)
+        self.assertTrue(evidence['complete'])
+        self.assertEqual(evidence['synced_at'],fresh)
+
+    def test_restore_monitor_without_company_column(self):
+        bridge_monitor.event('sample')
+        copy=backup.snapshot(self.base)
+
+        def legacy(path):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('CREATE TABLE events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
+                db.execute('CREATE TABLE documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
+                db.execute('CREATE TABLE annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
+                db.execute('CREATE TABLE audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
+                db.execute('CREATE TABLE stats_das (key TEXT PRIMARY KEY, revenue TEXT, declared TEXT, stamp REAL)')
+                db.execute('CREATE TABLE stats_xml (key TEXT PRIMARY KEY, exported INTEGER)')
+                db.execute('CREATE TABLE stats_nfse (key TEXT PRIMARY KEY, name TEXT, normal TEXT, issued INTEGER, valid INTEGER, cancelled INTEGER, retained INTEGER, stamp REAL)')
+                db.execute("INSERT INTO documents VALUES ('job','receipt',?,'11/2026','1','x.pdf',1)",(A,))
+                db.execute("INSERT INTO events (seq,stamp,job,stage,detail) VALUES (9999,1,'job','ok','legado')")
+
+        rewrite_backup_db(copy,backup.MONITOR,legacy)
+        self.assertIn(backup.MONITOR,backup.verify(copy))
+        backup.restore(self.base,copy,backup.MONITOR)
+        with closing(sqlite3.connect(bridge_control.root()/backup.MONITOR)) as db:
+            row=db.execute('SELECT cnpj,company FROM documents WHERE job=?',('job',)).fetchone()
+            self.assertEqual(row,(A,''))
+            self.assertEqual(db.execute("SELECT detail FROM events WHERE job='job'").fetchone()[0],'legado')
+
+    def test_restore_assisted_without_shares_column(self):
+        history=History(self.base/backup.ASSISTED)
+        candidate=dict(cnpj=A,period='11/2026',fingerprint='f',das=Decimal('10'))
+        history.save(candidate,candidate['das'],True)
+        copy=backup.snapshot(self.base)
+
+        def legacy(path):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('CREATE TABLE assisted (cnpj TEXT, period TEXT, fingerprint TEXT, official TEXT, transmitted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(cnpj,period))')
+                db.execute('INSERT INTO assisted VALUES (?,?,?,?,?)',(A,'11/2026','f','10',1))
+
+        rewrite_backup_db(copy,backup.ASSISTED,legacy)
+        self.assertIn(backup.ASSISTED,backup.verify(copy))
+        (self.base/backup.ASSISTED).unlink()
+        history=History(self.base/backup.ASSISTED)
+        history.save(candidate,candidate['das'],False)
+        backup.restore(self.base,copy,backup.ASSISTED)
+        fingerprint,official,transmitted,shares=history.get(candidate)
+        self.assertEqual((fingerprint,official,transmitted,shares),('f','10',1,'{}'))
+
+    def test_restore_sat_backup_ignores_unknown_source_columns(self):
+        xml=nfe_xml('1'*44,A)
+        with sat_database(self.base) as db:
+            db.execute('INSERT INTO docs VALUES (?,?,?)',(A,1,xml))
+            db.commit()
+        copy=backup.snapshot(self.base)
+
+        def extra(path):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('CREATE TABLE state (cnpj TEXT PRIMARY KEY, nsu INTEGER, until REAL, status TEXT, synced_at REAL, future TEXT)')
+                db.execute('CREATE TABLE docs (cnpj TEXT, nsu INTEGER, xml BLOB, PRIMARY KEY(cnpj,nsu))')
+                db.execute('CREATE TABLE doc_index (cnpj TEXT, nsu INTEGER, period TEXT, PRIMARY KEY(cnpj,nsu))')
+                db.execute('INSERT INTO state VALUES (?,?,?,?,?,?)',(A,1,0,'118 — DF-e localizados',None,'ignore'))
+                db.execute('INSERT INTO docs VALUES (?,?,?)',(A,1,xml))
+                db.execute('INSERT INTO doc_index VALUES (?,?,?)',(A,1,PERIOD))
+                db.execute('PRAGMA user_version=3')
+
+        rewrite_backup_db(copy,backup.SAT,extra)
+        self.assertIn(backup.SAT,backup.verify(copy))
+        (self.base/backup.SAT).unlink()
+        backup.restore(self.base,copy,backup.SAT)
+        with sat_database(self.base) as db:
+            self.assertEqual([row[1] for row in db.execute('PRAGMA table_info(state)')],
+                             ['cnpj','nsu','until','status','synced_at'])
+            self.assertIsNone(db.execute('SELECT synced_at FROM state WHERE cnpj=?',(A,)).fetchone()[0])
 
     def test_assisted_preserves_confirmation(self):
         h=History(self.base/backup.ASSISTED)
