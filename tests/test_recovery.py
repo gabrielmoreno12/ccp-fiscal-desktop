@@ -1,4 +1,5 @@
 """Offline tests with simulated companies, local databases and mock I/O."""
+from contextlib import closing
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -161,7 +162,7 @@ class Recovery(unittest.TestCase):
         copy=backup.snapshot(self.base)
 
         def v2(path):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute('CREATE TABLE state (cnpj TEXT PRIMARY KEY, nsu INTEGER, until REAL, status TEXT)')
                 db.execute('CREATE TABLE docs (cnpj TEXT, nsu INTEGER, xml BLOB, PRIMARY KEY(cnpj,nsu))')
                 db.execute('CREATE TABLE doc_index (cnpj TEXT, nsu INTEGER, period TEXT, PRIMARY KEY(cnpj,nsu))')
@@ -218,7 +219,7 @@ class Recovery(unittest.TestCase):
         copy=backup.snapshot(self.base)
 
         def legacy(path):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute('CREATE TABLE events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
                 db.execute('CREATE TABLE documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
                 db.execute('CREATE TABLE annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
@@ -232,7 +233,7 @@ class Recovery(unittest.TestCase):
         rewrite_backup_db(copy,backup.MONITOR,legacy)
         self.assertIn(backup.MONITOR,backup.verify(copy))
         backup.restore(self.base,copy,backup.MONITOR)
-        with sqlite3.connect(bridge_control.root()/backup.MONITOR) as db:
+        with closing(sqlite3.connect(bridge_control.root()/backup.MONITOR)) as db:
             row=db.execute('SELECT cnpj,company FROM documents WHERE job=?',('job',)).fetchone()
             self.assertEqual(row,(A,''))
             self.assertEqual(db.execute("SELECT detail FROM events WHERE job='job'").fetchone()[0],'legado')
@@ -244,7 +245,7 @@ class Recovery(unittest.TestCase):
         copy=backup.snapshot(self.base)
 
         def legacy(path):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute('CREATE TABLE assisted (cnpj TEXT, period TEXT, fingerprint TEXT, official TEXT, transmitted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(cnpj,period))')
                 db.execute('INSERT INTO assisted VALUES (?,?,?,?,?)',(A,'11/2026','f','10',1))
 
@@ -265,7 +266,7 @@ class Recovery(unittest.TestCase):
         copy=backup.snapshot(self.base)
 
         def extra(path):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute('CREATE TABLE state (cnpj TEXT PRIMARY KEY, nsu INTEGER, until REAL, status TEXT, synced_at REAL, future TEXT)')
                 db.execute('CREATE TABLE docs (cnpj TEXT, nsu INTEGER, xml BLOB, PRIMARY KEY(cnpj,nsu))')
                 db.execute('CREATE TABLE doc_index (cnpj TEXT, nsu INTEGER, period TEXT, PRIMARY KEY(cnpj,nsu))')
