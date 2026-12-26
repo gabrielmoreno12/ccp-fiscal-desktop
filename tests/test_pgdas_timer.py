@@ -1,0 +1,317 @@
+"""PGDAS-D transmission stopwatch: monotonic clock, exact PDF stop, Qt cleanup."""
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pgdas_timer import (
+    TransmissionSession,
+    TransmissionTimer,
+    company_pdfs_saved,
+    format_elapsed,
+    should_stop_after_company,
+)
+
+
+class FakeClock:
+    def __init__(self, start=1000.0):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+class FormatTests(unittest.TestCase):
+    def test_mm_ss_under_one_hour(self):
+        self.assertEqual(format_elapsed(0), '00:00')
+        self.assertEqual(format_elapsed(59), '00:59')
+        self.assertEqual(format_elapsed(60), '01:00')
+        self.assertEqual(format_elapsed(3599), '59:59')
+
+    def test_hh_mm_ss_from_one_hour(self):
+        self.assertEqual(format_elapsed(3600), '01:00:00')
+        self.assertEqual(format_elapsed(3661), '01:01:01')
+
+    def test_negative_elapsed_is_clamped(self):
+        self.assertEqual(format_elapsed(-12), '00:00')
+
+
+class LifecycleTests(unittest.TestCase):
+    def test_start_tick_stop_uses_injected_monotonic_clock(self):
+        clock = FakeClock()
+        timer = TransmissionTimer(clock=clock)
+        self.assertEqual(timer.display(), '00:00')
+        self.assertTrue(timer.start())
+        self.assertEqual(timer.display(), '00:00')
+        clock.advance(12)
+        self.assertEqual(timer.display(), '00:12')
+        clock.advance(50)
+        self.assertEqual(timer.display(), '01:02')
+        self.assertEqual(timer.stop(), '01:02')
+        clock.advance(30)
+        self.assertEqual(timer.display(), '01:02')
+        self.assertFalse(timer.running)
+
+    def test_restart_resets_and_duplicate_start_is_ignored(self):
+        clock = FakeClock()
+        timer = TransmissionTimer(clock=clock)
+        timer.start()
+        clock.advance(9)
+        self.assertFalse(timer.start())
+        self.assertEqual(timer.display(), '00:09')
+        timer.stop()
+        clock.advance(5)
+        self.assertTrue(timer.start())
+        self.assertEqual(timer.display(), '00:00')
+        clock.advance(3)
+        self.assertEqual(timer.display(), '00:03')
+
+    def test_clock_going_backwards_never_yields_negative_elapsed(self):
+        clock = FakeClock(50)
+        timer = TransmissionTimer(clock=clock)
+        timer.start()
+        clock.now = 40
+        self.assertEqual(timer.elapsed(), 0.0)
+        self.assertEqual(timer.display(), '00:00')
+
+
+class ExactStopTests(unittest.TestCase):
+    def test_pair_required_before_company_is_saved(self):
+        self.assertFalse(company_pdfs_saved(set()))
+        self.assertFalse(company_pdfs_saved({'receipt'}))
+        self.assertFalse(company_pdfs_saved({'guide'}))
+        self.assertTrue(company_pdfs_saved({'receipt', 'guide'}))
+
+    def test_timer_stays_running_until_last_pdf_of_last_company(self):
+        clock = FakeClock()
+        session = TransmissionSession(TransmissionTimer(clock=clock))
+        session.started()
+        clock.advance(4)
+        self.assertFalse(session.company_archived({'receipt'}, remaining_companies=1))
+        self.assertTrue(session.timer.running)
+        self.assertFalse(session.company_archived({'receipt', 'guide'}, remaining_companies=1))
+        self.assertTrue(session.timer.running)
+        self.assertEqual(session.timer.display(), '00:04')
+        clock.advance(8)
+        self.assertFalse(session.company_archived({'guide'}, remaining_companies=0))
+        self.assertTrue(session.timer.running)
+        self.assertTrue(session.company_archived({'receipt', 'guide'}, remaining_companies=0))
+        self.assertFalse(session.timer.running)
+        self.assertEqual(session.timer.display(), '00:12')
+
+    def test_should_stop_only_after_last_company_pair(self):
+        self.assertFalse(should_stop_after_company(pdfs_saved=False, remaining_companies=0))
+        self.assertFalse(should_stop_after_company(pdfs_saved=True, remaining_companies=2))
+        self.assertTrue(should_stop_after_company(pdfs_saved=True, remaining_companies=0))
+
+    def test_cancel_and_error_stop_cleanly(self):
+        clock = FakeClock()
+        session = TransmissionSession(TransmissionTimer(clock=clock))
+        session.started()
+        clock.advance(7)
+        self.assertEqual(session.terminated(), '00:07')
+        self.assertFalse(session.timer.running)
+        self.assertFalse(session.active)
+        clock.advance(4)
+        self.assertEqual(session.timer.display(), '00:07')
+        session.started()
+        clock.advance(2)
+        self.assertEqual(session.terminated(), '00:02')
+        self.assertFalse(session.timer.running)
+
+
+class QtClockTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=tmp.name, QT_QPA_PLATFORM='offscreen'))
+        from PySide6.QtWidgets import QApplication
+        from app import Window
+        self.qt = QApplication.instance() or QApplication([])
+        self.enterContext(patch.object(Window, 'check_updates'))
+        self.enterContext(patch('slate_ui.refresh'))
+        self.w = Window()
+        self.w.show()
+        self.qt.processEvents()
+        self.clock = FakeClock()
+        self.w.pgdas_clock.timer._clock = self.clock
+
+    def tearDown(self):
+        self.w.busy = False
+        if self.w.isVisible() or self.w.pgdas_clock.timer.running:
+            self.w.close()
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.w.deleteLater()
+        from PySide6.QtCore import QEvent
+        self.qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.qt.processEvents()
+
+    def test_label_is_visible_on_pgdas_page(self):
+        self.w.navigate(7)
+        self.qt.processEvents()
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:00')
+        self.assertTrue(self.w.pgdas_clock_label.isVisible())
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+
+    def test_tick_updates_only_label_text(self):
+        self.w.start_pgdas_clock()
+        sheet = self.w.pgdas_clock_label.styleSheet()
+        self.clock.advance(65)
+        self.w.pgdas_clock_timer.timeout.emit()
+        self.assertEqual(self.w.pgdas_clock_label.text(), '01:05')
+        self.assertEqual(self.w.pgdas_clock_label.styleSheet(), sheet)
+        self.w.stop_pgdas_clock()
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.assertEqual(self.w.pgdas_clock_label.text(), '01:05')
+
+    def test_restart_resets_label_and_ignores_duplicate_start(self):
+        self.w.start_pgdas_clock()
+        origin = self.w.pgdas_clock.timer._origin
+        self.clock.advance(11)
+        self.w.start_pgdas_clock()
+        self.assertEqual(self.w.pgdas_clock.timer._origin, origin)
+        self.w.pgdas_clock_timer.timeout.emit()
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:11')
+        self.w.stop_pgdas_clock()
+        self.w.start_pgdas_clock()
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:00')
+        self.assertTrue(self.w.pgdas_clock_timer.isActive())
+
+    def test_background_stop_is_marshaled_to_qt_thread(self):
+        self.w.start_pgdas_clock()
+        self.clock.advance(6)
+        worker = threading.Thread(target=self.w.stop_pgdas_clock)
+        worker.start()
+        worker.join(2)
+        self.qt.processEvents()
+        self.assertFalse(self.w.pgdas_clock.timer.running)
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:06')
+
+    def _complete_job(self, job):
+        import bridge_job as jobs
+        import bridge_monitor as journal
+        files = {}
+        for kind in ('receipt', 'guide'):
+            path = self.base / f'{kind}-{job["id"]}.pdf'
+            path.write_bytes(b'%PDF-1.4 ' + kind.encode())
+            files[kind] = path
+        journal.record_documents(job, files)
+        self.assertTrue(jobs.progress(job['id'], 'complete'))
+        return files
+
+    def test_ui_stays_running_until_last_pdf_then_stops(self):
+        import bridge_job as jobs
+        import bridge_monitor as journal
+        from test_bridge_job import JobTests
+        report = JobTests().report()
+        job = jobs.dispatch(report)
+        self.w.start_pgdas_clock()
+        receipt = self.base / 'receipt.pdf'
+        receipt.write_bytes(b'%PDF-1.4 receipt')
+        journal.record_document(job, 'receipt', receipt)
+        self.w.pilot_timer.timeout.emit()
+        self.assertTrue(self.w.pgdas_clock.timer.running)
+        self.assertTrue(self.w.pgdas_clock_timer.isActive())
+        self.assertFalse(jobs.progress(job['id'], 'complete'))
+        self.clock.advance(5)
+        guide = self.base / 'guide.pdf'
+        guide.write_bytes(b'%PDF-1.4 guide')
+        journal.record_document(job, 'guide', guide)
+        self.assertTrue(jobs.progress(job['id'], 'complete'))
+        self.w.pilot_timer.timeout.emit()
+        self.assertFalse(self.w.pgdas_clock.timer.running)
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:05')
+        self.assertIsNone(jobs.active())
+
+    def test_ui_cancel_and_error_stop_the_clock(self):
+        import bridge_job as jobs
+        from PySide6.QtWidgets import QPushButton
+        from test_bridge_job import JobTests
+        report = JobTests().report()
+        jobs.dispatch(report)
+        self.w.start_pgdas_clock()
+        self.clock.advance(3)
+        stop = next(b for b in self.w.stack.widget(7).findChildren(QPushButton) if b.text() == 'Encerrar processo')
+        self.w.pilot_timer.timeout.emit()
+        self.assertTrue(stop.isEnabled())
+        stop.click()
+        self.assertFalse(self.w.pgdas_clock.timer.running)
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:03')
+        jobs.dispatch(report.replace('11/2026', '10/2026'))
+        self.w.start_pgdas_clock()
+        self.clock.advance(4)
+        jobs.progress(jobs.active()['id'], 'blocked')
+        self.w.pilot_timer.timeout.emit()
+        self.assertTrue(self.w.pgdas_clock.timer.running)
+        stop.click()
+        self.assertFalse(self.w.pgdas_clock.timer.running)
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:04')
+
+    def test_batch_stops_only_after_last_company_pdfs(self):
+        import bridge_job as jobs
+        import lot_store
+        from PySide6.QtWidgets import QMessageBox, QPushButton
+        from core import valid_cnpj
+        from test_bridge_job import JobTests
+        ids = [str(i).zfill(14) for i in range(1000, 2000) if valid_cnpj(str(i).zfill(14))][:2]
+        self.w.das_year.setValue(2026)
+        self.w.das_month.setCurrentText('11')
+        self.w.audit_root = str(self.base)
+        for cnpj in ids:
+            self.w.add_das_row(JobTests().report().replace('12345678000199', cnpj), 'Demo ' + cnpj)
+        self.w.navigate(7)
+        click = lambda title: next(b for b in self.w.stack.widget(7).findChildren(QPushButton) if b.text() == title).click()
+        with patch('bridge_archive.destination'), patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            click('Importar empresas disponíveis')
+            click('Transmitir lote')
+            self.assertTrue(self.w.pgdas_clock.timer.running)
+            first = jobs.active()
+            self.assertEqual(first['cnpj'], ids[0])
+            self._complete_job(first)
+            self.clock.advance(6)
+            self.w.pilot_timer.timeout.emit()
+            self.assertTrue(self.w.pgdas_clock.timer.running)
+            self.assertTrue(self.w.lot_pending())
+            self.w.next_company_timer.timeout.emit()
+            second = jobs.active()
+            self.assertIsNotNone(second)
+            self.assertEqual(second['cnpj'], ids[1])
+            self.assertTrue(self.w.pgdas_clock.timer.running)
+            receipt = self.base / f'receipt-{second["id"]}.pdf'
+            receipt.write_bytes(b'%PDF-1.4 receipt')
+            import bridge_monitor as journal
+            journal.record_document(second, 'receipt', receipt)
+            self.w.pilot_timer.timeout.emit()
+            self.assertTrue(self.w.pgdas_clock.timer.running)
+            self._complete_job(second)
+            self.clock.advance(4)
+            self.w.pilot_timer.timeout.emit()
+        self.assertFalse(self.w.pgdas_clock.timer.running)
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:10')
+        self.assertFalse(lot_store.snapshot())
+
+    def test_close_stops_clock_timer(self):
+        from PySide6.QtWidgets import QMessageBox
+        import bridge_job as jobs
+        from test_bridge_job import JobTests
+        jobs.dispatch(JobTests().report())
+        self.w.start_pgdas_clock()
+        self.clock.advance(2)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            self.assertTrue(self.w.close())
+        self.assertFalse(self.w.pgdas_clock.timer.running)
+        self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.assertEqual(self.w.pgdas_clock_label.text(), '00:02')

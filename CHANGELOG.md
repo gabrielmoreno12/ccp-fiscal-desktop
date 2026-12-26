@@ -1,3 +1,7 @@
+# Unreleased
+
+- FEAT-004: cronômetro de transmissão na aba PGDAS-D. Inicia em `00:00` no envio, usa relógio monotônico e para somente depois do último PDF da última empresa, inclusive em cancelamento, falha ou fechamento da janela.
+
 # v0.99-beta.7
 
 - FEAT-002: debounce e cache em memória na leitura de validade do certificado A1; a UI deixa de descriptografar PKCS12 e consultar o keyring a cada tecla nas Configurações.

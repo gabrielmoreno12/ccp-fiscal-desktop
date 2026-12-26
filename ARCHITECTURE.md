@@ -31,6 +31,7 @@
 | `sat_batch.py` | Consulta SAT-SC em lote por competência, com isolamento de falha por empresa |
 | `das_*.py` | Conferência DAS / Simples Nacional; `das_sat.py` cruza o cache SAT-SC no Anexo I |
 | `pgdas_*.py` | Assistência e documentos PGDAS-D |
+| `pgdas_timer.py` | Cronômetro da transmissão PGDAS-D com relógio monotônico |
 | `bridge_*.py` | Comunicação e controle do Bridge |
 | `report.py` | Relatórios e flags de conclusão |
 | `safety.py` | Validações e sanitização |
@@ -48,7 +49,7 @@
 2. Consulta SAT-SC individual ou em lote por competência → distribuição SEF/SC → cache local `sat.sqlite`.
 3. Processamento de documentos de entrada/saída e identificação de canceladas/substituídas/retenções.
 4. Conferência tributária e apuração: NFS-e no Anexo III e cache SAT-SC no Anexo I.
-5. Comunicação com Bridge para preenchimento/transmissão assistida no e-CAC / PGDAS-D.
+5. Comunicação com Bridge para preenchimento/transmissão assistida no e-CAC / PGDAS-D. O cronômetro da aba PGDAS-D inicia no envio e só para depois da gravação confirmada do último PDF da última empresa, ou no encerramento do fluxo.
 6. Atualização automática via releases do repositório de distribuição.
 
 ## Decisões relevantes

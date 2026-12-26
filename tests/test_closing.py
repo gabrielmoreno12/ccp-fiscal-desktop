@@ -253,7 +253,8 @@ class ClosingTests(unittest.TestCase):
                 self.assertIsNotNone(w.history_reader)
                 self.assertFalse(w.history_reader.is_alive())
                 for t in (w.timer,w.pilot_timer,w.next_company_timer,w.bridge_timer,w.sync_timer,
-                          w.das_timer,w.daily_timer,w.refresh_timer,w.results_timer,w.startup_update_timer):
+                          w.das_timer,w.daily_timer,w.refresh_timer,w.results_timer,w.startup_update_timer,
+                          w.pgdas_clock_timer):
                     self.assertFalse(t.isActive())
                 with patch('bridge_monitor.annotations') as sync, patch('bridge_job.active') as active:
                     QTest.qWait(80)
