@@ -314,6 +314,8 @@ def apply_slate(w,dark,size):
     QFrame#sidebar QLabel#category {{font-size:{max(8,size-2)}pt;color:{muted};font-weight:600;padding:10px 6px 3px}}
     QFrame#sidebar QLabel#quiet,QFrame#top QLabel {{color:{muted};font-size:{max(9,size-1)}pt}}
     QLabel#heading,QLabel#brand {{font-size:{size+6}pt;font-weight:600}}
+    QLabel#pgdasClockCaption {{color:{muted};font-weight:600}}
+    QLabel#pgdasClock {{font-family:"JetBrains Mono","Consolas",monospace;font-size:{size+8}pt;font-weight:600;color:{accent};padding:2px 8px}}
     QFrame#metric,QGroupBox {{border:1px solid {line};border-radius:7px;background:{bg}}}
     QLabel#metricValue {{font-family:"JetBrains Mono","Consolas",monospace;font-size:{size+5}pt;font-weight:600;color:{accent}}}
     QLabel#statsMuted {{font-size:{max(9,size-1)}pt;color:{muted}}}

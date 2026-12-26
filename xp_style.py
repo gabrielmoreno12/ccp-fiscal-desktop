@@ -95,6 +95,8 @@ def apply(app, dark, size, compact):
     QFrame#sidebar QPushButton#terminalNav:hover,QFrame#sidebar QPushButton#terminalNav:focus {{background:{soft};border-color:{entry}}}
     QFrame#sidebar QPushButton#terminalNav:checked {{background:{active};color:white;font-weight:bold}}
     QLabel#heading {{font-size:{size+4}pt;font-weight:bold;color:{link}}}
+    QLabel#pgdasClockCaption {{color:{muted};font-weight:bold}}
+    QLabel#pgdasClock {{font-family:Consolas,"Courier New",monospace;font-size:{size+8}pt;font-weight:bold;color:{link};padding:2px 8px}}
     QLabel#statsMuted, QLabel#xpHint {{color:{muted};font-size:{small}pt}}
     QLabel#statsTitle {{font-weight:bold;font-size:{size+1}pt}}
     QFrame#metric, QGroupBox {{border:1px solid {edge};border-radius:3px}}

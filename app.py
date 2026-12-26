@@ -6,7 +6,7 @@ if __name__=='__main__' and sys.argv[1:]==['--homologacao-offline']:
 from pathlib import Path
 from decimal import Decimal
 from datetime import date, datetime, timedelta
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent, QItemSelectionModel
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, QSize, QPointF, QRectF, QLockFile, QEvent, QItemSelectionModel, QThread, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QColor, QShortcut, QKeySequence, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QPolygonF, QCursor, QPalette
 from PySide6.QtWidgets import *
 import backup_ui
@@ -396,6 +396,53 @@ class Window(QMainWindow):
         heading=QLabel('PGDAS-D | Declaração original ou retificadora')
         heading.setObjectName('heading')
         layout.addWidget(heading)
+        from pgdas_timer import TransmissionSession
+        clock_row=QHBoxLayout()
+        clock_caption=QLabel('Tempo de transmissão')
+        clock_caption.setObjectName('pgdasClockCaption')
+        self.pgdas_clock_label=QLabel('00:00')
+        self.pgdas_clock_label.setObjectName('pgdasClock')
+        self.pgdas_clock_label.setAccessibleName('Cronômetro da transmissão PGDAS-D')
+        clock_row.addWidget(clock_caption)
+        clock_row.addWidget(self.pgdas_clock_label)
+        clock_row.addStretch()
+        layout.addLayout(clock_row)
+        self.pgdas_clock=TransmissionSession()
+        self.pgdas_clock_timer=QTimer(self)
+        self.pgdas_clock_timer.setInterval(250)
+        def refresh_pgdas_clock():
+            text=self.pgdas_clock.timer.display()
+            if self.pgdas_clock_label.text()!=text:
+                self.pgdas_clock_label.setText(text)
+        self.pgdas_clock_timer.timeout.connect(refresh_pgdas_clock)
+        class ClockBus(QObject):
+            start_requested=Signal()
+            stop_requested=Signal()
+        clock_bus=ClockBus(self)
+        self._pgdas_clock_bus=clock_bus
+        self.pgdas_clock_label.setText(self.pgdas_clock.timer.display())
+        def start_pgdas_clock():
+            if QThread.currentThread() is not self.thread():
+                clock_bus.start_requested.emit()
+                return
+            if not self.pgdas_clock.started():
+                return
+            refresh_pgdas_clock()
+            if not self.pgdas_clock_timer.isActive():
+                self.pgdas_clock_timer.start()
+        def stop_pgdas_clock():
+            if QThread.currentThread() is not self.thread():
+                clock_bus.stop_requested.emit()
+                return
+            self.pgdas_clock_timer.stop()
+            text=self.pgdas_clock.terminated()
+            if self.pgdas_clock_label.text()!=text:
+                self.pgdas_clock_label.setText(text)
+        clock_bus.start_requested.connect(start_pgdas_clock)
+        clock_bus.stop_requested.connect(stop_pgdas_clock)
+        self.start_pgdas_clock=start_pgdas_clock
+        self.stop_pgdas_clock=stop_pgdas_clock
+        self.refresh_pgdas_clock=refresh_pgdas_clock
         warning_text=QLabel('Se já houver declaração, a Bridge fará uma retificação. A Bridge compara o DAS proposto com o total do e-CAC antes da transmissão automática.'); warning_text.setWordWrap(True); layout.addWidget(warning_text)
         test_notice=QLabel('Atenção — reenvio real habilitado. Cada repetição exige confirmação.')
         test_notice.setStyleSheet('color:#d97706;font-weight:bold')
@@ -534,7 +581,8 @@ class Window(QMainWindow):
                     return
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
                 elif stage=='complete':
-                    if journal.archived_kinds(job)!={'receipt','guide'}:
+                    archived=journal.archived_kinds(job)
+                    if archived!={'receipt','guide'}:
                         summary.setText('Arquivo ausente. Confira a guia e o recibo antes de continuar.')
                         return
                     advance=batch_current[0]==job['id']
@@ -549,6 +597,9 @@ class Window(QMainWindow):
                     self.reclassify_das_tests(False)
                     refresh_rows()
                     summary.setText(job['cnpj']+' | '+job['period']+' — Guia e recibo arquivados.')
+                    remaining=len(queue_ids) if advance else 0
+                    if self.pgdas_clock.company_archived(archived, remaining):
+                        self.stop_pgdas_clock()
                     if advance:
                         if queue_ids:
                             self.next_company_timer.start(500)
@@ -558,11 +609,15 @@ class Window(QMainWindow):
                     queue_ids.clear();batch_current[0]=None
                     load_checkpoint()
                     summary.setText('Lote interrompido. Revise a empresa atual no Bridge.')
+                    self.stop_pgdas_clock()
                 else:summary.setText('Acompanhe o processo no Monitor Bridge do Chrome.')
             elif batch_current[0] is not None:
                 queue_ids.clear();batch_current[0]=None
                 load_checkpoint()
                 summary.setText('Lote interrompido. Confira o resultado no e-CAC.')
+                self.stop_pgdas_clock()
+            elif self.pgdas_clock.active and not self.lot_pending() and not self.next_company_timer.isActive():
+                self.stop_pgdas_clock()
         def refresh_rows():
             if jobs.active():return
             rows.clear()
@@ -635,6 +690,7 @@ class Window(QMainWindow):
                 self.das_override.pop(c['report'],None)
                 self.reclassify_das_tests(False)
                 table.item(table.currentRow(),5).setText('Enviado ao Bridge')
+                self.start_pgdas_clock()
                 update()
             except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
         def run_next():
@@ -643,7 +699,7 @@ class Window(QMainWindow):
                 key,approved=queue_ids[0]
                 index=next((i for i,c in enumerate(rows) if (c['cnpj'],c['period'])==key),None)
                 if index is None:
-                    queue_ids.clear();load_checkpoint();summary.setText('Lote interrompido. Empresa removida da conferência.');return
+                    queue_ids.clear();load_checkpoint();summary.setText('Lote interrompido. Empresa removida da conferência.');self.stop_pgdas_clock();return
                 try:
                     self.sync_states(False)
                     if (rows[index]['report'],jobs.AVAILABLE) not in self.das_rows or key[1]!=self.das_month.currentText()+'/'+str(self.das_year.value()):raise ValueError('Conferência alterada')
@@ -660,11 +716,12 @@ class Window(QMainWindow):
                     self.das_override.pop(c['report'],None)
                     table.item(index,5).setText('Enviado ao Bridge')
                     summary.setText(f'Lote em andamento · {len(queue_ids)} restante(s).')
+                    self.start_pgdas_clock()
                     update();return
                 except Exception as exc:
                     queue_ids.clear();batch_current[0]=None
                     load_checkpoint()
-                    summary.setText('Lote interrompido — '+str(exc));return
+                    summary.setText('Lote interrompido — '+str(exc));self.stop_pgdas_clock();return
         self.next_company_timer=QTimer(self)
         self.next_company_timer.setSingleShot(True)
         self.next_company_timer.timeout.connect(run_next)
@@ -723,6 +780,7 @@ class Window(QMainWindow):
             jobs.cancel()
             load_checkpoint()
             summary.setText('Processo encerrado. Uma transmissão já iniciada não pode ser desfeita.')
+            self.stop_pgdas_clock()
             update()
         def recover_archives():
             if jobs.active():
@@ -2051,6 +2109,8 @@ class Window(QMainWindow):
                     e.ignore()
                     return
                 jobs.cancel()
+            if hasattr(self,'stop_pgdas_clock'):
+                self.stop_pgdas_clock()
             # close() can leave the window alive until Qt processes deferred deletion.
             # Stop polling and pending batch advances before releasing the profile.
             QApplication.instance().removeEventFilter(self)

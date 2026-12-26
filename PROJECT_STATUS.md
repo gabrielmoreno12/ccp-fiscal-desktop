@@ -39,6 +39,7 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 - Temas, backups, diagnóstico, homologação
 - Aviso antecipado de vencimento do certificado A1 por perfil de procurador (`CCP` e `WILSON`), com validade mantida só em memória
 - Debounce e cache em memória na leitura de validade do certificado A1 nas Configurações, sem PKCS12/keyring a cada tecla
+- Cronômetro de transmissão na aba PGDAS-D, com parada após o último PDF da última empresa
 
 ## Pendências e divergências conhecidas
 
