@@ -1,3 +1,7 @@
+# Unreleased
+
+- FEAT-006: envio do R-2099 sem movimento e consulta de lote da EFD-Reinf pela API REST oficial, com XMLDSig, validação XSD (CNPJ alfanumérico), mTLS do A1, registro SQLite transacional e recuperação por consulta após queda no POST. Produção permanece bloqueada por padrão. Sem UI e sem chamada real à Receita nesta entrega.
+
 # v0.99-beta.8
 
 - FEAT-004: cronômetro de transmissão na aba PGDAS-D. Inicia em `00:00` no envio, usa relógio monotônico e para somente depois do último PDF da última empresa, inclusive em cancelamento, falha ou fechamento da janela.
