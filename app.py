@@ -371,6 +371,7 @@ class Window(QMainWindow):
         xp_ui.company_rows(self.batch_table)
         self.batch_panel=xp_ui.BatchPanel(self,batch,batch_form,buttons,saved_bar)
         self.batch_panel.arrange(self,xp_style.is_xp(self.theme.currentText()),int(self.size.currentText()),self.density.currentIndex()==0)
+        self.restore_batch_grid()
         self.log.textChanged.connect(self.refresh_batch_console)
         if self.logfile.exists():self.log.setPlainText(self.logfile.read_text(encoding='utf-8',errors='replace')[-100000:])
         if self.rempw.isChecked() and Path(self.saved_cert).is_file():
@@ -1856,6 +1857,8 @@ class Window(QMainWindow):
         self.saved_batch.setVisible(bool(msg))
         self.resume_batch_button.setVisible(bool(count and not self.failed))
         self.discard_batch_button.setVisible(bool(msg))
+        if hasattr(self,'batch_table') and not self.busy:
+            self.restore_batch_grid()
 
     def discard_queries(self):
         if self.busy or self.update_busy:return
@@ -1914,13 +1917,30 @@ class Window(QMainWindow):
         for c in companies:self.batch_update(c,'Aguardando',None,0)
         def worker():
             def query(config,*args):
-                result=run(config,*args)
+                cnpj=config['cnpj']
+                try:
+                    result=run(config,*args)
+                except Cancelled:
+                    try:invoices.record_outcome(self.base,data,cnpj,'Cancelada / pendente')
+                    except Exception:
+                        self.q.put('Falha técnica: gravação da fila de consultas. Confira o destino e o espaço livre.')
+                    raise
+                except Exception as exc:
+                    try:invoices.record_outcome(self.base,data,cnpj,'Falha — diagnóstico',error=type(exc).__name__)
+                    except Exception:
+                        self.q.put('Falha técnica: gravação da fila de consultas. Confira o destino e o espaço livre.')
+                    raise
                 if result['complete']:
-                    try:invoices.complete(self.base,data,config['cnpj'],result)
+                    try:invoices.complete(self.base,data,cnpj,result)
                     except Exception:
                         self.control.cancel()
                         self.q.put('Falha técnica: gravação da fila de consultas. Confira o destino e o espaço livre.')
                         raise
+                try:invoices.record_outcome(self.base,data,cnpj,fiscal_status(result),result=result)
+                except Exception:
+                    self.control.cancel()
+                    self.q.put('Falha técnica: gravação da fila de consultas. Confira o destino e o espaço livre.')
+                    raise
                 return result
             try:pending=execute(cfg,companies,self.control,self.q.put,query)
             except Exception:
@@ -1945,11 +1965,81 @@ class Window(QMainWindow):
         self.batch_progress.setValue(done)
         for i in range(6):
             item=self.batch_table.item(row,i); item.setToolTip(item.text())
+    def _batch_row_values(self,cnpj,company,status,notes,imported,normal):
+        return [cnpj, company or 'Razão social indisponível', status,
+                '—' if notes is None else str(notes),
+                '—' if imported is None else str(imported),
+                '—' if normal is None else money(normal)]
+    def _fill_batch_row(self,cnpj,vals,done=None):
+        row=self.batch_indices.get(cnpj)
+        if row is None:
+            row=self.batch_table.rowCount()
+            self.batch_table.insertRow(row)
+            self.batch_indices[cnpj]=row
+        for i,val in enumerate(vals):
+            item=QTableWidgetItem(val)
+            if i>=3:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
+            self.batch_table.setItem(row,i,item)
+        if done is not None:self.batch_progress.setValue(done)
+        for i in range(6):
+            item=self.batch_table.item(row,i); item.setToolTip(item.text())
+    def restore_batch_grid(self):
+        if self.busy or not hasattr(self,'batch_table'):return
+        try:data=invoices.read(self.base)
+        except Exception:return
+        if not data:return
+        period=f"{data['month']}/{data['year']}"
+        results=data.get('results') or {}
+        stats={}
+        db=None
+        try:
+            db=journal.connect()
+            for key,name,normal,issued in db.execute('SELECT key,name,normal,issued FROM stats_nfse'):
+                stats[key]=dict(name=name,normal=normal,issued=issued)
+        except Exception:
+            stats={}
+        finally:
+            if db is not None:db.close()
+        if not getattr(self,'batch_run_label',None):
+            op='Consultar e baixar XML' if data['format']=='XML' else 'Somente consultar NFS-e'
+            self.batch_run_label=f"{data['month']}/{data['year']} — {op}"
+        done=set(data['done'])
+        for cnpj in data['companies']:
+            rec=results.get(cnpj)
+            if rec:
+                status=rec['status']
+                if cnpj not in done and 'Sem notas' in status:
+                    status='Falha — diagnóstico'
+                notes=rec.get('notes'); imported=rec.get('imported')
+                normal=rec.get('normal')
+                try:normal=Decimal(str(normal)) if normal is not None else None
+                except Exception:normal=None
+                if status.startswith(('Falha','Erro','Cancelada')) or not rec.get('complete'):
+                    if notes is None:notes=imported=normal=None
+                self._fill_batch_row(cnpj,self._batch_row_values(cnpj,rec.get('company') or '',status,notes,imported,normal))
+                continue
+            snap=stats.get(cnpj+'|'+period)
+            if cnpj in done and snap is not None:
+                issued=int(snap['issued'] or 0)
+                status='Sem notas localizadas' if issued==0 else 'Consulta concluída'
+                try:normal=Decimal(str(snap['normal']))
+                except Exception:normal=Decimal(0)
+                self._fill_batch_row(cnpj,self._batch_row_values(cnpj,snap.get('name') or '',status,issued,0,normal))
+            elif cnpj in done:
+                self._fill_batch_row(cnpj,self._batch_row_values(cnpj,'','Consulta concluída',None,None,None))
+            else:
+                self._fill_batch_row(cnpj,self._batch_row_values(cnpj,'','Pendente',None,None,None))
+        self.batch_progress.setRange(0,max(1,len(data['companies'])))
+        self.batch_progress.setValue(len(done))
     def batch_done(self,pending):
         self.failed=pending
+        self.busy=False; self.control=None
         self.refresh_queries()
+        self.restore_batch_grid()
         for w in (self.batch_month,self.batch_year,self.batch_operation,self.batch_input):w.setEnabled(True)
-        self.busy=False; self.control=None; self.go.setEnabled(True); self.batch_go.setEnabled(True); self.retry.setEnabled(bool(pending)); self.pause.setEnabled(False); self.stop.setEnabled(False); self.batch_status.setText(f'Lote encerrado — {self.batch_run_label} — {len(pending)} pendência(s)')
+        self.go.setEnabled(True); self.batch_go.setEnabled(True); self.retry.setEnabled(bool(pending)); self.pause.setEnabled(False); self.stop.setEnabled(False)
+        label=getattr(self,'batch_run_label',None) or 'lote'
+        self.batch_status.setText(f'Lote encerrado — {label} — {len(pending)} pendência(s)')
     def toggle_pause(self):
         if self.control:
             paused=self.control.toggle(); self.pause.setText('Continuar' if paused else 'Pausar'); self.batch_status.setText('Pausa solicitada' if paused else 'Processando…')
