@@ -18,14 +18,17 @@ import registry
 MONITOR='monitor.sqlite3'
 ASSISTED='pgdas_assisted.sqlite3'
 SAT='sat.sqlite'
+REINF='reinf.sqlite'
 LEDGER='bloqueios.json'
 PREFS={'configuracoes.json':('out','env','cnpj'),'aparencia.json':('theme','size','channel','density')}
 LABELS={'empresas.json':'Cadastro de empresas', 'configuracoes.json':'Pasta, ambiente e CNPJ',
         'aparencia.json':'Aparência', invoice_queue.FILE:'Fila de consultas NFS-e',
         MONITOR:'Histórico, estatísticas e fila PGDAS-D', SAT:'Cache SAT',
-        ASSISTED:'Histórico de declarações assistidas',LEDGER:'Bloqueios de envio'}
+        ASSISTED:'Histórico de declarações assistidas', REINF:'Registro EFD-Reinf',
+        LEDGER:'Bloqueios de envio'}
 TABLES={MONITOR:('events','documents','annotations','audit','stats_das','stats_xml','stats_nfse'),
-        ASSISTED:('assisted',),SAT:('docs','doc_index','state')}
+        ASSISTED:('assisted',),SAT:('docs','doc_index','state'),
+        REINF:('attempts','event_results','leases')}
 LOCK=re.compile(r'envio-[0-9]{14}-(?:0[1-9]|1[0-2])-[0-9]{4}(?:-historico-[a-f0-9]{32})?\.json')
 MANIFEST='manifesto.json'
 
@@ -91,7 +94,14 @@ def verify(path):
                     raise ValueError('Cópia contém arquivos auxiliares do banco')
             with closing(source_db(file)) as db:
                 tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                if (not set(TABLES[name])<=tables or db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]
+                required=set(TABLES[name])
+                # Old copies predate the Reinf registry tables; restore still has to accept them.
+                if name==REINF:
+                    if tables and not tables<=required|{'sqlite_sequence'}:
+                        raise ValueError('Banco de dados inválido')
+                elif not required<=tables:
+                    raise ValueError('Banco de dados inválido')
+                if (db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]
                     or db.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view')").fetchone()):
                     raise ValueError('Banco de dados inválido')
         elif name=='empresas.json':registry.load(file)
@@ -223,7 +233,13 @@ def merge_db(base,path,name):
     from sat_storage import sat_database
     target=location(base,name)
     if name==ASSISTED:History(target)
-    context=sat_database(base) if name==SAT else closing(sqlite3.connect(target,timeout=5))
+    if name==SAT:
+        context=sat_database(base)
+    elif name==REINF:
+        from reinf_api.store import connect as reinf_connect
+        context=reinf_connect(base)
+    else:
+        context=closing(sqlite3.connect(target,timeout=5))
     with closing(source_db(path/name)) as src,context as db:
         if name==MONITOR:initialize(db)
         with db:
@@ -234,10 +250,13 @@ def merge_db(base,path,name):
             required=set(TABLES[name])
             for table in tables:
                 if not source_has_table(src,table):
-                    if table in required:raise ValueError('Banco de dados inválido')
+                    if table in required and name!=REINF:raise ValueError('Banco de dados inválido')
                     continue
                 suffix=' ON CONFLICT(cnpj,period) DO UPDATE SET transmitted=1 WHERE excluded.transmitted=1' if table=='assisted' else ''
                 merge_table(src,db,table,suffix)
+            if name==REINF:
+                from reinf_api.store import mark_uncertain_on_restore
+                mark_uncertain_on_restore(db)
             if name==MONITOR and source_has_table(src,'pending_lot'):
                 from lot_store import SCHEMA
                 db.execute(SCHEMA)

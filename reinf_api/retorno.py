@@ -1,0 +1,64 @@
+"""Parse asynchronous lote responses without logging fiscal XML."""
+from lxml import etree
+
+from reinf_api.schema import parse_xml, validate_lote_retorno
+
+NS = {'r': 'http://www.reinf.esocial.gov.br/schemas/retornoLoteEventosAssincrono/v1_00_00'}
+
+
+def _text(node, path):
+    found = node.find(path, NS)
+    return (found.text or '').strip() if found is not None and found.text else ''
+
+
+def parse_retorno(xml_bytes, validate=True):
+    if validate:
+        root = validate_lote_retorno(xml_bytes)
+    else:
+        root = parse_xml(xml_bytes)
+    lote = root.find('r:retornoLoteEventosAssincrono', NS)
+    if lote is None:
+        raise ValueError('Retorno de lote sem estrutura esperada')
+    status = lote.find('r:status', NS)
+    cd = int(_text(status, 'r:cdResposta') or '0')
+    desc = _text(status, 'r:descResposta')
+    protocolo = _text(lote, 'r:dadosRecepcaoLote/r:protocoloEnvio')
+    eventos = []
+    for evento in lote.findall('r:retornoEventos/r:evento', NS):
+        inner = evento.find('r:retornoEvento', NS)
+        receipt = ''
+        error = ''
+        event_status = 'processing'
+        if inner is not None and len(inner):
+            payload = inner[0]
+            receipt = _find_local(payload, 'nrRecibo')
+            cd_evt = _find_local(payload, 'cdRetorno') or _find_local(payload, 'cdResposta')
+            desc_evt = _find_local(payload, 'descRetorno') or _find_local(payload, 'descResposta')
+            if receipt:
+                event_status = 'accepted'
+            elif cd_evt and cd_evt not in ('0', '1', '2'):
+                event_status = 'rejected'
+                error = desc_evt or ('ocorrencia ' + cd_evt)
+            elif cd in (3, 7, 8, 9):
+                event_status = 'rejected'
+                error = desc_evt or desc
+        eventos.append({
+            'id': evento.get('Id'),
+            'receipt': receipt,
+            'status': event_status,
+            'error': error,
+            'duplicate': evento.get('evtDupl') == 'true',
+        })
+    return {
+        'cd': cd,
+        'desc': desc,
+        'protocolo': protocolo,
+        'eventos': eventos,
+    }
+
+
+def _find_local(node, name):
+    for child in node.iter():
+        if isinstance(child.tag, str) and etree.QName(child).localname == name and child.text:
+            return child.text.strip()
+    return ''

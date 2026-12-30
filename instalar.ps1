@@ -56,7 +56,7 @@ try {
     Set-Location $source
     $dist = Join-Path $install 'dist'
     $work = Join-Path $install 'build'
-    Run $vp @('-m','PyInstaller','--distpath',$dist,'--workpath',$work,'--specpath',$install,'--add-data',((Join-Path $source 'ccp.ico')+';.'),'--noconfirm','--clean','--windowed','--hidden-import','keyring.backends.Windows','--onedir','--name','CCP-NFSe','--icon',(Join-Path $source 'ccp.ico'),(Join-Path $source 'app.py'))
+    Run $vp @('-m','PyInstaller','--distpath',$dist,'--workpath',$work,'--specpath',$install,'--add-data',((Join-Path $source 'ccp.ico')+';.'),'--add-data',((Join-Path $source 'schemas\reinf')+';schemas/reinf'),'--noconfirm','--clean','--windowed','--hidden-import','keyring.backends.Windows','--hidden-import','reinf_api','--hidden-import','lxml','--hidden-import','signxml','--onedir','--name','CCP-NFSe','--icon',(Join-Path $source 'ccp.ico'),(Join-Path $source 'app.py'))
     $exe = Join-Path $install 'dist\CCP-NFSe\CCP-NFSe.exe'
     if (-not (Test-Path $exe)) { throw 'Executavel nao encontrado.' }
     $target = Join-Path (Split-Path $exe) 'bridge'

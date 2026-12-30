@@ -12,6 +12,7 @@
 - SQLite (cache de empresas, histórico, estados)
 - keyring (credenciais)
 - requests / requests-pkcs12 (APIs e certificado A1)
+- lxml / signxml (XSD oficial e XMLDSig da EFD-Reinf)
 - defusedxml (parsing seguro)
 - PyInstaller + Inno Setup (empacotamento e instalador)
 - Chrome Extension (Manifest V3) + native host Python
@@ -32,6 +33,7 @@
 | `das_*.py` | Conferência DAS / Simples Nacional; `das_sat.py` cruza o cache SAT-SC no Anexo I |
 | `pgdas_*.py` | Assistência e documentos PGDAS-D |
 | `pgdas_timer.py` | Cronômetro da transmissão PGDAS-D com relógio monotônico |
+| `reinf_api/` | Cliente REST da EFD-Reinf: R-2099, lote assíncrono, XMLDSig, XSD e registro SQLite |
 | `bridge_*.py` | Comunicação e controle do Bridge |
 | `report.py` | Relatórios e flags de conclusão |
 | `safety.py` | Validações e sanitização |
@@ -50,7 +52,8 @@
 3. Processamento de documentos de entrada/saída e identificação de canceladas/substituídas/retenções.
 4. Conferência tributária e apuração: NFS-e no Anexo III e cache SAT-SC no Anexo I.
 5. Comunicação com Bridge para preenchimento/transmissão assistida no e-CAC / PGDAS-D. O cronômetro da aba PGDAS-D inicia no envio e só para depois da gravação confirmada do último PDF da última empresa, ou no encerramento do fluxo.
-6. Atualização automática via releases do repositório de distribuição.
+6. Envio de R-2099 sem movimento e consulta de lote EFD-Reinf pela API REST, em Produção Restrita por padrão, com registro em `reinf.sqlite`.
+7. Atualização automática via releases do repositório de distribuição.
 
 ## Decisões relevantes
 
@@ -60,3 +63,4 @@
 - Segurança: sem credenciais no código, parsing seguro de XML, validação de URLs de update.
 - Validade do A1: leitura PKCS12 em memória, sem persistir metadados do certificado.
 - Configurações: debounce na digitação do caminho/senha do A1 e cache em memória da validade, invalidado por caminho, stat do arquivo, senha ou remoção de credenciais.
+- EFD-Reinf: um único motor em `reinf_api`, sem porta HTTP local; Produção bloqueada salvo `allow_production`; tentativa gravada antes do POST; queda no POST consulta e não reenvia.
