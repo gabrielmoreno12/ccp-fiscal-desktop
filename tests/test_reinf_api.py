@@ -18,14 +18,19 @@ from cryptography.hazmat.primitives.serialization.pkcs12 import serialize_key_an
 from cryptography.x509.oid import NameOID
 
 import fiscal_backup as backup
-from reinf_api.engine import ProductionBlocked, ReinfError, recover_pending, send_lote, send_r2099_sem_movimento
+from reinf_api.engine import (
+    ProductionBlocked, ReinfError, recover_pending, resolve_environment, send_lote, send_r2099_sem_movimento,
+)
 from reinf_api.events import build_r2099_sem_movimento, build_r4010, wrap_lote
 from reinf_api.identity import normalize_inscricao
-from reinf_api.schema import validate_event, validate_lote_envio
+from reinf_api.schema import SchemaError, validate_event, validate_lote_envio
 from reinf_api.sign import load_a1, sign_event, verify_event
-from reinf_api.simulator import LocalSimulator
+from reinf_api.simulator import LocalSimulator, _retorno
+from reinf_api.transport import HttpResult, RequestsTransport, UncertainPost
 from reinf_api import store
 from reinf_api.timeutil import sao_paulo_tz
+import requests
+from unittest.mock import Mock
 
 PASSWORD = 'test-password'
 CNPJ_NUM = '00000000000191'
@@ -284,6 +289,78 @@ class ReinfApiTests(unittest.TestCase):
         # NTFS clock skew: two stamps a few seconds apart remain ordered by ISO text.
         later = (parsed + timedelta(seconds=2)).isoformat(timespec='seconds')
         self.assertLessEqual(stamp, later)
+
+    def test_transport_converts_request_exception_on_post_and_get(self):
+        transport = RequestsTransport.__new__(RequestsTransport)
+        transport.env = 'restrita'
+        transport.host = 'https://pre-reinf.receita.economia.gov.br'
+        transport.timeout = (1, 1)
+        transport.log = None
+        transport.session = Mock()
+        transport.session.post.side_effect = requests.exceptions.SSLError('ssl')
+        transport.session.get.side_effect = requests.exceptions.Timeout('timeout')
+        with self.assertRaises(UncertainPost):
+            transport.post_lote(b'<lote/>')
+        with self.assertRaises(UncertainPost):
+            transport.get_lote('2.202612.1')
+
+    def test_network_failure_on_one_pending_does_not_block_others(self):
+        first, *_ = store.insert_attempt(CNPJ_NUM[:8], '2026-10', 'ID-A', 'R-2099', b'lote-a', 'restrita', base=self.base)
+        second, *_ = store.insert_attempt(CNPJ_NUM[:8], '2026-12', 'ID-B', 'R-2099', b'lote-b', 'restrita', base=self.base)
+        store.update_attempt(first, status='processing', protocol='P-A', base=self.base)
+        store.update_attempt(second, status='processing', protocol='P-B', base=self.base)
+
+        class BoomThenOk(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                if protocolo == 'P-A':
+                    raise requests.exceptions.SSLError('ssl boom')
+                eventos = [{'id': 'ID-B', 'xml': (
+                    '<Reinf><retornoEvento><ideStatus><cdRetorno>0</cdRetorno>'
+                    '<descRetorno>Sucesso</descRetorno></ideStatus>'
+                    '<infoRecEv><nrRecibo>1.2.RECIBO</nrRecibo><idEv>ID-B</idEv></infoRecEv>'
+                    '</retornoEvento></Reinf>')}]
+                return HttpResult(200, _retorno(2, 'Lote processado', protocolo, eventos, nr_insc=CNPJ_NUM[:8]), {})
+
+        sim = BoomThenOk('success', nr_insc=CNPJ_NUM[:8])
+        recovered = recover_pending(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 0)
+        statuses = {row['protocol']: row['status'] for row in store.pending(self.base)}
+        self.assertEqual(store.attempts_for(CNPJ_NUM[:8], '2026-10', self.base)[-1]['status'], 'processing')
+        self.assertEqual(store.attempts_for(CNPJ_NUM[:8], '2026-12', self.base)[-1]['status'], 'accepted')
+        self.assertTrue(recovered)
+
+    def test_allow_production_only_boolean_true_unlocks(self):
+        for value in ('false', 'true', 1, '1'):
+            with self.assertRaises(ProductionBlocked):
+                resolve_environment({'reinf_env': 'producao', 'allow_production': value})
+        env, tp_amb = resolve_environment({'reinf_env': 'producao', 'allow_production': True})
+        self.assertEqual((env, tp_amb), ('producao', 1))
+
+    def test_wrap_lote_rejects_dtd_and_external_entities(self):
+        payload = (
+            b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+            b'<Reinf>&xxe;</Reinf>'
+        )
+        with self.assertRaises(SchemaError):
+            wrap_lote(1, CNPJ_NUM[:8], [{'id': 'ID' + '0' * 34, 'xml': payload}])
+
+    def test_consult_404_cd9_preserves_description_without_changing_status(self):
+        attempt, *_ = store.insert_attempt(
+            CNPJ_NUM[:8], COMP, 'ID-404', 'R-2099', b'lote', 'restrita', base=self.base)
+        store.update_attempt(attempt, status='processing', protocol='MISSING', base=self.base)
+
+        class NotFound(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                return HttpResult(404, _retorno(9, 'Lote nao encontrado XYZ', nr_insc=CNPJ_NUM[:8]), {})
+
+        sim = NotFound()
+        recover_pending(self.cfg(sim), log=self.log, base=self.base)
+        row = store.latest_attempt(CNPJ_NUM[:8], COMP, self.base)
+        self.assertEqual(row['status'], 'processing')
+        self.assertEqual(row['error'], 'Lote nao encontrado XYZ')
+        self.assertEqual(sim.posts, 0)
 
 
 if __name__ == '__main__':

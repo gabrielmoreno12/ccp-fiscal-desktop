@@ -35,6 +35,9 @@ def parse_xml(data):
     raw = data if isinstance(data, (bytes, bytearray)) else str(data).encode('utf-8')
     if len(raw) > 54 * 1024 * 1024:
         raise SchemaError('XML excede o limite de 54 MB do lote')
+    head = raw[:4096].upper()
+    if b'<!DOCTYPE' in head or b'<!ENTITY' in head:
+        raise SchemaError('XML com DTD ou entidade externa recusado')
     return etree.fromstring(raw, PARSER)
 
 

@@ -2,7 +2,7 @@
 from lxml import etree
 
 from reinf_api.identity import classify_inscricao, competencia_ok, contribuinte_nr_insc, event_id
-from reinf_api.schema import EVENT_NS
+from reinf_api.schema import EVENT_NS, parse_xml
 
 FUTURE_EVENTS = ('R-4010', 'R-4020')
 VER_PROC = 'CCPFiscal'
@@ -76,6 +76,6 @@ def wrap_lote(tp_insc, nr_insc, events):
     bucket = etree.SubElement(envio, '{%s}eventos' % ns)
     for item in events:
         node = etree.SubElement(bucket, '{%s}evento' % ns, Id=item['id'])
-        inner = etree.fromstring(item['xml'])
+        inner = parse_xml(item['xml'])
         node.append(inner)
     return etree.tostring(root, xml_declaration=True, encoding='UTF-8')

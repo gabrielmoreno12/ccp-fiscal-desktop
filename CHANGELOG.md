@@ -1,6 +1,7 @@
 # Unreleased
 
 - FEAT-006: envio do R-2099 sem movimento e consulta de lote da EFD-Reinf pela API REST oficial, com XMLDSig, validação XSD (CNPJ alfanumérico), mTLS do A1, registro SQLite transacional e recuperação por consulta após queda no POST. Produção permanece bloqueada por padrão. Sem UI e sem chamada real à Receita nesta entrega.
+- FEAT-006 (auditoria): falhas de rede no POST/GET viram estado incerto sem abortar as demais pendências; Produção só abre com `allow_production is True`; `wrap_lote` usa o parser XML endurecido; consulta 404/`cd=9` preserva a descrição no campo `error` sem mudar o status.
 
 # v0.99-beta.8
 

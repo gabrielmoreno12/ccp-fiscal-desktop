@@ -7,7 +7,10 @@ from reinf_api.retorno import parse_retorno
 from reinf_api.schema import validate_event, validate_lote_envio
 from reinf_api.sign import load_a1, sign_event, verify_event
 from reinf_api import store
+from requests.exceptions import RequestException
 from reinf_api.transport import RequestsTransport, UncertainPost
+
+NETWORK_ERRORS = (UncertainPost, RequestException)
 
 DEFAULT_ENV = 'restrita'
 POLL_LIMIT = 8
@@ -31,7 +34,7 @@ def resolve_environment(cfg):
     env = aliases.get(raw)
     if env is None:
         raise ReinfError('Ambiente Reinf inválido')
-    if env == 'producao' and not (cfg or {}).get('allow_production'):
+    if env == 'producao' and (cfg or {}).get('allow_production') is not True:
         raise ProductionBlocked('Produção bloqueada; habilite allow_production de forma explícita')
     return env, (1 if env == 'producao' else 2)
 
@@ -77,6 +80,19 @@ def _lote_status(parsed):
 
 
 def _apply_consulta(attempt_id, parsed, base):
+    current = None
+    with store.connect(base) as db:
+        row = db.execute('SELECT status FROM attempts WHERE id=?', (attempt_id,)).fetchone()
+        current = row['status'] if row else None
+    if parsed.get('cd') == 9:
+        store.update_attempt(
+            attempt_id,
+            status=current or 'processing',
+            protocol=parsed.get('protocolo') or None,
+            error=parsed.get('desc') or None,
+            base=base,
+        )
+        return current or 'processing'
     status = _lote_status(parsed)
     receipts = [item['receipt'] for item in parsed['eventos'] if item['receipt']]
     errors = [item['error'] for item in parsed['eventos'] if item['error']]
@@ -150,7 +166,7 @@ def recover_pending(cfg, log=None, base=None):
                 continue
             try:
                 parsed = _poll(transport, attempt['protocol'], control, log)
-            except UncertainPost:
+            except NETWORK_ERRORS:
                 parsed = None
             if parsed is None:
                 store.update_attempt(attempt['id'], status='processing',
@@ -232,7 +248,7 @@ def send_lote(events, cfg, log=None, base=None):
         store.update_attempt(attempt_id, status='processing', protocol=protocolo, base=base)
         try:
             consulta = _poll(transport, protocolo, control, log)
-        except UncertainPost:
+        except NETWORK_ERRORS:
             store.update_attempt(attempt_id, status='processing', protocol=protocolo,
                                  error='queda na consulta; retomar por GET', base=base)
             raise ReinfError('Consulta interrompida; retome pela consulta do protocolo')

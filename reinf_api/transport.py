@@ -54,16 +54,19 @@ class RequestsTransport:
                 timeout=self.timeout,
                 allow_redirects=False,
             )
-        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+        except requests.exceptions.RequestException as exc:
             raise UncertainPost('Queda após iniciar o POST do lote') from exc
         return HttpResult(response.status_code, response.content or b'', dict(response.headers))
 
     def get_lote(self, protocolo):
         emit(self.log, 'GET consulta lote Reinf ambiente=' + self.env)
-        response = self.session.get(
-            self.host + GET_PATH.format(protocolo=protocolo),
-            headers={'Accept': 'application/xml'},
-            timeout=self.timeout,
-            allow_redirects=False,
-        )
+        try:
+            response = self.session.get(
+                self.host + GET_PATH.format(protocolo=protocolo),
+                headers={'Accept': 'application/xml'},
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
+        except requests.exceptions.RequestException as exc:
+            raise UncertainPost('Queda na consulta do lote') from exc
         return HttpResult(response.status_code, response.content or b'', dict(response.headers))
