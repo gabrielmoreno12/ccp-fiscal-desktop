@@ -345,6 +345,56 @@ class Lote01Tests(unittest.TestCase):
         self.assertEqual(after_stats[key_b]['normal'], Decimal('100'))
         self.assertEqual(len(after_stats), 2, f'stats duplicados ou incompletos: {after_stats}')
 
+    def test_old_queue_http_500_shows_dash_not_zero(self):
+        """Fila antiga sem results: HTTP 500 não pode parecer Sem notas com 0 / R$ 0,00."""
+        plan = invoices.plan(
+            dict(month=f'{MONTH:02d}', year=str(YEAR), env='Produção', format='CONSULTA', out='', folders={}),
+            [A, B, C], 'CCP')
+        invoices.save(self.base, plan)
+        self.assertNotIn('results', invoices.read(self.base))
+
+        window = self._open()
+        self.assertEqual(window.batch_table.rowCount(), 3)
+
+        def http_500(url, params=None, timeout=None, allow_redirects=False):
+            cnpj = (params or {}).get('cnpjConsulta')
+            if cnpj == C:
+                return _Resp(500, {'Erros': [{'Codigo': 'E9999', 'Descricao': 'falha sintetica'}],
+                                   'Alertas': [], 'LoteDFe': []})
+            return self._session_get(url, params, timeout, allow_redirects)
+
+        from batch import Control
+        from PySide6.QtWidgets import QMessageBox
+        with patch('requests.Session.get', side_effect=http_500), \
+             patch('company.resolve', side_effect=lambda cnpj, env, historical, log, checkpoint=lambda: None: NAMES.get(cnpj, historical or '')), \
+             patch.object(Control, 'wait', lambda self, seconds: self.checkpoint()), \
+             patch('PySide6.QtWidgets.QMessageBox.warning') as warning, \
+             patch('PySide6.QtWidgets.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
+            window.start_batch(True)
+            self._wait_idle(window)
+            if warning.called:
+                self.fail('lote recusado: ' + str(warning.call_args))
+
+        visible = self._visible_rows(window)
+        grouped = self._rows_by_cnpj(window)
+        self.assertEqual(len(grouped.get(C, [])), 1, f'C deveria ter 1 linha visível, grade={visible}')
+        row_c = grouped[C][0]
+        self.assertIn('Parcial', row_c[2], f'situação C={row_c[2]!r}')
+        self.assertNotIn('Sem notas', row_c[2])
+        self.assertEqual(row_c[3], '—', f'HTTP 500 não pode mostrar quantidade zero: {row_c!r}')
+        self.assertEqual(row_c[5], '—', f'HTTP 500 não pode mostrar valor zero: {row_c!r}')
+        self.assertEqual(grouped[A][0][3], '0')
+        self.assertEqual(self._parse_money(grouped[A][0][5]), Decimal('0'))
+        total, status_text = self._lote_total(window)
+        self.assertEqual(total, Decimal('100.00'), f'total conclusivo={total} status={status_text!r}')
+        visible_total = getattr(window, 'batch_total', None)
+        self.assertIsNotNone(visible_total, 'total visível do lote ausente')
+        self.assertIn('100,00', visible_total.text())
+        self.assertIn('conclusivo', visible_total.text().casefold())
+        queue = self._queue()
+        self.assertEqual(queue['results'][C]['complete'], False)
+        self.assertEqual(queue['results'][C]['notes'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

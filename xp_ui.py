@@ -273,6 +273,9 @@ class BatchPanel:
         info.setContentsMargins(0,0,0,0)
         w.batch_status.setWordWrap(True)
         info.addWidget(w.batch_status,1)
+        if hasattr(w,'batch_total'):
+            w.batch_total.setWordWrap(True)
+            info.addWidget(w.batch_total,1)
         self.progress = QLabel()
         info.addWidget(self.progress)
         w.batch_progress.valueChanged.connect(lambda _:self.update_progress(w.batch_progress))

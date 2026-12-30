@@ -348,6 +348,9 @@ class Window(QMainWindow):
         self.pause=QPushButton('Pausar'); self.pause.setEnabled(False); self.pause.clicked.connect(self.toggle_pause); buttons.addWidget(self.pause)
         self.stop=QPushButton('Cancelar'); self.stop.setEnabled(False); self.stop.clicked.connect(self.cancel_batch); buttons.addWidget(self.stop)
         self.batch_progress=xp_ui.Progress(); self.batch_status=QLabel('Aguardando')
+        self.batch_total=QLabel('Total conclusivo: —')
+        self.batch_total.setWordWrap(True)
+        self.batch_total.setToolTip('Soma apenas empresas com consulta conclusiva. Parcial, erro, pendente e resumo incompleto não entram como zero.')
         self.batch_indices={}
         saved_bar=QHBoxLayout()
         self.saved_batch=QLabel()
@@ -1902,6 +1905,7 @@ class Window(QMainWindow):
                 self.batch_indices.clear()
                 self.batch_results.clear()
                 self.batch_table.setRowCount(0)
+                self.refresh_batch_total()
         except Exception as exc:
             QMessageBox.warning(self,'Consulta em lote',str(exc) if type(exc) is ValueError else 'Confira a fila, as pastas e o cadastro das empresas.')
             return
@@ -1957,7 +1961,11 @@ class Window(QMainWindow):
             self.batch_indices[cnpj]=row
         if result:self.batch_results[cnpj]=result
         else:self.batch_results.pop(cnpj,None)
-        vals=[cnpj,(result['company'] or 'Razão social indisponível') if result else 'Aguardando identificação',status,str(len(result['rows'])) if result else '—',str(result['imported']) if result else '—',money(result['totals']['NORMAL']) if result else '—']
+        conclusive=bool(result and result.get('complete') is True)
+        vals=[cnpj,(result['company'] or 'Razão social indisponível') if result else 'Aguardando identificação',status,
+              str(len(result['rows'])) if conclusive else '—',
+              str(result['imported']) if conclusive else '—',
+              money(result['totals']['NORMAL']) if conclusive else '—']
         for i,val in enumerate(vals):
             item=QTableWidgetItem(val)
             if i>=3:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
@@ -1965,6 +1973,7 @@ class Window(QMainWindow):
         self.batch_progress.setValue(done)
         for i in range(6):
             item=self.batch_table.item(row,i); item.setToolTip(item.text())
+        self.refresh_batch_total()
     def _batch_row_values(self,cnpj,company,status,notes,imported,normal):
         return [cnpj, company or 'Razão social indisponível', status,
                 '—' if notes is None else str(notes),
@@ -1983,6 +1992,28 @@ class Window(QMainWindow):
         if done is not None:self.batch_progress.setValue(done)
         for i in range(6):
             item=self.batch_table.item(row,i); item.setToolTip(item.text())
+        self.refresh_batch_total()
+    def refresh_batch_total(self):
+        """Visible lote total uses only conclusive company rows; incomplete amounts stay out."""
+        if not hasattr(self,'batch_total') or not hasattr(self,'batch_table'):return
+        total=Decimal(0); conclusive=0; excluded=0
+        for row in range(self.batch_table.rowCount()):
+            status=self.batch_table.item(row,2).text() if self.batch_table.item(row,2) else ''
+            raw=self.batch_table.item(row,5).text() if self.batch_table.item(row,5) else ''
+            amount=None
+            if raw not in ('','—','-'):
+                try:amount=Decimal(raw.replace('R$','').strip().replace('.','').replace(',','.'))
+                except Exception:amount=None
+            if amount is not None and status in ('Sem notas localizadas','Consulta concluída','Concluída — notas a conferir'):
+                total+=amount; conclusive+=1
+            else:
+                excluded+=1
+        if not self.batch_table.rowCount():
+            text='Total conclusivo: —'
+        else:
+            text=f'Total conclusivo: {money(total)} · {conclusive} conclusiva(s)'
+            if excluded:text+=f' · {excluded} parcial/erro/pendente fora da soma'
+        if self.batch_total.text()!=text:self.batch_total.setText(text)
     def restore_batch_grid(self):
         if self.busy or not hasattr(self,'batch_table'):return
         try:data=invoices.read(self.base)
@@ -2014,8 +2045,8 @@ class Window(QMainWindow):
                 normal=rec.get('normal')
                 try:normal=Decimal(str(normal)) if normal is not None else None
                 except Exception:normal=None
-                if status.startswith(('Falha','Erro','Cancelada')) or not rec.get('complete'):
-                    if notes is None:notes=imported=normal=None
+                if status.startswith(('Falha','Erro','Cancelada','Pendente','Parcial')) or rec.get('complete') is not True:
+                    notes=imported=normal=None
                 self._fill_batch_row(cnpj,self._batch_row_values(cnpj,rec.get('company') or '',status,notes,imported,normal))
                 continue
             snap=stats.get(cnpj+'|'+period)
@@ -2031,6 +2062,7 @@ class Window(QMainWindow):
                 self._fill_batch_row(cnpj,self._batch_row_values(cnpj,'','Pendente',None,None,None))
         self.batch_progress.setRange(0,max(1,len(data['companies'])))
         self.batch_progress.setValue(len(done))
+        self.refresh_batch_total()
     def batch_done(self,pending):
         self.failed=pending
         self.busy=False; self.control=None
