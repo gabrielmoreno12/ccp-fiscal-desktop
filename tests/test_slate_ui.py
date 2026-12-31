@@ -15,7 +15,8 @@ class SlateTest(unittest.TestCase):
             with patch.object(Window,'check_updates'), \
                  patch.object(QMessageBox,'information',return_value=QMessageBox.StandardButton.Ok), \
                  patch.object(QMessageBox,'question',return_value=QMessageBox.StandardButton.Yes), \
-                 patch.object(QMessageBox,'warning',return_value=QMessageBox.StandardButton.Ok):
+                 patch.object(QMessageBox,'warning',return_value=QMessageBox.StandardButton.Ok), \
+                 patch('backup_ui.confirm_close',return_value='wait'):
                 window=Window()
                 try:
                     window.show()

@@ -138,52 +138,88 @@ class CloseBackupTests(unittest.TestCase):
         self.window.deleteLater()
         self.qt.processEvents()
 
-    def test_close_waits_for_running_backup_and_warns_if_unfinished(self):
+    def _arm_thread(self, target):
+        thread = threading.Thread(target=target, daemon=False)
+        self.window.backup_running = True
+        self.window.backup_thread = thread
+        self.window.backup_cancel = threading.Event()
+        thread.start()
+        return thread
+
+    def test_close_offers_cancel_on_first_notice(self):
         from PySide6.QtWidgets import QMessageBox
         started = threading.Event()
         release = threading.Event()
+        notices = []
 
         def slow():
             started.set()
             release.wait(5)
 
-        thread = threading.Thread(target=slow, daemon=False)
-        self.window.backup_running = True
-        self.window.backup_thread = thread
-        self.window.backup_cancel = threading.Event()
-        thread.start()
+        thread = self._arm_thread(slow)
         self.assertTrue(started.wait(1))
 
-        notices = []
-
-        def information(*args, **kwargs):
-            notices.append(('information', args[1] if len(args) > 1 else kwargs.get('title')))
-            return QMessageBox.StandardButton.Ok
-
-        def question(*args, **kwargs):
-            notices.append(('question', args[1] if len(args) > 1 else kwargs.get('title')))
-            return QMessageBox.StandardButton.Yes
+        def confirm(parent):
+            notices.append('confirm')
+            return 'cancel'
 
         def warning(*args, **kwargs):
-            notices.append(('warning', args[1] if len(args) > 1 else kwargs.get('title'),
-                            args[2] if len(args) > 2 else kwargs.get('text', '')))
+            notices.append(args[2] if len(args) > 2 else kwargs.get('text', ''))
             return QMessageBox.StandardButton.Ok
 
-        with patch.object(QMessageBox, 'information', side_effect=information), \
-             patch.object(QMessageBox, 'question', side_effect=question), \
+        with patch('backup_ui.confirm_close', side_effect=confirm), \
              patch.object(QMessageBox, 'warning', side_effect=warning), \
-             patch('backup_ui.CLOSE_WAIT', 0.2), \
+             patch('backup_ui.CLOSE_WAIT', 5.0), \
              patch('backup_ui.CANCEL_WAIT', 0.2):
             closed = self.window.close()
-        self.assertTrue(any(kind == 'information' and title == 'Backup em andamento' for kind, title, *_ in notices))
+        self.assertEqual(notices[0], 'confirm')
         self.assertTrue(self.window.backup_cancel.is_set())
-        self.assertTrue(any(kind == 'warning' for kind, *_ in notices))
-        warning_text = ' '.join(str(part) for item in notices if item[0] == 'warning' for part in item)
-        self.assertIn('não foi concluído', warning_text)
-        self.assertIn('parcial', warning_text)
         self.assertTrue(closed)
         release.set()
         thread.join(2)
+
+    def test_close_honest_message_when_thread_still_alive(self):
+        from PySide6.QtWidgets import QMessageBox
+        started = threading.Event()
+        release = threading.Event()
+        warnings = []
+
+        def slow():
+            started.set()
+            release.wait(5)
+
+        thread = self._arm_thread(slow)
+        self.assertTrue(started.wait(1))
+        with patch('backup_ui.confirm_close', return_value='cancel'), \
+             patch.object(QMessageBox, 'warning', side_effect=lambda *a, **k: warnings.append(a[2]) or QMessageBox.StandardButton.Ok), \
+             patch('backup_ui.CANCEL_WAIT', 0.2):
+            self.assertTrue(self.window.close())
+        self.assertTrue(thread.is_alive())
+        self.assertTrue(warnings)
+        self.assertIn('ainda está sendo interrompido', warnings[0])
+        self.assertIn('próxima inicialização', warnings[0])
+        self.assertNotIn('Nenhum arquivo parcial ficou', warnings[0])
+        release.set()
+        thread.join(2)
+
+    def test_close_claims_no_partial_only_after_join(self):
+        from PySide6.QtWidgets import QMessageBox
+        started = threading.Event()
+        warnings = []
+
+        def brief():
+            started.set()
+            self.window.backup_cancel.wait(2)
+
+        thread = self._arm_thread(brief)
+        self.assertTrue(started.wait(1))
+        with patch('backup_ui.confirm_close', return_value='cancel'), \
+             patch.object(QMessageBox, 'warning', side_effect=lambda *a, **k: warnings.append(a[2]) or QMessageBox.StandardButton.Ok), \
+             patch('backup_ui.CANCEL_WAIT', 2.0):
+            self.assertTrue(self.window.close())
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(warnings)
+        self.assertIn('Nenhum arquivo parcial ficou', warnings[0])
 
     def test_close_waits_until_backup_thread_finishes(self):
         from PySide6.QtWidgets import QMessageBox
@@ -193,13 +229,8 @@ class CloseBackupTests(unittest.TestCase):
             time.sleep(0.25)
             finished.set()
 
-        thread = threading.Thread(target=brief, daemon=False)
-        self.window.backup_running = True
-        self.window.backup_thread = thread
-        self.window.backup_cancel = threading.Event()
-        thread.start()
-        with patch.object(QMessageBox, 'information', return_value=QMessageBox.StandardButton.Ok), \
-             patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No), \
+        thread = self._arm_thread(brief)
+        with patch('backup_ui.confirm_close', return_value='wait'), \
              patch.object(QMessageBox, 'warning') as warning, \
              patch('backup_ui.CLOSE_WAIT', 2.0), \
              patch('backup_ui.CANCEL_WAIT', 0.2):
@@ -207,3 +238,80 @@ class CloseBackupTests(unittest.TestCase):
         self.assertTrue(finished.is_set())
         self.assertFalse(thread.is_alive())
         warning.assert_not_called()
+
+    def test_backup_thread_is_not_daemon_and_joinable(self):
+        import backup_ui
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow(*_args, **_kwargs):
+            started.set()
+            release.wait(3)
+
+        with patch('fiscal_backup.daily', side_effect=slow):
+            self.window.daily_timer.timeout.emit()
+            self.qt.processEvents()
+            self.assertTrue(started.wait(1))
+            thread = self.window.backup_thread
+            self.assertIsNotNone(thread)
+            self.assertFalse(thread.daemon)
+            self.assertTrue(thread.is_alive())
+            release.set()
+            thread.join(2)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(backup_ui.join_backup(self.window, 0.1))
+
+
+class BackupOrphanAndFsyncTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict(os.environ, LOCALAPPDATA=temp.name, QT_QPA_PLATFORM='offscreen')
+        env.start()
+        self.addCleanup(env.stop)
+        self.base = bridge_control.root().parent
+        bridge_monitor.event('sample')
+        self.root = backup.folder(self.base)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def test_cleanup_removes_old_temps_and_keeps_final_and_recent(self):
+        final = backup.snapshot(self.base)
+        old = self.root / '.diario-20260101-120000-aaaaaaaa.tmp'
+        recent = self.root / '.manual-20261231-120000-bbbbbbbb.tmp'
+        legacy = self.root / '.criando-abcdef'
+        other = self.root / '.diario-bad.tmp'
+        for path in (old, recent, legacy, other):
+            path.mkdir()
+        stale = time.time() - 7200
+        os.utime(old, (stale, stale))
+        os.utime(legacy, (stale, stale))
+        removed = backup.cleanup_orphans(self.base)
+        self.assertCountEqual(removed, [old.name, legacy.name])
+        self.assertFalse(old.exists())
+        self.assertFalse(legacy.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(final.exists())
+        self.assertIn(backup.LEDGER, backup.verify(final))
+
+    def test_fsync_uses_writable_handle_and_logs_failure(self):
+        modes = []
+        original = Path.open
+
+        def tracking_open(path, mode='r', *args, **kwargs):
+            modes.append(mode)
+            return original(path, mode, *args, **kwargs)
+
+        with patch.object(Path, 'open', tracking_open):
+            backup.snapshot(self.base)
+        self.assertIn('r+b', modes)
+
+        with patch('fiscal_backup.os.fsync', side_effect=OSError('sync failed')):
+            with self.assertLogs('ccp.fiscal_backup', level='WARNING') as captured:
+                with self.assertRaises(OSError):
+                    backup.snapshot(self.base)
+        self.assertTrue(any('Falha ao sincronizar arquivo de backup' in line for line in captured.output))
+        leftovers = [p for p in self.root.iterdir() if p.name.startswith('.')]
+        finals = [p for p in self.root.iterdir() if not p.name.startswith('.') and (p / backup.MANIFEST).is_file()]
+        self.assertEqual(leftovers, [])
+        self.assertEqual(len(finals), 1)

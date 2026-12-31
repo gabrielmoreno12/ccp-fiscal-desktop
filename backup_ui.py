@@ -54,10 +54,38 @@ def release(w, timeout=8.0):
         w.backup_running=False
 
 
+def confirm_close(parent):
+    box=QMessageBox(parent)
+    box.setWindowTitle('Backup em andamento')
+    box.setText('Há um backup em andamento. Aguardar a conclusão ou cancelar o backup?')
+    wait=box.addButton('Aguardar',QMessageBox.ButtonRole.AcceptRole)
+    cancel=box.addButton('Cancelar backup',QMessageBox.ButtonRole.DestructiveRole)
+    stay=box.addButton('Continuar no Desktop',QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(wait)
+    box.exec()
+    clicked=box.clickedButton()
+    if clicked is cancel:
+        return 'cancel'
+    if clicked is stay or clicked is None:
+        return 'stay'
+    return 'wait'
+
+
+def unfinished_message(w, joined):
+    leftover=backup.temps_remain(w.base)
+    if joined and not leftover:
+        return 'O backup não foi concluído. Nenhum arquivo parcial ficou na pasta de backups.'
+    return ('O backup não foi concluído e ainda está sendo interrompido. '
+            'Um arquivo temporário pode permanecer e será limpo na próxima inicialização.')
+
+
 def install(w):
     w.backup_running=False
     w.backup_thread=None
     w.backup_cancel=Event()
+    removed=backup.cleanup_orphans(w.base, backup_running=False)
+    if removed:
+        w.record('Aplicativo: temporários de backup órfãos removidos: '+str(len(removed)))
     timer=QTimer(w)
     w.daily_timer=timer
     verified={}

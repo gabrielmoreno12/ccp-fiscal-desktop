@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime
 from hashlib import sha256
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -31,6 +32,10 @@ TABLES={MONITOR:('events','documents','annotations','audit','stats_das','stats_x
         REINF:('attempts','event_results','leases','r1000_periodos')}
 LOCK=re.compile(r'envio-[0-9]{14}-(?:0[1-9]|1[0-2])-[0-9]{4}(?:-historico-[a-f0-9]{32})?\.json')
 MANIFEST='manifesto.json'
+LOG=logging.getLogger('ccp.fiscal_backup')
+ORPHAN_AGE=3600
+TMP_DIR=re.compile(r'\.(?:manual|diario|anterior)-\d{8}-\d{6}-[a-f0-9]{8}\.tmp')
+LEGACY_TMP=re.compile(r'\.criando-[A-Za-z0-9_-]+')
 
 
 class BackupCancelled(Exception):
@@ -47,24 +52,75 @@ def _cancelled(cancel):
 
 
 def _fsync_file(path):
+    path=Path(path)
     try:
-        with Path(path).open('rb') as stream:
+        # Windows requires a writable handle for os.fsync.
+        with path.open('r+b') as stream:
             os.fsync(stream.fileno())
-    except OSError:
-        pass
+    except OSError as exc:
+        LOG.warning('Falha ao sincronizar arquivo de backup %s: %s', path.name, type(exc).__name__)
+        raise
 
 
 def _fsync_dir(path):
     try:
         fd=os.open(path,os.O_RDONLY)
-    except OSError:
+    except OSError as exc:
+        LOG.info('Sincronização de pasta de backup indisponível: %s', type(exc).__name__)
         return
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        LOG.info('Sincronização de pasta de backup indisponível: %s', type(exc).__name__)
     finally:
         os.close(fd)
+
+
+def temps_remain(base, destination=None):
+    root=Path(destination) if destination is not None else folder(base)
+    if not root.is_dir():
+        return False
+    try:
+        names=[p.name for p in root.iterdir()]
+    except OSError:
+        return True
+    return any(TMP_DIR.fullmatch(name) or LEGACY_TMP.fullmatch(name) for name in names)
+
+
+def cleanup_orphans(base, *, max_age=ORPHAN_AGE, backup_running=False):
+    """Remove only this application's leftover temp backup folders."""
+    if backup_running:
+        return []
+    root=folder(base)
+    if not root.is_dir():
+        return []
+    removed=[]
+    now=time.time()
+    try:
+        entries=list(root.iterdir())
+    except OSError as exc:
+        LOG.warning('Não foi possível listar temporários de backup: %s', type(exc).__name__)
+        return []
+    for path in entries:
+        name=path.name
+        if not (TMP_DIR.fullmatch(name) or LEGACY_TMP.fullmatch(name)):
+            continue
+        if path.is_symlink() or getattr(path,'is_junction',lambda:False)():
+            continue
+        if not path.is_dir():
+            continue
+        try:
+            age=now-path.stat().st_mtime
+        except OSError:
+            continue
+        if age<max_age:
+            continue
+        _discard(path)
+        if not path.exists():
+            removed.append(name)
+    if removed:
+        LOG.info('Backup: removidos %d temporários órfãos', len(removed))
+    return removed
 
 
 def _discard(path):
