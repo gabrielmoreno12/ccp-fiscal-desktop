@@ -269,7 +269,7 @@ function details(list){
 }
 let lastRows='',lastEvents='',lastQueue='';
 async function render(){
- const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled']);
+ const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled','pilot']);
  const j=snapshot?.job,s=snapshot?.status;
  const list=records();nav();metrics(list);
  el('title').textContent=view;el('subtitle').textContent='Monitoramento local do PGDAS-D';
@@ -279,7 +279,8 @@ async function render(){
  el('process').hidden=!['Visão geral','Processamento'].includes(view);
  el('capture').textContent='Captura de PDFs · '+(v.enabled===false?'Desativada':'Ativa');
  el('identity').textContent=j?[j.companyName,j.cnpj].filter(Boolean).join(' · '):'Nenhum pacote ativo';
- el('amount').textContent=j?j.period+' · '+money(j.das):'—';el('stage').textContent=j?(labels[s?.stage]||'Aguardando Chrome'):'—';
+ el('amount').textContent=j?j.period+' · '+money(j.das):'—';const detail=v.pilot?.id===j?.id&&v.pilot?.stage===s?.stage?v.pilot?.detail:null;
+ el('stage').textContent=j?(detail||labels[s?.stage]||'Aguardando Chrome'):'—';
  el('age').textContent=s?.time?stamp(s.time):'—';
  const stopped=!j||['blocked','existing','identity','payroll','divergent','unknown','cancelled','complete'].includes(s?.stage)||v.pilotCancelled===j.id||el('connection').classList.contains('offline');
  el('pause').disabled=stopped||v.pilotPaused===j?.id;el('resume').disabled=stopped||v.pilotPaused!==j?.id;el('stop').disabled=stopped;

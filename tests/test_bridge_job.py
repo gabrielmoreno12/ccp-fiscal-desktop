@@ -70,3 +70,36 @@ class JobTests(unittest.TestCase):
             with self.assertRaises(ValueError):b.eligible(report)
             with self.assertRaises(ValueError):
                 b.eligible(report.replace('Receita NFS-e: 100','Receita NFS-e: 90'),test_mode=True)
+
+    def test_documents_only_reuses_unchanged_receipt_for_same_job_and_folder(self):
+        from pathlib import Path
+        import bridge_monitor as journal
+        import lot_store
+        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,LOCALAPPDATA=d):
+            root=Path(d)
+            c=b.eligible(self.report())
+            lot_store.create([((c['cnpj'],c['period']),c['fingerprint'])],root)
+            original=b.dispatch(self.report(),before_publish=lot_store.claim)
+            b.progress(original['id'],'summary',original['das'])
+            self.assertTrue(b.reserve(original['id'],original['das']))
+            receipt=root/'receipt.pdf'
+            receipt.write_bytes(b'%PDF-1.4 original')
+            journal.record_document(original,'receipt',receipt)
+            b.cancel()
+            recovery=b.documents_only(c,'Teste',receipt_folder=root)
+            self.assertTrue(recovery['reuseReceipt'])
+            self.assertEqual(journal.archived_kinds(recovery),{'receipt'})
+            self.assertFalse(b.reserve(recovery['id'],recovery['das']))
+            self.assertFalse(b.progress(recovery['id'],'complete'))
+            guide=root/'guide.pdf'
+            guide.write_bytes(b'%PDF-1.4 guide')
+            journal.record_document(recovery,'guide',guide)
+            self.assertTrue(b.progress(recovery['id'],'complete'))
+            self.assertEqual(lot_store.reconcile(),[])
+            b.cancel()
+            self.assertTrue(b.lock_path(c).exists())
+            self.assertFalse(b.documents_only(c,'Teste',receipt_folder=root/'outra')['reuseReceipt'])
+            b.cancel()
+            receipt.write_bytes(b'%PDF-1.4 changed')
+            self.assertFalse(b.documents_only(c,'Teste',receipt_folder=root)['reuseReceipt'])
+            b.cancel()

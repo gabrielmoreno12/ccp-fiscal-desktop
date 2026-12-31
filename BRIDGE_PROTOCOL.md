@@ -67,3 +67,9 @@ O host só aceita o recibo para esse pacote. O Desktop confere CNPJ, período, r
 Na entrada, o estado não terminal `captcha` orienta a pessoa a confirmar “Sou humano”. O Bridge não interage com o desafio nem lê a resposta do hCaptcha. Só aciona Prosseguir após observar o botão passar de bloqueado para habilitado no mesmo documento, uma vez, sob o perfil confirmado. Se a transição não for visível, a pessoa também pode clicar em Prosseguir. A espera mantém o limite de validade do pacote e aceita pausa e cancelamento.
 
 Em Valores Fixos, campos vazios ficam intocados. Zeros são removidos sem foco e sem blur. A fase `fixedCheck` relê os campos antes do cálculo. Valor não nulo ou máscara que repõe zeros bloqueia o avanço. A regra vale para ICMS e ISS, inclusive no envio sem movimento. Receita e folha continuam com suas regras próprias.
+
+## Bridge 0.14.2 · Geração de DAS
+
+A página de geração pode omitir a matriz e o período de apuração. A extensão verifica o perfil de procurador ativo no e-CAC e a confirmação do recibo pelo Desktop para o mesmo pacote. Quando falta o cabeçalho fiscal, exige as tabelas de resumo e saldo devedor com dois totais iguais ao principal e ao DAS esperado. CNPJ ou PA visível incompatível impede a geração. O vencimento e a validade do cálculo não definem o PA. O PDF continua sujeito à validação de CNPJ, competência e principal antes do arquivamento.
+
+Para recuperar uma guia, abra Geração de DAS na empresa e competência corretas. Selecione a linha na Conferência de DAS e use **Somente baixar PDFs**. A recuperação reaproveita o recibo original somente se coincidem o registro da tentativa, o relatório, o CNPJ, o período, o valor, a pasta e a integridade do arquivo. Sem esse comprovante, inicie na tela de transmissão concluída. O modo de documentos não reserva nem transmite e não aciona Pagar Online.

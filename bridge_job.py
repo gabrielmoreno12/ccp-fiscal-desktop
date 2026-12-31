@@ -188,7 +188,7 @@ def reserve(token, total):
         return False
     return progress(token,'submitting')
 
-def documents_only(c,name,*,desktop_required=False):
+def documents_only(c,name,*,desktop_required=False,receipt_folder=None):
     if active():raise ValueError('Existe um pacote ativo')
     lock=json.loads(lock_path(c).read_text(encoding='utf-8'))
     if lock.get('das')!=format(c['das'],'.2f'):raise ValueError('DAS diferente da tentativa anterior')
@@ -200,6 +200,9 @@ def documents_only(c,name,*,desktop_required=False):
     if desktop_required:
         job['desktopRequired']=True
         heartbeat(job)
+    if receipt_folder and not c['noMovement'] and lock.get('fingerprint') == c['fingerprint']:
+        from bridge_monitor import reuse_receipt
+        job['reuseReceipt'] = reuse_receipt(job,receipt_folder)
     publish(job)
     safe_event('Somente documentos',c['cnpj']+' | '+c['period'],job['id'])
     return job

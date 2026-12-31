@@ -466,3 +466,59 @@ test('Entrada do PGDAS aguarda a pessoa e só prossegue uma vez no mesmo documen
  assert.equal(x.events.at(-1),'paused');
  assert.ok(!x.events.includes('reserve'));
 });
+
+const guideHeader=['IRPJ','CSLL','COFINS','PIS/PASEP','INSS/CPP','IPI','ICMS','ISS','TOTAL'];
+const guideRow=['106,01','92,76','339,77','73,68','1.150,25','0,00','0,00','887,87','2.650,34'];
+const guidePage='Geração de DAS Resumo da Declaração no Simples Nacional - Valor Devido por Tributo Total geral da empresa (R$) Saldo devedor Total geral da empresa (R$) Principal: 2.650,34 Multa: 0,00 Juros: 0,00 Total: 2.650,34 Data de vencimento: 20/01/2027 Validade do cálculo: 20/01/2027';
+const guideJob={...job,period:'12/2026',das:'2650.34',receiptVerified:true};
+
+test('Guia de dezembro: principal com milhar e vencimento em janeiro não são divergência',()=>{
+ const f=fixture(),tables=['Resumo','Saldo devedor'].map(label=>f.table(label,guideHeader,guideRow));
+ const cnpj='CNPJ da Matriz 12.345.678/0001-99 ';
+ for(const lead of [cnpj+'Período de Apuração 12/2026 ',cnpj,'']){
+   f.page(lead+guidePage,['Gerar DAS','Pagar Online'],[],[],tables);
+   assert.equal(f.step(guideJob,'guideSummary',true)?.next,'downloadGuide',lead);
+ }
+ assert.deepEqual(f.clicks,['Gerar DAS','Gerar DAS','Gerar DAS']);
+});
+
+test('Guia sem PA exige recibo validado e bloqueia qualquer identificação ou total divergente',()=>{
+ const f=fixture(),tax=f.table('Resumo',guideHeader,guideRow);
+ for(const [body,options={},tables=[tax,tax]] of [
+   [guidePage,{receiptVerified:false}],
+   ['Procurador de: 12.345.678/0001-90 '+guidePage],
+   ['CNPJ: 12.345.678/0001-90 '+guidePage],
+   ['CNPJ da Matriz 12.345.678/0001-90 '+guidePage],
+   ['Período de Apuração (PA): 11/2026 '+guidePage],
+   ['PA: 01/2027 '+guidePage],
+   [guidePage.replace('2.650,34','2.650,35')],
+   [guidePage.replace('2.650,34','26.50,34')],
+   [guidePage+' Principal: 2.650,34'],
+   [guidePage,{},[tax,f.table('Saldo',guideHeader,[...guideRow.slice(0,-1),'2.650,33'])]],
+   [guidePage,{},[]],
+   [guidePage,{noMovement:true}]
+ ]){
+   f.page(body,['Gerar DAS','Pagar Online'],[],[],tables);
+   assert.ok(!f.step({...guideJob,...options},'guideSummary',true)?.next,body);
+ }
+ assert.deepEqual(f.clicks,[]);
+});
+
+test('Somente PDFs recupera a guia na tela já aberta sem retransmitir nem repetir o recibo',async()=>{
+ const x=runtimeFixture({recover:true}),f=fixture();
+ Object.assign(x.j,{das:guideJob.das,period:guideJob.period});
+ x.docs.push('receipt');
+ f.page(guidePage,['Gerar DAS','Pagar Online','Transmitir'],[],[],['Resumo','Saldo'].map(t=>f.table(t,guideHeader,guideRow)));
+ x.context.chrome.scripting.executeScript=async({args:[data,phase,execute,expected]})=>{
+   if(phase==='guard')return [{result:{ok:true}}];
+   assert.equal(phase,'guide');
+   const result=f.step(data,phase,execute,expected);
+   if(execute&&result.next==='downloadGuide')x.docs.push('guide');
+   return [{result,documentId:'guide'}];
+ };
+ await vm.runInContext('runJob()',x.context);
+ assert.deepEqual(f.clicks,['Gerar DAS']);
+ assert.deepEqual(x.docs,['receipt','guide']);
+ assert.equal(x.events.at(-1),'complete');
+ assert.ok(!x.events.includes('reserve'));
+});

@@ -407,7 +407,12 @@ function portalStep(j, phase, execute=false, expected=null) {
     if(expected!=='afterCaptcha'||!proceed||locked)return block();
     return click(proceed,'afterCaptcha','period');
   }
-  if(!body.includes('cnpj da matriz'))return null;
+  // On the final screen the portal can omit both the matrix and PA header.
+  // Only accept that layout after the Desktop verified this job's receipt.
+  const guideResult=['guide','guideSummary'].includes(phase)&&/geracao de das/.test(body)&&
+    /principal\s*:/.test(body)&&!body.includes('declaracao transmitida com sucesso');
+  if(!body.includes('cnpj da matriz')&&!guideResult)return null;
+  if(guideResult && (ids.length>1 || ids.some(id=>id!==j.cnpj)))return {error:'identity',reason:'matrix'};
   // The identity header may be a horizontal table or a stack of labels.
   const header={};
   for(const table of list('table')){
@@ -421,8 +426,12 @@ function portalStep(j, phase, execute=false, expected=null) {
   }
   const matrices=[...body.matchAll(/cnpj da matriz\s*:?\s*([\d./-]{14,18})/g)].map(m=>m[1]);
   if(header['cnpj da matriz'])matrices.push(header['cnpj da matriz']);
-  if(!matrices.length)return null;
-  if(matrices.some(id=>digits(id)!==j.cnpj))return block('identity');
+  if(guideResult){
+    for(const m of body.matchAll(/\bcnpj(?: da empresa)?\s*:\s*([\d./-]+)/g))matrices.push(m[1]);
+  }
+  if(!matrices.length&&!guideResult)return null;
+  if(guideResult&&!matrices.length&&body.includes('cnpj da matriz'))return block('identity');
+  if(matrices.some(id=>digits(id)!==j.cnpj))return {error:'identity',reason:'matrix'};
   if(phase==='period'||phase==='declare'||phase==='form'){
     if(/informe o periodo de apuracao/.test(body)){
       const f=one(fields);
@@ -435,9 +444,11 @@ function portalStep(j, phase, execute=false, expected=null) {
     if(phase==='period')return click(one(controls(/^declaracao mensal$/)),'declare','period');
     return null;
   }
-  const periods=[...body.matchAll(/(?:periodo de apuracao|declaracao do periodo|\bpa\b)\s*:?\s*(\d{2}\/\d{4})/g)].map(m=>m[1]);
-  if(header['periodo de apuracao'])periods.push(header['periodo de apuracao']);
-  if(periods.some(x=>x!==j.period))return block('identity');
+  const periods=[...body.matchAll(/(?:periodo de apuracao(?:\s*\(pa\))?|declaracao do periodo|\bpa\b)\s*:?\s*(\d{2}\/\d{4})\b/g)].map(m=>m[1]);
+  for(const key of ['periodo de apuracao','periodo de apuracao (pa)','pa']){
+    if(Object.hasOwn(header,key))periods.push(header[key]);
+  }
+  if(periods.some(x=>x!==j.period))return {error:'identity',reason:'period'};
   const button=re=>{
     const options=controls(re).filter(e=>!e.closest('nav,aside,.sidebar,.list-group'));
     return one(options)||one(options.filter(e=>e.matches?.('button,.btn,input[type=submit]')));
@@ -481,19 +492,39 @@ function portalStep(j, phase, execute=false, expected=null) {
     return documentLink(button(/^imprimir recibo$/),'receipt','files','confirmed');
   }
   if(j.noMovement && ['guide','guideSummary','downloadGuide'].includes(phase))return block();
-  if(phase==='guide'){
+  if(phase==='guide'&&!guideResult){
     if(/declaracao transmitida com sucesso/.test(body)&&periods.length)
       return click(button(/^gerar das$/),'guideSummary','documents');
     return null;
   }
-  if(phase==='guideSummary'){
-    if(!/geracao de das/.test(body))return null;
-    if(!periods.length||[...body.matchAll(/principal:/g)].length!==1)return block('identity');
-    const principal=body.match(/principal:\s*([\d.,]+)/);
-    if(!principal||cash(principal[1])!==j.das)return block('divergent');
+  if(guideResult){
+    const fail=reason=>({error:'identity',reason});
+    const missingHeader=!periods.length||!matrices.length;
+    if(missingHeader&&!j.receiptVerified)return fail('receipt');
+    if(!periods.length&&/(?:periodo de apuracao(?:\s*\(pa\))?|declaracao do periodo|\bpa)\s*:/.test(body))return fail('period');
+    // Read only the principal. Vencimento and validade are not the PA.
+    const principal=one([...body.matchAll(/\bprincipal\s*:\s*(?:r\$\s*)?([^\s]*)/g)]);
+    const amount=principal&&cash(principal[1]);
+    if(!amount)return fail('principal');
+    if(amount!==j.das)return {error:'divergent',total:amount,reason:'principal'};
+    const totals=[];
+    for(const table of list('table')){
+      const rows=Array.from(table.rows).filter(visible).map(row=>Array.from(row.cells,c=>norm(c.innerText)));
+      for(const [i,labels] of rows.entries()){
+        if(labels.at(-1)!=='total'||!labels.includes('irpj')||!labels.includes('iss'))continue;
+        const values=rows[i+1];
+        if(!values||values.length!==labels.length)return fail('tables');
+        totals.push(cash(values.at(-1)));
+      }
+    }
+    if(totals.some(value=>value!==amount))return fail('tables');
+    if(missingHeader){
+      if(!/resumo da declaracao no simples nacional/.test(body)||!body.includes('saldo devedor')||
+         totals.length!==2||!/principal\s*:.*?multa\s*:.*?juros\s*:.*?total\s*:/.test(body))return fail('tables');
+    }
     return documentLink(button(/^gerar das$/),'guide','downloadGuide','documents');
   }
-  if(phase==='downloadGuide')return null;
+  if(['guideSummary','downloadGuide'].includes(phase))return null;
   if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
   if(!periods.length||!competence||!((j.rectifying||directAmendment)?amended:original))return null;
   if(j.factor!==false)return block();
@@ -728,6 +759,12 @@ async function runJob(){
   let state=pilot?.id===j.id?pilot:{...j,phase:j.mode==='documents-only'?'success':'start',rectifying:j.mode==='documents-only',tabId:null};
   const report=async(stage,extra={})=>{
     const proposed={...state,...extra,stage};
+    if(extra.reason){
+      const reasons={receipt:'Recibo validado não localizado',period:'Competência do portal incompatível',
+        matrix:'CNPJ da matriz incompatível',principal:'Principal da guia ausente ou divergente',
+        tables:'Confira os totais do resumo e do saldo devedor'};
+      proposed.detail=reasons[extra.reason];
+    }
     delete proposed.pendingReport;
     // Persist the intent, but expose a terminal stage only after native acknowledgement.
     await chrome.storage.local.set({pilot:{...state,pendingReport:proposed}});
@@ -767,12 +804,19 @@ async function runJob(){
     if(!await allowed())return true;
     await report(['files','downloadGuide'].includes(state.phase)?'documents':'received');
   }
-  const inject=(target,phase,execute=false,expected=null)=>chrome.scripting.executeScript({target,func:portalStep,args:[{...j,rectifying:state.rectifying===true},phase,execute,expected]});
+  let receiptVerified=false;
+  const inject=(target,phase,execute=false,expected=null)=>chrome.scripting.executeScript({target,func:portalStep,args:[{...j,receiptVerified,rectifying:state.rectifying===true},phase,execute,expected]});
   const guard=async()=> (await inject({tabId:state.tabId},'guard'))[0]?.result?.ok;
   for(let tries=0;tries<45;tries++){
     if(!await allowed())return true;
     const current=await native({action:'job-poll'});
     if(current.job?.id!==j.id||stopped.has(current.status?.stage))return true;
+    receiptVerified=current.docs?.includes('receipt')===true;
+    if(j.mode==='documents-only'&&state.phase==='success'&&receiptVerified&&!emptyPeriod){
+      await report('documents',{phase:'guide'});
+      continue;
+    }
+    if(['guide','guideSummary'].includes(state.phase)&&!receiptVerified)return report('identity',{reason:'receipt'});
     if(state.phase==='files'||state.phase==='downloadGuide'){
       if((emptyPeriod?['receipt']:['receipt','guide']).every(k=>current.docs?.includes(k)))return report('complete');
       if(state.phase==='files'&&current.docs?.includes('receipt')){
@@ -803,7 +847,7 @@ async function runJob(){
       if(found.length>1)return report('blocked');
       if(found.length){
         const {result:r,documentId}=found[0];
-        if(r.error)return report(r.error,{total:r.total});
+        if(r.error)return report(r.error,{total:r.total,reason:r.reason});
         if(!await allowed())return true;
         if(r.captcha){
           if(!documentId)return report('blocked');
@@ -828,13 +872,21 @@ async function runJob(){
           try{
             if(!await allowed())return true;
             if(!await guard())return report('identity');
+            if(r.kind==='guide'){
+              const check=await native({action:'job-poll'});
+              if(check.job?.id!==j.id||stopped.has(check.status?.stage)||!await allowed())return true;
+              if(!check.docs?.includes('receipt'))return report('identity',{reason:'receipt'});
+              const [again]=await inject({tabId:tab.id,documentIds:[documentId]},state.phase);
+              if(again?.result?.kind!=='guide'||again.result.captureUrl!==r.captureUrl)return report('identity');
+            }
             await capturePdf(tab.id,documentId,r.captureUrl,r.kind,j.id);
           }catch(e){
             const phase=state.phase;
             if(!await allowed())return true;
-            if(!['success','guideSummary'].includes(phase)||!await guard())return report('unknown');
+            if(!['success','guide','guideSummary'].includes(phase)||!await guard())return report('unknown');
             const active=await native({action:'job-poll'});
             if(active.job?.id!==j.id||stopped.has(active.status?.stage))return true;
+            if(r.kind==='guide'&&!active.docs?.includes('receipt'))return report('identity',{reason:'receipt'});
             await report(r.stage,{phase:r.next,actionTime:Date.now()});
             if(!active.docs?.includes(r.kind)){
               await chrome.storage.local.set({status:'Captura direta indisponível. Usando botão oficial do portal.'});
@@ -868,12 +920,13 @@ async function runJob(){
           const check=await native({action:'job-poll'});
           if(check.job?.id!==j.id||stopped.has(check.status?.stage))return true;
           if(!await allowed())return true;
+          if(r.next==='downloadGuide'&&!check.docs?.includes('receipt'))return report('identity',{reason:'receipt'});
           if(capturing){
             state={...state,...next,actionTime:Date.now()};
             await chrome.storage.local.set({pilot:state});
           }
           const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next).catch(()=>[]);
-          if(done?.result?.error)return report(done.result.error);
+          if(done?.result?.error)return report(done.result.error,{reason:done.result.reason,total:done.result.total});
           if(!done&&capturing)return report('unknown');
           if(done&&done.result?.next!==r.next)return report(reserved?'unknown':'blocked');
           if(!reserved&&!capturing){
