@@ -1,9 +1,11 @@
 """Parse asynchronous lote responses without logging fiscal XML."""
 from lxml import etree
 
-from reinf_api.schema import parse_xml, validate_lote_retorno
+from reinf_api.schema import parse_xml, validate_lote_retorno, validate_recibo_retorno
 
 NS = {'r': 'http://www.reinf.esocial.gov.br/schemas/retornoLoteEventosAssincrono/v1_00_00'}
+NS_RECIBO = {'r': 'http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01'}
+OCORRENCIA_DESC_LIMIT = 500
 
 
 def _text(node, path):
@@ -88,11 +90,36 @@ def _ocorrencias(node):
     return found
 
 
+def sanitize_ocorrencia_desc(desc):
+    text = str(desc or '').replace('<', '').replace('>', '')
+    if len(text) > OCORRENCIA_DESC_LIMIT:
+        return text[:OCORRENCIA_DESC_LIMIT]
+    return text
+
+
 def _format_ocorrencias(items):
     parts = []
     for code, desc in items:
+        desc = sanitize_ocorrencia_desc(desc)
         if code and desc:
             parts.append(code + ' ' + desc)
         elif code or desc:
             parts.append(code or desc)
     return '; '.join(parts)
+
+
+def parse_recibo_r1000(xml_bytes, validate=True):
+    if validate:
+        root = validate_recibo_retorno(xml_bytes)
+    else:
+        root = parse_xml(xml_bytes)
+    status = root.find('r:ideStatus', NS_RECIBO)
+    cd = int((status.findtext('r:cdRetorno', default='0', namespaces=NS_RECIBO) or '0'))
+    desc = (status.findtext('r:descRetorno', default='', namespaces=NS_RECIBO) or '').strip()
+    periodos = []
+    for evento in root.findall('r:retornoEventos/r:evento', NS_RECIBO):
+        ini_valid = (evento.findtext('r:iniValid', default='', namespaces=NS_RECIBO) or '').strip()
+        fim_valid = (evento.findtext('r:fimValid', default='', namespaces=NS_RECIBO) or '').strip()
+        if ini_valid:
+            periodos.append({'iniValid': ini_valid, 'fimValid': fim_valid or None})
+    return {'cd': cd, 'desc': desc, 'periodos': periodos}

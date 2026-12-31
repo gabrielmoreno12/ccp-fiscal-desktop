@@ -5,7 +5,7 @@ SECRET = re.compile(
     r'(password|passwd|senha|private[_ ]?key|pkcs12|BEGIN (RSA |EC )?PRIVATE KEY)',
     re.I,
 )
-XMLISH = re.compile(r'<\?xml|</?Reinf|</?evtFechaEvPer|</?Signature', re.I)
+XMLISH = re.compile(r'<\?xml|</?Reinf|</?evtFechaEvPer|</?evtInfoContri|</?Signature', re.I)
 
 
 def sanitize(message):

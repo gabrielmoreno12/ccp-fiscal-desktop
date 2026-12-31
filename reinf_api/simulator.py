@@ -101,3 +101,26 @@ class LocalSimulator:
                    for event_id in stored['ids']]
         body = _retorno(2, 'Lote processado', protocolo, eventos, nr_insc=self.nr_insc)
         return HttpResult(200, body, {})
+
+    def get_recibo_r1000(self, tp_insc, nr_insc):
+        self.consultas = getattr(self, 'consultas', 0) + 1
+        periodos = getattr(self, 'r1000_periodos', None) or []
+        if not periodos:
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01">'
+                '<ideStatus><cdRetorno>0</cdRetorno><descRetorno>Nenhum evento encontrado</descRetorno>'
+                '</ideStatus></Reinf>'
+            ).encode('utf-8')
+            return HttpResult(404, xml, {})
+        eventos = []
+        for item in periodos:
+            fim = f'<fimValid>{item["fimValid"]}</fimValid>' if item.get('fimValid') else ''
+            eventos.append(f'<evento><iniValid>{item["iniValid"]}</iniValid>{fim}</evento>')
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01">'
+            '<ideStatus><cdRetorno>1</cdRetorno><descRetorno>Um ou mais eventos encontrados</descRetorno>'
+            '</ideStatus><retornoEventos>' + ''.join(eventos) + '</retornoEventos></Reinf>'
+        ).encode('utf-8')
+        return HttpResult(200, xml, {})

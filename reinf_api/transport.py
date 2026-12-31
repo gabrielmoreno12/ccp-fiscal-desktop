@@ -12,6 +12,7 @@ HOSTS = {
 }
 POST_PATH = '/recepcao/lotes'
 GET_PATH = '/consulta/lotes/{protocolo}'
+GET_R1000_PATH = '/consulta/reciboevento/R1000/{tp_insc}/{nr_insc}'
 
 
 @dataclass
@@ -69,4 +70,18 @@ class RequestsTransport:
             )
         except requests.exceptions.RequestException as exc:
             raise UncertainPost('Queda na consulta do lote') from exc
+        return HttpResult(response.status_code, response.content or b'', dict(response.headers))
+
+    def get_recibo_r1000(self, tp_insc, nr_insc):
+        emit(self.log, 'GET consulta R-1000 Reinf ambiente=' + self.env)
+        path = GET_R1000_PATH.format(tp_insc=int(tp_insc), nr_insc=nr_insc)
+        try:
+            response = self.session.get(
+                self.host + path,
+                headers={'Accept': 'application/xml'},
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
+        except requests.exceptions.RequestException as exc:
+            raise UncertainPost('Queda na consulta do R-1000') from exc
         return HttpResult(response.status_code, response.content or b'', dict(response.headers))

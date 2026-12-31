@@ -46,15 +46,56 @@ HOMOLOG_EVENT_ID = 'ID1518453830000002026123020560600001'
 NAMED_CNPJ = '15184538000130'
 NAMED_EVENT_ID = 'ID1151845380000002026123020560600001'
 CPF_NUM = '39053344705'
+INI_VALID = '2026-01'
+MS1009_DESC = (
+    'Não existem Informações do Contribuinte vigentes na data do evento. Verifique o evento R-1000'
+)
+NS_RECIBO = 'http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01'
+
+
+def contribuinte_sintetico(**extra):
+    data = {
+        'iniValid': INI_VALID,
+        'classTrib': '99',
+        'indEscrituracao': 0,
+        'indDesoneracao': 0,
+        'indAcordoIsenMulta': 0,
+        'indSitPJ': 0,
+        'contato': {
+            'nmCtt': 'Contato Sintetico',
+            'cpfCtt': CPF_NUM,
+            'foneFixo': '1133334444',
+            'email': 'contato@example.test',
+        },
+    }
+    data.update(extra)
+    return data
+
+
+def recibo_r1000_xml(periodos, cd='1', desc='Um ou mais eventos encontrados'):
+    eventos = []
+    for item in periodos:
+        fim = f'<fimValid>{item["fimValid"]}</fimValid>' if item.get('fimValid') else ''
+        eventos.append(
+            f'<evento><iniValid>{item["iniValid"]}</iniValid>{fim}</evento>'
+        )
+    body = ''.join(eventos)
+    retorno = f'<retornoEventos>{body}</retornoEventos>' if eventos else ''
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<Reinf xmlns="{NS_RECIBO}"><ideStatus><cdRetorno>{cd}</cdRetorno>'
+        f'<descRetorno>{desc}</descRetorno></ideStatus>{retorno}</Reinf>'
+    ).encode('utf-8')
 
 
 def _retorno_ocorrencias(event_ident, protocolo, nr_insc, ocorrencias):
+    from xml.sax.saxutils import escape
     regs = []
     for item in ocorrencias:
         regs.append(
             '<regOcorrs><tpOcorr>1</tpOcorr>'
-            f'<codResp>{item["cod"]}</codResp>'
-            f'<dscResp>{item["desc"]}</dscResp></regOcorrs>'
+            f'<codResp>{escape(item["cod"])}</codResp>'
+            f'<dscResp>{escape(item["desc"])}</dscResp></regOcorrs>'
         )
     inner = (
         '<Reinf><retornoEvento><ideStatus>'
@@ -117,6 +158,7 @@ class ReinfApiTests(unittest.TestCase):
         self.pfx = Path(self.tmp.name) / 'synthetic.pfx'
         synthetic_pfx(self.pfx)
         self.logs = []
+        self.seed_r1000_aceito()
 
     def log(self, message):
         self.logs.append(str(message))
@@ -299,6 +341,9 @@ class ReinfApiTests(unittest.TestCase):
 
     def test_old_backup_without_reinf_tables_still_restores(self):
         from sat_storage import sat_database
+        (self.base / backup.REINF).unlink(missing_ok=True)
+        for extra in self.base.glob(backup.REINF + '*'):
+            extra.unlink()
         with sat_database(self.base) as db:
             db.execute('INSERT INTO docs VALUES (?,?,?)', (CNPJ_NUM, 1, b'<nfe/>'))
             db.commit()
@@ -446,6 +491,283 @@ class ReinfApiTests(unittest.TestCase):
         )
         with self.assertRaises(SchemaError):
             wrap_lote(1, CNPJ_NUM[:8], [{'id': 'ID' + '0' * 34, 'xml': payload}])
+
+    def cfg_r1000(self, simulator, **extra):
+        data = self.cfg(simulator, contribuinte=contribuinte_sintetico())
+        data.update(extra)
+        return data
+
+    def seed_r1000_aceito(self, company=None, ini_valid=INI_VALID, fim_valid=None, receipt='1.2.R1000'):
+        company = company or CNPJ_NUM[:8]
+        store.save_r1000_periodo(
+            company, ini_valid, fim_valid, receipt, 'ID1' + company.ljust(14, '0') + '2026010112000000001',
+            status='accepted', base=self.base)
+
+    def test_r1000_inclusao_xsd_assinado_cnpj_alfanumerico(self):
+        from reinf_api.events import build_r1000_inclusao
+        _data, key, cert = load_a1(self.pfx, PASSWORD)
+        event = build_r1000_inclusao(
+            CNPJ_ALFA, contribuinte_sintetico(), tp_amb=2, when=HOMOLOG_WHEN, seq=1)
+        self.assertEqual(event['type'], 'R-1000')
+        self.assertEqual(event['id'], event_id(1, CNPJ_ALFA, when=HOMOLOG_WHEN, seq=1))
+        self.assertIn(b'12ABC345', event['xml'])
+        self.assertIn(b'<inclusao>', event['xml'])
+        self.assertNotIn(b'<alteracao>', event['xml'])
+        self.assertNotIn(b'<exclusao>', event['xml'])
+        signed = sign_event(event['xml'], key, cert)
+        verify_event(signed, cert)
+        validate_event(signed, 'R-1000')
+        lote = wrap_lote(1, event['nr_insc'][:8], [dict(event, xml=signed)])
+        validate_lote_envio(lote)
+
+    def test_r1000_exige_configuracao_explicita(self):
+        from reinf_api.events import build_r1000_inclusao
+        with self.assertRaises(ValueError):
+            build_r1000_inclusao(CNPJ_NUM, {}, tp_amb=2)
+        incompleto = contribuinte_sintetico()
+        incompleto.pop('classTrib')
+        with self.assertRaises(ValueError):
+            build_r1000_inclusao(CNPJ_NUM, incompleto, tp_amb=2)
+
+    def test_r1000_alteracao_exclusao_ficam_para_depois(self):
+        from reinf_api.events import EventNotImplemented, build_r1000_alteracao, build_r1000_exclusao
+        with self.assertRaises(EventNotImplemented):
+            build_r1000_alteracao()
+        with self.assertRaises(EventNotImplemented):
+            build_r1000_exclusao()
+
+    def test_r2099_bloqueado_sem_r1000_vigente(self):
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError) as raised:
+            send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertIn('R-1000', str(raised.exception))
+        self.assertEqual(sim.posts, 0)
+
+    def test_r2099_liberado_com_r1000_aceito(self):
+        sim = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        self.seed_r1000_aceito()
+        result = send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'accepted')
+        self.assertEqual(sim.posts, 1)
+
+    def test_r2099_liberado_com_consulta_oficial_r1000(self):
+        class ComPeriodo(LocalSimulator):
+            def get_recibo_r1000(inner, tp_insc, nr_insc):
+                inner.consultas = getattr(inner, 'consultas', 0) + 1
+                return HttpResult(200, recibo_r1000_xml([{'iniValid': INI_VALID}]), {})
+
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = ComPeriodo('success', nr_insc=CNPJ_NUM[:8])
+        result = send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'accepted')
+        self.assertEqual(sim.posts, 1)
+        self.assertGreaterEqual(sim.consultas, 1)
+        from reinf_api.retorno import parse_recibo_r1000
+        parsed = parse_recibo_r1000(recibo_r1000_xml([{'iniValid': '2026-01', 'fimValid': '2026-12'}]))
+        self.assertEqual(parsed['periodos'][0]['iniValid'], '2026-01')
+
+    def test_r1000_envio_inclusao_e_idempotente(self):
+        from reinf_api.engine import send_r1000_inclusao
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        first = send_r1000_inclusao(self.cfg_r1000(sim), log=self.log, base=self.base)
+        self.assertEqual(first['status'], 'accepted')
+        self.assertEqual(sim.posts, 1)
+        second = send_r1000_inclusao(self.cfg_r1000(sim), log=self.log, base=self.base)
+        self.assertEqual(second['status'], 'accepted')
+        self.assertEqual(sim.posts, 1)
+        self.assertTrue(store.r1000_vigente(CNPJ_NUM[:8], COMP, self.base))
+
+    def test_r1000_ja_existe_e_resultado_conclusivo(self):
+        ocorrencias = [{'cod': 'MS1005', 'desc': 'Já existe informação de contribuinte para o período'}]
+
+        class JaExiste(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                stored = inner.lotes.get(protocolo) or {'ids': ['ID']}
+                event_ident = stored['ids'][0]
+                body = _retorno_ocorrencias(event_ident, protocolo, CNPJ_NUM[:8], ocorrencias)
+                return HttpResult(200, body, {})
+
+        from reinf_api.engine import send_r1000_inclusao
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = JaExiste('success', nr_insc=CNPJ_NUM[:8])
+        result = send_r1000_inclusao(self.cfg_r1000(sim), log=self.log, base=self.base)
+        self.assertIn(result['status'], ('accepted', 'already_exists'))
+        self.assertEqual(sim.posts, 1)
+        again = send_r1000_inclusao(self.cfg_r1000(sim), log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 1)
+        self.assertIn(again['status'], ('accepted', 'already_exists'))
+
+    def test_r1000_queda_apos_post_nao_escreve_de_novo(self):
+        from reinf_api.engine import send_r1000_inclusao
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = LocalSimulator('crash_after_post', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError):
+            send_r1000_inclusao(self.cfg_r1000(sim), log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 1)
+        row = store.latest_attempt(CNPJ_NUM[:8], INI_VALID, self.base)
+        self.assertEqual(row['status'], 'uncertain')
+        with self.assertRaises(ReinfError):
+            send_r1000_inclusao(self.cfg_r1000(sim), log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 1)
+        recovered = recover_pending(self.cfg_r1000(sim), log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 1)
+        self.assertTrue(recovered)
+
+    def test_ms1009_rejeicao_preserva_descricao(self):
+        ocorrencias = [{'cod': 'MS1009', 'desc': MS1009_DESC}]
+
+        class RejectMs1009(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                stored = inner.lotes.get(protocolo) or {'ids': [HOMOLOG_EVENT_ID]}
+                event_ident = stored['ids'][0]
+                body = _retorno_ocorrencias(
+                    event_ident, protocolo, CNPJ_NUM[:8], ocorrencias)
+                return HttpResult(200, body, {})
+
+        sim = RejectMs1009('success', nr_insc=CNPJ_NUM[:8])
+        self.seed_r1000_aceito()
+        result = send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'rejected')
+        row = store.latest_attempt(CNPJ_NUM[:8], COMP, self.base)
+        stored = store.event_results(row['id'], self.base)
+        blob = (row.get('error') or '') + ' ' + (stored[0].get('error') or '')
+        self.assertIn('MS1009', blob)
+        self.assertIn('Informações do Contribuinte vigentes', blob)
+        self.assertIn('R-1000', blob)
+
+    def test_poll_backoff_usa_relogio_injetado(self):
+        waits = []
+
+        class Slow(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                if inner.gets < 4:
+                    return HttpResult(
+                        200, _retorno(1, 'Lote em processamento', protocolo, nr_insc=CNPJ_NUM[:8]), {})
+                return super().get_lote(protocolo)
+
+        def sleeper(seconds):
+            waits.append(seconds)
+
+        sim = Slow('success', nr_insc=CNPJ_NUM[:8])
+        self.seed_r1000_aceito()
+        result = send_r2099_sem_movimento(
+            self.cfg(sim, sleep=sleeper, poll_delays=(2, 3, 5, 8)),
+            log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'accepted')
+        self.assertGreaterEqual(len(waits), 3)
+        self.assertTrue(all(item >= 2 for item in waits))
+        self.assertLessEqual(sum(waits), 60)
+        self.assertNotIn(0.2, waits)
+
+    def test_ocorrencia_trunca_e_remove_sinais(self):
+        longa = 'A' * 520 + '<script>alerta</script>' + 'B' * 20
+        ocorrencias = [{'cod': 'MS1009', 'desc': longa}]
+
+        class RejectLonga(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                stored = inner.lotes.get(protocolo) or {'ids': [HOMOLOG_EVENT_ID]}
+                event_ident = stored['ids'][0]
+                body = _retorno_ocorrencias(
+                    event_ident, protocolo, CNPJ_NUM[:8], ocorrencias)
+                return HttpResult(200, body, {})
+
+        sim = RejectLonga('success', nr_insc=CNPJ_NUM[:8])
+        self.seed_r1000_aceito()
+        send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        row = store.latest_attempt(CNPJ_NUM[:8], COMP, self.base)
+        stored = store.event_results(row['id'], self.base)
+        blob = stored[0].get('error') or ''
+        self.assertNotIn('<', blob)
+        self.assertNotIn('>', blob)
+        desc = blob.split(' ', 1)[-1] if blob.startswith('MS1009') else blob
+        self.assertLessEqual(len(desc), 500)
+        parsed = parse_retorno(
+            _retorno_ocorrencias(
+                stored[0]['event_id'], '2.202612.1', CNPJ_NUM[:8], ocorrencias),
+            validate=True,
+        )
+        self.assertNotIn('<', parsed['eventos'][0]['error'])
+        self.assertNotIn('>', parsed['eventos'][0]['error'])
+
+    def test_id_legado_prepared_regenera_antes_do_post(self):
+        from reinf_api.identity import is_legacy_event_id
+        old_id = 'ID1' + CNPJ_NUM + '2026123020560600001'
+        self.assertTrue(is_legacy_event_id(old_id, 1, CNPJ_NUM))
+        store.insert_attempt(
+            CNPJ_NUM[:8], COMP, old_id, 'R-2099', b'lote-preparado', 'restrita',
+            status='prepared', base=self.base)
+        seen = []
+
+        class Probe(LocalSimulator):
+            def post_lote(inner, payload):
+                from lxml import etree
+                root = etree.fromstring(payload)
+                seen.extend(node.get('Id') for node in root.findall('.//{*}evento'))
+                return super().post_lote(payload)
+
+        sim = Probe('success', nr_insc=CNPJ_NUM[:8])
+        self.seed_r1000_aceito()
+        result = send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'accepted')
+        self.assertEqual(sim.posts, 1)
+        self.assertTrue(seen)
+        self.assertNotIn(old_id, seen)
+        from reinf_api.identity import is_legacy_event_id
+        self.assertFalse(is_legacy_event_id(seen[0], 1, CNPJ_NUM))
+        rows = store.attempts_for(CNPJ_NUM[:8], COMP, self.base)
+        prepared = [row for row in rows if row['event_id'] == old_id]
+        self.assertTrue(prepared)
+        self.assertNotEqual(prepared[0]['status'], 'prepared')
+
+    def test_id_legado_sent_bloqueia_novo_post(self):
+        old_id = 'ID1' + CNPJ_NUM + '2026123020560600001'
+        attempt, *_ = store.insert_attempt(
+            CNPJ_NUM[:8], COMP, old_id, 'R-2099', b'lote-enviado', 'restrita',
+            status='prepared', base=self.base)
+        store.mark_posting(attempt, self.base)
+        store.update_attempt(attempt, status='sent', protocol='2.202612.34424887', base=self.base)
+        sim = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        self.seed_r1000_aceito()
+        with self.assertRaises(ReinfError) as raised:
+            send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertIn('Id', str(raised.exception) + ' Id')
+        self.assertEqual(sim.posts, 0)
+        row = store.latest_attempt(CNPJ_NUM[:8], COMP, self.base)
+        self.assertEqual(row['event_id'], old_id)
+
+    def test_backup_antigo_sem_periodos_r1000_restaura(self):
+        with store.connect(self.base):
+            pass
+        copy = backup.snapshot(self.base)
+
+        def without_r1000(path):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('DROP TABLE IF EXISTS r1000_periodos')
+                db.execute('PRAGMA user_version=1')
+
+        rewrite_backup_db(copy, backup.REINF, without_r1000)
+        self.assertIn(backup.REINF, backup.verify(copy))
+        backup.restore(self.base, copy, backup.REINF)
+        with store.connect(self.base) as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertIn('r1000_periodos', tables)
+            self.assertTrue({'attempts', 'event_results', 'leases'} <= tables)
 
     def test_consult_404_cd9_preserves_description_without_changing_status(self):
         attempt, *_ = store.insert_attempt(

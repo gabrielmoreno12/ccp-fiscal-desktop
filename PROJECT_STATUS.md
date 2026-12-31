@@ -40,7 +40,7 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 - Aviso antecipado de vencimento do certificado A1 por perfil de procurador (`CCP` e `WILSON`), com validade mantida só em memória
 - Debounce e cache em memória na leitura de validade do certificado A1 nas Configurações, sem PKCS12/keyring a cada tecla
 - Cronômetro de transmissão na aba PGDAS-D, com parada após o último PDF da última empresa
-- Cliente REST da EFD-Reinf para R-2099 sem movimento e consulta de lote, ainda sem UI e sem homologação real na Produção Restrita
+- Cliente REST da EFD-Reinf para R-1000 de inclusão, R-2099 sem movimento e consulta de lote, ainda sem UI. A homologação na Produção Restrita aceitou o Id com raiz do CNPJ e rejeitou o R-2099 com MS1009 por falta de R-1000 vigente; o R-1000 entra nesta entrega e ainda precisa de nova homologação.
 
 ## Pendências e divergências conhecidas
 
@@ -54,4 +54,4 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 1. Consolidar documentação permanente (AGENTS.md, RELEASE_PROCESS.md, UPDATER.md).
 2. Garantir que toda release futura saia com assets obrigatórios e via push descritivo.
 3. Validar o ciclo de update automático na prática.
-4. Homologar FEAT-006 na Produção Restrita com o e-CNPJ da própria CCP; procuração EFD-REINF-Geral só no piloto em produção após OK do Gabriel.
+4. Homologar FEAT-006/FEAT-006b na Produção Restrita com o e-CNPJ da própria CCP: primeiro R-1000 de inclusão, depois R-2099; procuração EFD-REINF-Geral só no piloto em produção após OK do Gabriel.

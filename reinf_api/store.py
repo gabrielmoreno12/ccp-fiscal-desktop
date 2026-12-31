@@ -46,9 +46,21 @@ CREATE TABLE IF NOT EXISTS leases (
     expires_at REAL NOT NULL,
     PRIMARY KEY (company, competencia)
 );
+CREATE TABLE IF NOT EXISTS r1000_periodos (
+    company TEXT NOT NULL,
+    ini_valid TEXT NOT NULL,
+    fim_valid TEXT,
+    receipt TEXT,
+    event_id TEXT,
+    status TEXT NOT NULL,
+    synced_at TEXT,
+    PRIMARY KEY (company, ini_valid)
+);
 '''
-UNCERTAIN = ('posting', 'uncertain', 'processing', 'incomplete')
-FINAL = ('accepted', 'rejected', 'partial')
+UNCERTAIN = ('sent', 'posting', 'uncertain', 'processing', 'incomplete')
+FINAL = ('accepted', 'rejected', 'partial', 'already_exists')
+POST_REACHED = ('sent', 'posting', 'uncertain', 'processing', 'incomplete', 'accepted', 'partial', 'already_exists')
+SCHEMA_VERSION = 2
 
 
 class StoreError(RuntimeError):
@@ -77,7 +89,7 @@ def digest_payload(payload):
 def initialize(db):
     db.execute('PRAGMA foreign_keys=ON')
     db.executescript(SCHEMA)
-    db.execute('PRAGMA user_version=1')
+    db.execute('PRAGMA user_version=%d' % SCHEMA_VERSION)
 
 
 @contextmanager
@@ -229,5 +241,76 @@ def event_results(attempt_id, base=None):
 def mark_uncertain_on_restore(db):
     """A restored snapshot cannot prove that a POST never left the machine."""
     db.execute(
-        "UPDATE attempts SET status='uncertain' WHERE status IN ('posting','prepared')"
+        "UPDATE attempts SET status='uncertain' WHERE status IN ('posting','prepared','sent')"
     )
+
+
+def save_r1000_periodo(company, ini_valid, fim_valid, receipt, event_id, status='accepted', base=None):
+    stamp = synced_at()
+    with transaction(base) as db:
+        db.execute(
+            '''INSERT OR REPLACE INTO r1000_periodos(
+                   company,ini_valid,fim_valid,receipt,event_id,status,synced_at)
+               VALUES (?,?,?,?,?,?,?)''',
+            (company, ini_valid, fim_valid, receipt, event_id, status, stamp),
+        )
+
+
+def r1000_periodos(company, base=None):
+    with connect(base) as db:
+        return [dict(row) for row in db.execute(
+            'SELECT * FROM r1000_periodos WHERE company=? ORDER BY ini_valid',
+            (company,),
+        )]
+
+
+def r1000_vigente(company, competencia, base=None):
+    from reinf_api.contribuinte import periodo_cobre
+    for row in r1000_periodos(company, base):
+        if row['status'] in ('accepted', 'already_exists') and periodo_cobre(
+                row['ini_valid'], row['fim_valid'], competencia):
+            return row
+    return None
+
+
+def r1000_pendente(company, ini_valid, base=None):
+    with connect(base) as db:
+        rows = db.execute(
+            '''SELECT * FROM attempts WHERE company=? AND competencia=? AND event_type='R-1000'
+               ORDER BY id''',
+            (company, ini_valid),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def retire_prepared_legacy(attempt_id, base=None):
+    """Prepared never reached the Receita; retire the old Id so a new one can be sent."""
+    stamp = synced_at()
+    with transaction(base) as db:
+        current = db.execute('SELECT status FROM attempts WHERE id=?', (attempt_id,)).fetchone()
+        if current is None:
+            raise StoreError('Tentativa inexistente')
+        if current['status'] != 'prepared':
+            raise StoreError('Só tentativa prepared pode ter o Id regenerado')
+        db.execute(
+            '''UPDATE attempts SET status='incomplete', error=?, synced_at=? WHERE id=?''',
+            ('Id legado em prepared; regenerado no formato novo antes do envio', stamp, attempt_id),
+        )
+
+
+def legacy_post_reached(company, competencia, tp_insc, nr_insc, base=None):
+    from reinf_api.identity import is_legacy_event_id
+    found = []
+    for row in attempts_for(company, competencia, base):
+        if row['status'] in POST_REACHED and is_legacy_event_id(row['event_id'], tp_insc, nr_insc):
+            found.append(row)
+    return found
+
+
+def prepared_legacy(company, competencia, tp_insc, nr_insc, base=None):
+    from reinf_api.identity import is_legacy_event_id
+    found = []
+    for row in attempts_for(company, competencia, base):
+        if row['status'] == 'prepared' and is_legacy_event_id(row['event_id'], tp_insc, nr_insc):
+            found.append(row)
+    return found
