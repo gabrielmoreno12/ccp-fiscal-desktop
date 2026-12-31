@@ -2296,6 +2296,13 @@ if __name__=='__main__':
     if not lock.tryLock(0):
         QMessageBox.information(None,'CCP Fiscal','O aplicativo já está aberto.'); sys.exit(0)
     w=Window(); w.setWindowIcon(app.windowIcon()); w.show()
+    def _cleanup_reinf_orphans():
+        try:
+            from reinf_api.bridge_pdf import cleanup_reinf_orphans
+            cleanup_reinf_orphans()
+        except Exception:
+            pass
+    threading.Thread(target=_cleanup_reinf_orphans, daemon=True).start()
     ready=os.environ.pop('CCP_READY','')
     if ready and Path(ready).parent==base and re.fullmatch(r'ready-[0-9a-f]{32}',Path(ready).name):
         QTimer.singleShot(250,lambda:Path(ready).write_text(APP_TAG,encoding='ascii'))

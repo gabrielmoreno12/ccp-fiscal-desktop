@@ -1,9 +1,114 @@
 """Native messaging receiver: queues local PDF paths; never emits or transmits tax declarations."""
-import json, struct, sys, os, uuid
+import json, struct, sys, os, uuid, time
 from pathlib import Path
 import bridge_control
 import bridge_job
 import bridge_monitor
+
+CLOCK_SKEW_SECONDS = 2
+REINF_CAPABILITY_TIMEOUT = 8
+REINF_JOB_TIMEOUT = 150
+REINF_ORPHAN_FILES = (
+    'reinf-pdf-capability.json',
+    'reinf-pdf-capability-result.json',
+    'reinf-pdf-job.json',
+    'reinf-pdf-result.json',
+)
+
+
+def _reinf_request_fresh(request, result, now=None):
+    """Keep an in-flight Reinf request across a service-worker reload."""
+    if not isinstance(request, dict) or request.get('done') or not request.get('id'):
+        return False
+    if _reinf_answered(request, result):
+        return False
+    created = request.get('created')
+    if created is None:
+        return False
+    try:
+        created = float(created)
+        now = time.time() if now is None else float(now)
+    except (TypeError, ValueError):
+        return False
+    if created - now > CLOCK_SKEW_SECONDS:
+        return True
+    return now <= created + REINF_JOB_TIMEOUT + CLOCK_SKEW_SECONDS
+
+
+def cleanup_reinf_on_startup(folder=None, now=None):
+    """Drop answered or stale Reinf files. Keep requests younger than 150 s + skew."""
+    folder = bridge_control.root() if folder is None else Path(folder)
+    now = time.time() if now is None else float(now)
+    pairs = (
+        ('reinf-pdf-capability.json', 'reinf-pdf-capability-result.json', REINF_CAPABILITY_TIMEOUT),
+        ('reinf-pdf-job.json', 'reinf-pdf-result.json', REINF_JOB_TIMEOUT),
+    )
+    removed = 0
+    for request_name, result_name, _timeout in pairs:
+        request_path = folder / request_name
+        result_path = folder / result_name
+        request = _read_json(request_path)
+        result = _read_json(result_path)
+        if _reinf_request_fresh(request, result, now):
+            continue
+        for path in (request_path, result_path):
+            try:
+                if path.is_file() and not path.is_symlink():
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                continue
+    return removed
+
+
+def _read_json(path):
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _reinf_answered(request, result):
+    return bool(request and result and request.get('id') and result.get('id') == request.get('id'))
+
+
+def _reinf_expired(request, default_timeout, now=None):
+    if not isinstance(request, dict):
+        return True
+    created = request.get('created')
+    if created is None:
+        return False
+    try:
+        created = float(created)
+        timeout = float(request.get('timeout') if request.get('timeout') is not None else default_timeout)
+        now = time.time() if now is None else float(now)
+    except (TypeError, ValueError):
+        return True
+    if created - now > CLOCK_SKEW_SECONDS:
+        return False
+    return now > created + timeout + CLOCK_SKEW_SECONDS
+
+
+def _pending_reinf(request_name, result_name, default_timeout):
+    folder = bridge_control.root()
+    request = _read_json(folder / request_name)
+    if not request or not request.get('id') or request.get('done'):
+        return None
+    if _reinf_answered(request, _read_json(folder / result_name)):
+        return None
+    if _reinf_expired(request, default_timeout):
+        return None
+    return request
+
+
+def _complete_reinf_request(request_name, token):
+    path = bridge_control.root() / request_name
+    request = _read_json(path)
+    if not request or request.get('id') != token:
+        return
+    request = dict(request, done=True, answered=token)
+    bridge_control.write(path, request)
 
 def send(response):
     data=json.dumps(response).encode('utf-8')
@@ -41,12 +146,18 @@ def _safe_staging_pdf(raw, staging):
 
 def handle(msg):
     if isinstance(msg,dict) and msg.get("action")=="installed-version":
+        import hashlib
         folder=Path(sys.executable).parent/"extension-update"
         version=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))["version"]
-        return dict(version=version,folder=str(folder),active=bool(bridge_job.active()))
+        digest=hashlib.sha256()
+        for name in ("manifest.json","background.js","reinf_pdf.js","check-update.js"):
+            digest.update(name.encode("ascii"))
+            path=folder/name
+            digest.update(path.read_bytes() if path.is_file() else b"")
+        return dict(version=version,folder=str(folder),active=bool(bridge_job.active()),fingerprint=digest.hexdigest())
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-capability':
         # Protocol 12 stays. Old Desktop ignores this action.
-        version='0.13.0'
+        version='0.13.1'
         try:
             folder=Path(sys.executable).parent/"extension-update"
             version=json.loads((folder/"manifest.json").read_text(encoding="utf-8")).get("version") or version
@@ -54,25 +165,19 @@ def handle(msg):
             pass
         return {'ok':True,'protocol':12,'reinfPdf':True,'version':version,
                 'path':'e-CAC > EFD-Reinf > Fechamento R-2099 > periodo > Totalizador > Relatorio de fechamento (PDF)'}
+    if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-cleanup':
+        return {'ok':True,'removed':cleanup_reinf_on_startup()}
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-capability-poll':
-        path=bridge_control.root()/'reinf-pdf-capability.json'
-        try:
-            request=json.loads(path.read_text(encoding='utf-8'))
-        except (OSError,ValueError):
-            return {'request':None}
-        return {'request':request}
+        return {'request':_pending_reinf('reinf-pdf-capability.json','reinf-pdf-capability-result.json', REINF_CAPABILITY_TIMEOUT)}
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-capability-result':
         if not isinstance(msg.get('result'),dict):
             raise ValueError('Capability de PDF inválida')
-        bridge_control.write(bridge_control.root()/'reinf-pdf-capability-result.json', msg['result'])
+        result=msg['result']
+        bridge_control.write(bridge_control.root()/'reinf-pdf-capability-result.json', result)
+        _complete_reinf_request('reinf-pdf-capability.json', result.get('id'))
         return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-poll':
-        path=bridge_control.root()/'reinf-pdf-job.json'
-        try:
-            job=json.loads(path.read_text(encoding='utf-8'))
-        except (OSError,ValueError):
-            return {'job':None}
-        return {'job':job}
+        return {'job':_pending_reinf('reinf-pdf-job.json','reinf-pdf-result.json', REINF_JOB_TIMEOUT)}
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-chunk':
         import base64, re
         token=msg.get('id','')
@@ -105,6 +210,7 @@ def handle(msg):
         if result.get('pdf_path'):
             result['pdf_path']=str(_safe_staging_pdf(result['pdf_path'], staging))
         bridge_control.write(staging/'reinf-pdf-result.json', result)
+        _complete_reinf_request('reinf-pdf-job.json', token)
         return {'ok':True}
     if isinstance(msg,dict) and msg.get('action') in ('pdf-chunk','pdf-finish','pdf-abort'):
         import base64, re
