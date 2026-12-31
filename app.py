@@ -1,4 +1,4 @@
-import os, sys, json, re, queue, threading, time, traceback, platform, subprocess
+import os, sys, json, re, queue, threading, time, traceback, platform, subprocess, sqlite3
 if __name__=='__main__' and sys.argv[1:]==['--homologacao-offline']:
     from homologacao import main
     sys.exit(main())
@@ -537,7 +537,7 @@ class Window(QMainWindow):
         saved=[None]
         def load_checkpoint():
             try:
-                records=lot_store.reconcile()
+                records=lot_store.reconcile(max_wait=journal.UI_MAX_WAIT)
                 saved[0]=records
                 lot_panel.setVisible(bool(records))
                 if not records:return
@@ -585,13 +585,19 @@ class Window(QMainWindow):
                     return
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
                 elif stage=='complete':
-                    archived=journal.archived_kinds(job)
+                    try:
+                        archived=journal.archived_kinds(job, max_wait=journal.UI_MAX_WAIT)
+                    except sqlite3.OperationalError as exc:
+                        if journal.is_busy(exc):
+                            self.record('Monitor ocupado')
+                            return
+                        raise
                     if archived!={'receipt','guide'}:
                         summary.setText('Arquivo ausente. Confira a guia e o recibo antes de continuar.')
                         return
                     advance=batch_current[0]==job['id']
                     if advance:
-                        try:lot_store.finish(job)
+                        try:lot_store.finish(job, max_wait=journal.UI_MAX_WAIT)
                         except Exception as exc:
                             summary.setText('Lote pausado. Falha ao confirmar o arquivamento. '+str(exc))
                             return
@@ -690,7 +696,7 @@ class Window(QMainWindow):
                         if not repeat:return
                 sent=jobs.dispatch(c['report'],desktop_required=True,test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
                 owned.add(sent['id'])
-                journal.set_state(c['report'],'Automática')
+                journal.set_state(c['report'],'Automática', max_wait=journal.UI_MAX_WAIT)
                 self.das_override.pop(c['report'],None)
                 self.reclassify_das_tests(False)
                 table.item(table.currentRow(),5).setText('Enviado ao Bridge')
@@ -716,7 +722,7 @@ class Window(QMainWindow):
                     owned.add(job["id"])
                     queue_ids.pop(0)
                     batch_current[0]=job['id']
-                    journal.set_state(c['report'],'Automática')
+                    journal.set_state(c['report'],'Automática', max_wait=journal.UI_MAX_WAIT)
                     self.das_override.pop(c['report'],None)
                     table.item(index,5).setText('Enviado ao Bridge')
                     summary.setText(f'Lote em andamento · {len(queue_ids)} restante(s).')
@@ -1004,7 +1010,7 @@ class Window(QMainWindow):
         self.das_shares.setRowCount(0)
         self.das_band.setText('Faixa: —')
         self.das_rate.setText('Alíquota efetiva: —')
-        notes=journal.annotations() if entries else {}
+        notes=journal.annotations(max_wait=journal.UI_MAX_WAIT) if entries else {}
         for report,name in entries:
             self.add_das_row(report,name,rebuilding=True,notes=notes)
             self.das_output.appendPlainText(report)
@@ -1014,7 +1020,13 @@ class Window(QMainWindow):
 
     def sync_states(self,refresh=True):
         if not self.das_button.isEnabled():return
-        notes=journal.annotations()
+        try:
+            notes=journal.annotations(max_wait=journal.UI_MAX_WAIT)
+        except sqlite3.OperationalError as exc:
+            if journal.is_busy(exc):
+                self.record('Monitor ocupado')
+                return
+            raise
         if self.last_notes!=notes:
             self.last_notes=notes
             self.reclassify_das_tests(False)
@@ -1028,7 +1040,7 @@ class Window(QMainWindow):
                  for i,(report,_) in enumerate(self.das_rows)]
         self.das_rows.clear()
         self.das_table.setRowCount(0)
-        notes=journal.annotations()
+        notes=journal.annotations(max_wait=journal.UI_MAX_WAIT)
         for report,name in entries:self.add_das_row(report,name,rebuilding=True,notes=notes)
         self.refresh_das_table()
         for row,(report,_) in enumerate(self.das_rows):
@@ -1052,7 +1064,7 @@ class Window(QMainWindow):
                 try:jobs.eligible(report,test_mode=True)
                 except ValueError as exc:
                     errors.append(self.das_table.item(i,0).text()+' — '+str(exc));continue
-            journal.set_state(report,choice)
+            journal.set_state(report,choice, max_wait=journal.UI_MAX_WAIT)
             if choice=='Automática':self.das_override.pop(report,None)
             else:self.das_override[report]=choice
         self.reclassify_das_tests(False)
@@ -1066,7 +1078,7 @@ class Window(QMainWindow):
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
         for i in indices:
             self.das_override.pop(self.das_rows[i][0].split('\nPendência: ',1)[0],None)
-            journal.audit_row(journal.key_for(self.das_rows[i][0]))
+            journal.audit_row(journal.key_for(self.das_rows[i][0]), max_wait=journal.UI_MAX_WAIT)
             del self.das_rows[i]
             self.das_table.removeRow(i)
         self.update_das_totals()
@@ -1092,7 +1104,7 @@ class Window(QMainWindow):
         preview='Apuração bloqueada' in fields
         status='Bloqueado' if preview or values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
         key=journal.key_for(report)
-        note=(journal.annotations() if notes is None else notes).get(key,{})
+        note=(journal.annotations(max_wait=journal.UI_MAX_WAIT) if notes is None else notes).get(key,{})
         if key:
             state=note.get('state','Automática')
             override={'Refazer':'Disponível para envio de DAS','Em revisão':'Pendente','Arquivado':'Bloqueado'}.get(state,state)
@@ -1108,7 +1120,8 @@ class Window(QMainWindow):
             except Exception as exc:
                 report+='\nPendência: '+str(exc)
         journal.audit_row(key,name,fields.get('DAS calculado',''),status,
-                          revenue=fields.get('Receita Domínio'),declared=fields.get('DAS Domínio'))
+                          revenue=fields.get('Receita Domínio'),declared=fields.get('DAS Domínio'),
+                          max_wait=journal.UI_MAX_WAIT)
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)).removeprefix('R$').strip() if v is not None else '—' for v in values]+[status]
         row_kind=slate.das_row_kind(fields,status)
@@ -1815,7 +1828,7 @@ class Window(QMainWindow):
             try:Path(p).write_text(self.logfile.read_text(encoding='utf-8'),encoding='utf-8-sig')
             except OSError:QMessageBox.warning(self,'Diagnóstico','Não foi possível exportar.')
     def record(self,msg):
-        msg=str(msg); allowed=('Consultando NSU ','HTTP ','Nota processada: NSU ','Consulta interrompida','Sem avanço','Fim da distribuição','Consulta incompleta','Início','Duração','Falha técnica','Aplicativo','Contagens')
+        msg=str(msg); allowed=('Consultando NSU ','HTTP ','Nota processada: NSU ','Consulta interrompida','Sem avanço','Fim da distribuição','Consulta incompleta','Início','Duração','Falha técnica','Aplicativo','Contagens','Monitor ocupado')
         if msg.startswith(('Falha NSU','Falha de classificação')):msg=msg.split(':',1)[0]+' — detalhes omitidos'
         elif not msg.startswith(allowed):msg='Resposta da API: '+(', '.join(sorted(set(re.findall(r'\bE\d{4,6}\b',msg)))) or 'detalhes omitidos')
         line=datetime.now().isoformat(timespec='seconds')+' | '+msg; self.log.appendPlainText(line)
@@ -2024,7 +2037,7 @@ class Window(QMainWindow):
         stats={}
         db=None
         try:
-            db=journal.connect()
+            db=journal.connect(max_wait=journal.UI_MAX_WAIT)
             for key,name,normal,issued in db.execute('SELECT key,name,normal,issued FROM stats_nfse'):
                 stats[key]=dict(name=name,normal=normal,issued=issued)
         except Exception:

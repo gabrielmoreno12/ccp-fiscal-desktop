@@ -1,6 +1,7 @@
 # v0.99-beta.9
 
 - RISK-010: o primeiro acesso concorrente a `monitor.sqlite3` espera o bloqueio (`busy_timeout` de 10 s), inicializa o esquema sob `BEGIN IMMEDIATE` e repete de forma limitada se o banco ainda estiver ocupado. Evita `database is locked` na criação simultânea das tabelas.
+- RISK-010: a espera total de `connect`/`initialize` fica limitada a 10 s. O polling da UI usa teto de 2 s e pula o ciclo se o banco continuar ocupado.
 - RISK-010: o Dependency audit ignora explicitamente GHSA-rr9w-vmjp-9cg9 (pillow 13.0.0, sem 13.1.0 publicada, ImageMath não usado) e GHSA-26xg-pprf-xrpv (zeep 4.3.3, WS-Security não usado). pypdf GHSA-vxwm-8m4v-3m2w continua visível para o PR seguinte. Detalhes em KNOWN_ISSUES.md.
 - RISK-008: o retorno oficial do lote passa a ler o recibo em `infoRecEv/nrRecArqBase` (R-9001/evtTotal) e trata `cdRetorno=0` como sucesso. A consulta do protocolo promove `processing`/`sent` a `accepted` sem novo POST e grava o recibo e a vigência do R-1000.
 - RISK-009: `accepted` só ocorre com `cdRetorno=0` e `nrRecArqBase` válido. Sucesso sem recibo, código ausente ou código desconhecido ficam `uncertain`, sem gravar `r1000_periodos` e sem liberar o R-2099.

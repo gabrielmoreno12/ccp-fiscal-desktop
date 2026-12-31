@@ -15,16 +15,16 @@ SCHEMA='''CREATE TABLE IF NOT EXISTS pending_lot (
 
 
 @contextmanager
-def transaction():
-    with closing(journal.connect()) as db, db:
+def transaction(*, max_wait=None):
+    with closing(journal.connect(max_wait=max_wait)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute('BEGIN IMMEDIATE')
         db.execute(SCHEMA)
         yield db
 
 
-def snapshot():
-    with closing(journal.connect()) as db:
+def snapshot(*, max_wait=None):
+    with closing(journal.connect(max_wait=max_wait)) as db:
         db.row_factory = sqlite3.Row
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_lot'").fetchone():
             return []
@@ -57,14 +57,14 @@ def claim(job):
             raise ValueError('A fila salva mudou. Confira o lote.')
 
 
-def has_pair(job):
-    return journal.archived_kinds(job) == {'receipt', 'guide'}
+def has_pair(job, *, max_wait=None):
+    return journal.archived_kinds(job, max_wait=max_wait) == {'receipt', 'guide'}
 
 
-def finish(job):
-    if not has_pair(job):
+def finish(job, *, max_wait=None):
+    if not has_pair(job, max_wait=max_wait):
         raise ValueError('Confira a guia e o recibo antes de continuar.')
-    with transaction() as db:
+    with transaction(max_wait=max_wait) as db:
         result=db.execute("""UPDATE pending_lot SET phase='done' WHERE job=? AND cnpj=?
           AND period=? AND das=? AND phase='review'""",
           (job['id'],job['cnpj'],job['period'],job['das']))
@@ -74,13 +74,13 @@ def finish(job):
             db.execute('DELETE FROM pending_lot')
 
 
-def reconcile():
-    for r in snapshot():
+def reconcile(*, max_wait=None):
+    for r in snapshot(max_wait=max_wait):
         if r['phase']=='review':
             job=dict(r,id=r['job'])
-            if has_pair(job):
-                finish(job)
-    return snapshot()
+            if has_pair(job, max_wait=max_wait):
+                finish(job, max_wait=max_wait)
+    return snapshot(max_wait=max_wait)
 
 
 def remaining(records, available, folder):
