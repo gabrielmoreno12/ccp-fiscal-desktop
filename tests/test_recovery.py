@@ -361,6 +361,8 @@ class Recovery(unittest.TestCase):
                 self.assertFalse(w.resume_batch_button.isVisible())
             finally:
                 w.close()
+                import backup_ui
+                backup_ui.release(w)
                 w.deleteLater()
                 qt.processEvents()
 

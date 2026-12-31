@@ -32,6 +32,8 @@ class XPTest(unittest.TestCase):
 
     def close_window(self):
         self.w.close()
+        import backup_ui
+        backup_ui.release(self.w)
         from PySide6.QtCore import QEvent
         self.w.deleteLater()
         self.qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
