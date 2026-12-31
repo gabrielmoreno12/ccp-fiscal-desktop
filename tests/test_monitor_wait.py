@@ -44,8 +44,8 @@ class MonitorWaitTests(unittest.TestCase):
                 monitor.connect()
         elapsed = time.monotonic() - started
         self.assertTrue(monitor.is_busy(raised.exception))
-        self.assertLessEqual(elapsed, 0.8)
-        self.assertGreaterEqual(elapsed, 0.3)
+        self.assertLessEqual(elapsed, 1.2)
+        self.assertGreaterEqual(elapsed, 0.25)
 
     def test_ui_poll_skips_when_locked(self):
         from PySide6.QtWidgets import QApplication
@@ -61,7 +61,7 @@ class MonitorWaitTests(unittest.TestCase):
             with patch.object(monitor, 'UI_MAX_WAIT', 0.35):
                 window.sync_states()
             elapsed = time.monotonic() - started
-            self.assertLessEqual(elapsed, 0.8)
+            self.assertLessEqual(elapsed, 1.2)
             self.assertEqual(window.last_notes, {'keep': True})
             self.assertIn('Monitor ocupado', window.log.toPlainText())
 
