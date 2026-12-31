@@ -394,6 +394,19 @@ function portalStep(j, phase, execute=false, expected=null) {
     }
     return null;
   }
+  // The human verification belongs to the user. Observe only the portal's
+  // own Proceed button. Never inspect the challenge frame or its response.
+  if(phase==='period' && /entrada\s*[-–—]\s*captcha/.test(body) &&
+     /pgdas-?d/.test(body) && body.includes('clique abaixo para prosseguir')){
+    const proceed=one(Array.from(document.querySelectorAll('a,button,input[type=submit],input[type=button],[role=button]'))
+      .filter(e=>e.getClientRects().length && getComputedStyle(e).visibility==='visible' &&
+        [e.innerText,e.value].some(s=>norm(s)==='prosseguir')));
+    const locked=!!proceed && (!visible(proceed)||proceed.classList?.contains('disabled')||
+      proceed.matches?.(':disabled')||getComputedStyle(proceed).pointerEvents==='none');
+    if(!execute)return {captcha:true,locked:!!locked,ready:!!proceed&&!locked};
+    if(expected!=='afterCaptcha'||!proceed||locked)return block();
+    return click(proceed,'afterCaptcha','period');
+  }
   if(!body.includes('cnpj da matriz'))return null;
   // The identity header may be a horizontal table or a stack of labels.
   const header={};
@@ -557,7 +570,26 @@ function portalStep(j, phase, execute=false, expected=null) {
     if(list('select').some(e=>e.value&&e.value!=='0')||list('input:checked').length)return block();
     return click(one(controls(/^(salvar|calcular)$/)),'summary','allocation',()=>putRevenue(f));
   }
-  if(!['summary','salary','accepted','calculated'].includes(phase))return null;
+  if(!['summary','salary','accepted','calculated','fixedCheck'].includes(phase))return null;
+  // Fixed taxes are optional. Focusing even a blank field can make a
+  // currency mask write 0,00 on blur. Never run the payroll filler here.
+  const fixed=/valores fixos para recolhimento|valores fixos de icms e iss/.test(body);
+  if(phase==='fixedCheck'&&!fixed)return null;
+  if(fixed && phase!=='calculated'){
+    if(!fields.length||fields.length>2||fields.some(e=>!/^\s*(?:0+(?:[.,]0+)?)?\s*$/.test(e.value)))return block();
+    if(fields.some(e=>e.value!=='')){
+      if(phase==='fixedCheck'||(expected&&expected!=='fixedCheck'))return block();
+      if(execute){
+        for(const field of fields){
+          if(field.value==='')continue;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'');
+          for(const type of ['input','change'])field.dispatchEvent(new Event(type,{bubbles:true}));
+        }
+      }
+      return {next:'fixedCheck',stage:'allocation'};
+    }
+    return click(button(/^calcular$/),'calculated','allocation',()=>fields.every(e=>e.value===''));
+  }
   const zero=e=>put(e,'0,00',v=>cash(v)==='0.00');
   if(phase==='salary'&&/folha de salarios/.test(body)&&
      /um ou mais campos foram preenchidos com valor 0,00\. deseja continuar/.test(body)){
@@ -569,12 +601,6 @@ function portalStep(j, phase, execute=false, expected=null) {
   if(phase==='summary'&&/folha de salarios,? incluidos encargos/.test(body)){
     if(!fields.length||fields.length>13||fields.some(e=>!empty(e)))return block('payroll');
     return click(button(/^calcular$/),'salary','allocation',()=>fields.every(zero)&&fields.every(empty));
-  }
-  if(phase!=='calculated'&&/valores fixos para recolhimento|valores fixos de icms e iss/.test(body)){
-    if(!fields.length||fields.length>2||!fields.every(empty))return block();
-    // Clear zero values so fixed ICMS/ISS fields remain genuinely blank.
-    const clear=e=>put(e,'',v=>v==='');
-    return click(button(/^calcular$/),'calculated','allocation',()=>fields.every(clear)&&fields.every(e=>e.value===''));
   }
   if(!/resumo da declaracao no simples nacional/.test(body)||/geracao de das|saldo devedor/.test(body))return null;
   const totals=[],revenues=[];
@@ -779,6 +805,25 @@ async function runJob(){
         const {result:r,documentId}=found[0];
         if(r.error)return report(r.error,{total:r.total});
         if(!await allowed())return true;
+        if(r.captcha){
+          if(!documentId)return report('blocked');
+          if(r.locked && state.captchaDoc!==documentId){
+            await report('captcha',{captchaDoc:documentId});
+          }else if(state.stage!=='captcha')await report('captcha');
+          if(r.ready && state.captchaDoc===documentId && state.proceededDoc!==documentId){
+            if(!await allowed()||!await guard())return true;
+            const latest=await native({action:'job-poll'});
+            if(latest.job?.id!==j.id||stopped.has(latest.status?.stage)||!await allowed())return true;
+            // Persist before navigation to avoid a second click on a slow page.
+            await report('period',{proceededDoc:documentId});
+            if(!await allowed())return true;
+            await inject({tabId:tab.id,documentIds:[documentId]},'period',true,'afterCaptcha').catch(()=>[]);
+          }
+          // A person may need longer than the ordinary page transition timeout.
+          tries=0;
+          await new Promise(resolve=>setTimeout(resolve,1000));
+          continue;
+        }
         if(r.captureUrl){
           try{
             if(!await allowed())return true;

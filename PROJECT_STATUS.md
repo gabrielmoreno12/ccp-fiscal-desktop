@@ -61,3 +61,7 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 ## FEAT-008 integrada (#20) · PGDAS-D sem movimento
 
 A Bridge 0.14.0 permite concluir com recibo único. A [beta.11](https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/tag/v0.99-beta.11) foi publicada com instalador e SHA-256 conferidos. Reexecutar a Conferência de DAS para obter a nova evidência de ausência de movimento. A revisão cobre testes sintéticos. Falta conferir a navegação de um PA sem receita no portal real, inclusive eventuais telas intermediárias. Ao integrar os PRs paralelos, preservar a compatibilidade com as alterações de RISK-013 e RISK-014.
+
+## Bridge 0.14.1 · PGDAS-D
+
+A entrada com hCaptcha requer confirmação humana. O Bridge detecta a tela e aguarda a liberação de Prosseguir. Os campos fixos de ICMS e ISS devem ficar vazios. Verificação com telas simuladas, sem transmissão fiscal real.

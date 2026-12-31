@@ -1,3 +1,7 @@
+# Em desenvolvimento
+
+- Bridge 0.14.1 · ICMS e ISS fixos ficam vazios antes de calcular. Na entrada do PGDAS-D, o Bridge avisa sobre a verificação humana e acompanha a liberação de Prosseguir após confirmação manual.
+
 # v0.99-beta.11
 
 - FEAT-008 · Conferência de DAS classifica como Disponível a empresa com receita e DAS zerados no SN e ausência de movimento confirmada na importação. O PGDAS-D permite envio individual ou em lote e requer apenas o recibo validado. Bridge 0.14.0, monitor, fechamento, recuperação e exportação de documentos dispensam a guia nesse caso.

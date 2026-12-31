@@ -122,7 +122,7 @@ def automatic_review(c):
 AVAILABLE = 'Disponível para envio de DAS'
 STAGES = {'received','profile','period','revenue','activity','allocation','summary',
           'divergent','submitting','confirmed','documents','complete','unknown',
-          'blocked','paused','cancelled','waiting','existing','payroll','identity'}
+          'blocked','paused','cancelled','waiting','captcha','existing','payroll','identity'}
 
 def lock_path(c):
     return root() / ('envio-'+c['cnpj']+'-'+c['period'].replace('/','-')+'.json')

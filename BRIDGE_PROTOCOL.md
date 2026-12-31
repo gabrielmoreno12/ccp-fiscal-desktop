@@ -61,3 +61,9 @@ O protocolo 12 recebe o campo booleano `noMovement` em `pgdas-v2` e `documents-o
 A extensão aceita esse modo apenas com receita e DAS iguais a `0.00`. Preenche mercado interno e externo com zero e segue ao resumo sem marcar atividades. A validação de matriz, PA, regime, receita e total e a reserva única continuam obrigatórias. Tela desconhecida ou resumo ausente não autoriza a transmissão.
 
 O host só aceita o recibo para esse pacote. O Desktop confere CNPJ, período, receita e débito do PDF antes de registrar o arquivo e verificar sua integridade. O lote persistido identifica a modalidade pelo DAS canônico `0.00`, exclusivo desse fluxo. A retomada de documentos nunca transmite. Os demais envios continuam exigindo recibo e guia.
+
+## Bridge 0.14.1 · Entrada e valores fixos do PGDAS-D
+
+Na entrada, o estado não terminal `captcha` orienta a pessoa a confirmar “Sou humano”. O Bridge não interage com o desafio nem lê a resposta do hCaptcha. Só aciona Prosseguir após observar o botão passar de bloqueado para habilitado no mesmo documento, uma vez, sob o perfil confirmado. Se a transição não for visível, a pessoa também pode clicar em Prosseguir. A espera mantém o limite de validade do pacote e aceita pausa e cancelamento.
+
+Em Valores Fixos, campos vazios ficam intocados. Zeros são removidos sem foco e sem blur. A fase `fixedCheck` relê os campos antes do cálculo. Valor não nulo ou máscara que repõe zeros bloqueia o avanço. A regra vale para ICMS e ISS, inclusive no envio sem movimento. Receita e folha continuam com suas regras próprias.
