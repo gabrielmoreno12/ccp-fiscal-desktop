@@ -53,3 +53,11 @@ Desktop e Bridge podem evoluir de forma semi-independente. Releases do Desktop p
 A integração está funcional nas releases recentes. Handshake formal de compatibilidade e documentação detalhada de todos os comandos ainda estão em evolução.
 
 FEAT-007 sobe a Bridge para **0.13.0**. O protocolo permanece **12**: as ações `reinf-pdf-capability`, `reinf-pdf-capability-poll`, `reinf-pdf-capability-result`, `reinf-pdf-poll`, `reinf-pdf-chunk` e `reinf-pdf-result` são aditivas; Desktop e Bridge 0.12.0 ignoram o que não conhecem, e o handshake PGDAS continua exigindo protocolo 12. A extensão navega o Totalizador, confere o recibo, captura o PDF oficial e envia os bytes em blocos. Antes da fase 2 o Desktop consulta a capability e a versão; Bridge < 0.13.0 ou sem resposta deixa `pdf_pendente` e a UI mostra `Atualize a Bridge para 0.13.0 para baixar os PDFs`. Relatório ausente vira `pdf_erro` com `relatório indisponível`.
+
+## PGDAS-D sem movimento · Bridge 0.14.0
+
+O protocolo 12 recebe o campo booleano `noMovement` em `pgdas-v2` e `documents-only`. Para o fluxo sem movimento, o Desktop exige conferência concluída para o mesmo CNPJ e PA, com receita, imposto e partilha zerados. Só uma consulta de produção completa pode confirmar ausência de notas normais. No Anexo I, o cache SAT-SC deve confirmar a ausência de vendas. O SN sem anexo usa a consulta NFS-e e verifica se há indícios de vendas no SAT-SC.
+
+A extensão aceita esse modo apenas com receita e DAS iguais a `0.00`. Preenche mercado interno e externo com zero e segue ao resumo sem marcar atividades. A validação de matriz, PA, regime, receita e total e a reserva única continuam obrigatórias. Tela desconhecida ou resumo ausente não autoriza a transmissão.
+
+O host só aceita o recibo para esse pacote. O Desktop confere CNPJ, período, receita e débito do PDF antes de registrar o arquivo e verificar sua integridade. O lote persistido identifica a modalidade pelo DAS canônico `0.00`, exclusivo desse fluxo. A retomada de documentos nunca transmite. Os demais envios continuam exigindo recibo e guia.

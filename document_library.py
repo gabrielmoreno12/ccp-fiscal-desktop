@@ -32,7 +32,7 @@ class Package:
 
     @property
     def complete(self):
-        return self.states == ('Localizado', 'Localizada')
+        return self.states == ('Localizado', 'Localizada') or (self.das == 0 and self.states == ('Localizado','Não se aplica'))
 
     @property
     def date(self):
@@ -74,6 +74,8 @@ def load():
         valid, duplicate = inspect_pair(files)
         states = tuple(ok if kind in valid else 'Indisponível' if kind in files else 'Sem registro'
                        for kind, ok in [('receipt','Localizado'), ('guide','Localizada')])
+        if das == 0 and 'guide' not in files:
+            states = (states[0], 'Não se aplica')
         if duplicate:
             states = ('Conferir', 'Conferir')
         key = cnpj, period
@@ -91,7 +93,7 @@ def filtered(rows, query='', period='', status='', history=False):
             and (not status or (status == 'ok' and r.complete)
                  or (status == 'missing' and not r.complete)
                  or (status == 'receipt' and r.states[0] != 'Localizado')
-                 or (status == 'guide' and r.states[1] != 'Localizada'))]
+                 or (status == 'guide' and r.states[1] not in ('Localizada','Não se aplica')))]
 
 
 def summary(rows):
@@ -99,7 +101,7 @@ def summary(rows):
     total = sum((r.das for r in current if r.das is not None), Decimal(0))
     unknown = sum(r.das is None for r in current)
     complete = sum(r.complete for r in current)
-    return (f'{len(current)} atuais  •  {complete} com ambos os PDFs  •  {len(current)-complete} incompletos'
+    return (f'{len(current)} atuais  •  {complete} com a documentação completa  •  {len(current)-complete} incompletos'
             f'  •  DAS registrado: {money(total)}' + (f' ({unknown} sem valor)' if unknown else '')
             + (f'  •  {len(rows)-len(current)} anteriores fora dos totais' if len(rows)>len(current) else ''))
 
@@ -146,7 +148,9 @@ def checked_pdf(row, index):
     text = reader.read_text(io.BytesIO(data))
     context = dict(cnpj=row.cnpj, period=row.period)
     if index == 0:
-        principal = reader.receipt(text, context)['debt']
+        receipt = reader.receipt(text, context)
+        if row.das == 0 and receipt['revenue'] != 0:raise ValueError('Receita divergente')
+        principal = receipt['debt']
     else:
         reader.identity(text, context)
         months = re.findall(r'\b('+'|'.join(reader.MONTHS)+r')/(\d{4})\b',text,re.I)
@@ -166,13 +170,14 @@ def bundle(target, rows):
     if not rows or any(r.previous or not r.complete or r.das is None
                        or not re.fullmatch('[0-9]{14}', r.cnpj) or not PERIOD.fullmatch(r.period)
                        for r in rows):
-        raise ValueError('Selecione apenas pacotes atuais com ambos os PDFs e valor registrado.')
+        raise ValueError('Selecione apenas pacotes atuais com a documentação completa e valor registrado.')
     if len({(r.cnpj, r.period) for r in rows}) != len(rows):
         raise ValueError('Competência duplicada para a mesma empresa.')
     with new_file(target) as temp, zipfile.ZipFile(temp,'w',compression=zipfile.ZIP_DEFLATED) as archive:
         for row in rows:
             month, year = row.period.split('/')
             for index, title in enumerate(('RECIBO PGDAS', 'GUIA DAS')):
+                if index == 1 and row.states[1] == 'Não se aplica':continue
                 try:
                     data = checked_pdf(row, index)
                 except Exception as exc:

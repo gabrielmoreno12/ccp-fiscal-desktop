@@ -99,7 +99,7 @@ class Documents(QWidget):
         self.search.setClearButtonEnabled(True)
         filters.addWidget(self.search,1)
         self.period = options([('', 'Todas as competências')])
-        self.status = options([('', 'Todos os documentos'),('ok','Ambos localizados'),
+        self.status = options([('', 'Todos os documentos'),('ok','Completos'),
                                ('missing','Incompletos'),('receipt','Falta recibo'),('guide','Falta guia')])
         self.history = QCheckBox('Incluir anteriores')
         for control in (self.period, self.status, self.history):
@@ -261,6 +261,7 @@ class Documents(QWidget):
             return
         row = self.model.rows[i]
         path = row.paths[col-4]
+        if row.states[col-4] == 'Não se aplica':return
         if row.states[col-4]=='Conferir' or not lib.accessible(path, header=True) or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             self.note.setText('PDF indisponível. Verifique o arquivo e atualize a lista.')
 
@@ -281,7 +282,7 @@ class Documents(QWidget):
         if not rows or self.task:
             return
         if kind=='zip' and any(r.previous or not r.complete for r in rows):
-            self.note.setText('Para gerar o ZIP, selecione apenas pacotes atuais com os dois PDFs ou filtre por Ambos localizados e desmarque Incluir anteriores.')
+            self.note.setText('Para gerar o ZIP, selecione apenas pacotes atuais com a documentação completa ou filtre por Completos e desmarque Incluir anteriores.')
             return
         name = 'CCP-Documentos-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.'+kind
         dest,_ = QFileDialog.getSaveFileName(self, f'Exportar {len(rows)} pacote(s)', name,

@@ -18,6 +18,16 @@ def _replace_das(lines, calculated, due, basis):
     return updated
 
 
+def confirm_empty_period(base, data, lines):
+    """SN may omit the annex at zero. Do not ignore conflicting SAT sales."""
+    period = f"{data['year']:04d}-{data['month']:02d}"
+    sat = read_cache(base, data['cnpj'], period)
+    if not sat['missing'] and (sat['sales'] or sat['review'] or sat['sale_notes'] or (sat['rows'] and not sat['complete'])):
+        lines.append('REVISÃO MANUAL OBRIGATÓRIA — movimento ou pendência no SAT-SC.')
+        return
+    lines.append('Sem movimento confirmado: NFS-e')
+
+
 def cross_check(base, data, calc, lines):
     """Append SAT-SC evidence for Comércio. Never treat missing cache as zero."""
     period = f"{data['year']:04d}-{data['month']:02d}"
@@ -52,6 +62,8 @@ def cross_check(base, data, calc, lines):
             lines = _replace_das(lines, independent['total'], data['due'],
                                  'receita SAT-SC; RBT12 informado pelo Domínio.')
             lines.extend('SAT-SC ' + name + ': ' + str(value) for name, value in independent['amounts'].items())
+        elif actual == 0 and not evidence.get('sale_notes') and data['revenue'] == data['due'] == calc['total'] == 0:
+            lines.append('Sem movimento confirmado: SAT-SC')
         elif actual == 0:
             lines = _replace_das(lines, Decimal('0.00'), data['due'],
                                  'nenhuma venda SAT-SC localizada; revisão obrigatória.')

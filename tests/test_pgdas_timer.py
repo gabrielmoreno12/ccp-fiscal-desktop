@@ -197,6 +197,99 @@ class QtClockTests(unittest.TestCase):
         self.assertFalse(self.w.pgdas_clock_timer.isActive())
         self.assertEqual(self.w.pgdas_clock_label.text(), '00:06')
 
+    def empty_report(self, **changes):
+        from decimal import Decimal
+        from das_tax import TAXES
+        zero = Decimal('0.00')
+        amounts = dict.fromkeys(TAXES, zero)
+        data = dict(cnpj='12345678000195', year=2026, month=11, revenue=zero,
+                    rbt12=Decimal('81000'), due=zero,
+                    calculation=dict(band=None, effective=None, total=zero,
+                                     amounts=amounts, reported=amounts, differences=amounts))
+        notes = dict(cnpj=data['cnpj'], year=2026, month=11, env='Produção', complete=True,
+                     totals={'NORMAL':zero}, counts={'NORMAL':0,'A CONFERIR':0}, rows=[])
+        notes.update(changes)
+        with patch('das_report.read_pdf', return_value=data):
+            return self.w.audit_das_file('sn.pdf', None, [notes], set(), (2026,11), data['cnpj'])
+
+    def test_zero_available_and_receipt_completes_lot(self):
+        import bridge_job as jobs
+        import bridge_monitor as journal
+        import document_library
+        import lot_store
+        report = self.empty_report()
+        self.w.add_das_row(report,'Teste')
+        self.assertEqual(self.w.das_rows[-1][1],jobs.AVAILABLE,self.w.das_rows[-1][0])
+        c = jobs.eligible(report)
+        lot_store.create([((c['cnpj'],c['period']),c['fingerprint'])],self.base)
+        job = jobs.dispatch(report,before_publish=lot_store.claim)
+        self.assertTrue(job['noMovement'])
+        self.assertTrue(jobs.progress(job['id'],'summary','0.00'))
+        self.assertFalse(jobs.reserve(job['id'],'0.01'))
+        self.assertTrue(jobs.reserve(job['id'],'0.00'))
+        self.assertFalse(jobs.reserve(job['id'],'0.00'))
+        self.w.start_pgdas_clock()
+        self.assertFalse(jobs.progress(job['id'],'complete'))
+        path = self.base/'recibo.pdf'
+        path.write_bytes(b'%PDF-1.4 receipt')
+        journal.record_document(job,'receipt',path)
+        self.assertTrue(jobs.progress(job['id'],'complete'))
+        lot_store.reconcile()
+        self.assertEqual(lot_store.snapshot(),[])
+        self.assertTrue(document_library.load()[0].complete)
+        self.w.pilot_timer.timeout.emit()
+        self.assertFalse(self.w.pgdas_clock.timer.running)
+        self.assertIsNone(jobs.active())
+        with self.assertRaises(ValueError):
+            jobs.eligible(report)
+        recovered = jobs.documents_only(c,'Teste')
+        self.assertTrue(recovered['noMovement'])
+        self.assertEqual(journal.required_documents(recovered),{'receipt'})
+        jobs.cancel()
+
+    def test_no_movement_requires_complete_matching_notes(self):
+        import bridge_job as jobs
+        for changes in [dict(complete=False),dict(month=10),dict(cnpj='00000000001082'),
+                        dict(failures=1),dict(counts={'NORMAL':0,'A CONFERIR':1}),
+                        dict(totals={'NORMAL':1}),dict(env='Homologação')]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                jobs.eligible(self.empty_report(**changes))
+        with patch('das_sat.read_cache',return_value={'missing':False,'sales':100}):
+            with self.assertRaises(ValueError):
+                jobs.eligible(self.empty_report())
+
+    def test_zero_receipt_archive_recovery_and_zip(self):
+        from test_pgdas_documents import RECEIPT
+        from bridge_archive import archive, recover_documents
+        import bridge_job as jobs
+        import document_library as library
+        import zipfile
+        from reportlab.pdfgen.canvas import Canvas
+        c = jobs.eligible(self.empty_report())
+        folders = {c['cnpj']:'7 - Teste'}
+        folder = self.base/'7 - Teste'/'2026'/'11-2026'
+        folder.mkdir(parents=True)
+        receipt = RECEIPT.replace('0001-99','0001-95').replace('8.400,00','0,00').replace('504,00','0,00')
+        path = self.base/'in.pdf'
+        canvas = Canvas(str(path))
+        for i,line in enumerate(receipt.splitlines()):
+            canvas.drawString(20, 780-i*20, line)
+        canvas.save()
+        with self.assertRaises(ValueError):
+            archive(path,c,self.base,folders,parsed=(path.read_bytes(),receipt.replace('0,00','1,00',1)))
+        kind, _, target = archive(path,c,self.base,folders)
+        self.assertEqual(kind,'receipt')
+        self.assertTrue(target.parent.samefile(folder))
+        self.assertTrue(recover_documents(c,self.base,folders))
+        package = library.load()
+        self.assertTrue(package[0].complete)
+        self.assertEqual(library.filtered(package,status='guide'),[])
+        dest = self.base/'pacote.zip'
+        library.bundle(dest,package)
+        with zipfile.ZipFile(dest) as z:
+            self.assertEqual(sum(name.endswith('.pdf') for name in z.namelist()),1)
+            self.assertIn('RECIBO PGDAS',z.namelist()[0])
+
     def _complete_job(self, job):
         import bridge_job as jobs
         import bridge_monitor as journal

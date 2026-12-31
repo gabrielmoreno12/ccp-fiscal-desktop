@@ -176,9 +176,14 @@ test('Mudança da página entre leitura e ação não dispensa a reserva',()=>{
   assert.deepEqual(clicks,[]);
 });
 
-function runtimeFixture({divergent=false,recover=false}={}){
+function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
   const j={...job,allowRectification:true};
   const f=fixture(),{page,step,Input,element}=f;
+  if(noMovement){
+    Object.assign(j,{noMovement:true,annex:'Não aplicável',revenue:'0.00',das:'0.00'});
+    f.tax.rows[1].cells.forEach(cell=>cell.innerText='0,00');
+    f.revenue.rows[1].cells[1].innerText='0,00';
+  }
   const h=header.replace('Original','Retificadora');
   const stored={enabled:true,pilot:{...j,phase:'rpa',stage:'period',tabId:1}};
   const docs=[],events=[],downloads=[],listeners={};
@@ -397,4 +402,19 @@ test('Uma conexão para 1 MiB, blocos íntegros e encerramento',async()=>{
   await vm.runInContext("capturePdf(1,'frame','local','guide','fixture')",x.context);
   assert.equal(ports,1);assert.equal(closed,1);assert.equal(chunks.length,43);
   assert.deepEqual(Buffer.concat(chunks),bytes);
+});
+
+test('Sem movimento exige total zero, transmite uma vez e conclui só com recibo',async()=>{
+ for(const recover of [false,true]){
+   const x=runtimeFixture({noMovement:true,recover});
+   await vm.runInContext('runJob()',x.context);
+   assert.deepEqual(x.docs,['receipt']);
+   assert.equal(x.events.at(-1),'complete');
+   assert.equal(x.clicks.filter(c=>c==='Transmitir').length,recover?0:1);
+   assert.ok(!x.clicks.includes('Gerar DAS'));
+ }
+ const x=runtimeFixture({noMovement:true,divergent:true});
+ await vm.runInContext('runJob()',x.context);
+ assert.ok(!x.clicks.includes('Transmitir'));
+ assert.ok(!x.events.includes('reserve'));
 });
