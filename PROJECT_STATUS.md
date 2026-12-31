@@ -9,13 +9,13 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 | Desktop (código) | v0.99-beta.12 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
-| Desktop (última release com assets) | v0.99-beta.11 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.008.728 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
+| Desktop (última release com assets) | v0.99-beta.12 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.010.054 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
 | Bridge | 0.14.1 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
-## Último commit aprovado (fonte da beta.11)
+## Último commit aprovado (fonte da beta.12)
 
-`65e2fe1a1287487ee894df27b24465c45013b380`  
+`8af17733cc36055ff02db3ca827d91dfc67e70cd`  
 (branch `develop/bridge-estabilidade-012`)
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
@@ -65,3 +65,5 @@ A Bridge 0.14.0 permite concluir com recibo único. A [beta.11](https://github.c
 ## Bridge 0.14.1 · PGDAS-D
 
 A entrada com hCaptcha requer confirmação humana. O Bridge detecta a tela e aguarda a liberação de Prosseguir. Os campos fixos de ICMS e ISS devem ficar vazios. Verificação com telas simuladas, sem transmissão fiscal real.
+
+[Beta.12 publicada](https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/tag/v0.99-beta.12) pelo fluxo de distribuição com instalador e SHA-256 conferidos. Instalação, atualização e reinício aprovados no Windows.
