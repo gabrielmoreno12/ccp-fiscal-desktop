@@ -1,4 +1,4 @@
-# Em desenvolvimento
+# v0.99-beta.12
 
 - Bridge 0.14.1 · ICMS e ISS fixos ficam vazios antes de calcular. Na entrada do PGDAS-D, o Bridge avisa sobre a verificação humana e acompanha a liberação de Prosseguir após confirmação manual.
 
