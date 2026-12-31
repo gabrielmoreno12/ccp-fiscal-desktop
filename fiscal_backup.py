@@ -28,7 +28,9 @@ LABELS={'empresas.json':'Cadastro de empresas', 'configuracoes.json':'Pasta, amb
         LEDGER:'Bloqueios de envio'}
 TABLES={MONITOR:('events','documents','annotations','audit','stats_das','stats_xml','stats_nfse'),
         ASSISTED:('assisted',),SAT:('docs','doc_index','state'),
-        REINF:('attempts','event_results','leases','r1000_periodos')}
+        REINF:('attempts','event_results','leases','r1000_periodos',
+               'r1000_consultas','r1000_marcacoes','batch_leases','batch_items',
+               'batch_stages')}
 LOCK=re.compile(r'envio-[0-9]{14}-(?:0[1-9]|1[0-2])-[0-9]{4}(?:-historico-[a-f0-9]{32})?\.json')
 MANIFEST='manifesto.json'
 

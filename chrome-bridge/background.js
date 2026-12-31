@@ -88,6 +88,42 @@ chrome.alarms.create('cleanup-archived',{periodInMinutes:1});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cleanup-archived')serializeTracking(cleanArchivedDownloads).catch(()=>{});});
 let polling=false;
 const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'];
+try{importScripts('reinf_pdf.js');}catch{}
+async function runReinfPdf(){
+  const polled=await native({action:'reinf-pdf-poll'});
+  const job=polled&&polled.job;
+  if(!job||!job.id||job.done)return false;
+  const tabs=await chrome.tabs.query({});
+  const tab=tabs.find(t=>/^https:\/\/(cav|www3\.cav)\.receita\.(fazenda|economia|federal)\.gov\.br\//i.test(t.url||''));
+  if(!tab){
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:'Abra o e-CAC autenticado para baixar o PDF oficial.'}});
+    return true;
+  }
+  const step=async action=>{
+    const [out]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:(act,j)=>ReinfPdfNav.portal(act,j),args:[action,{period:job.period,recibo:job.recibo,cnpj:job.cnpj}]});
+    return out&&out.result;
+  };
+  try{
+    if((tab.url||'').includes('www3.cav.receita'))await step('open-lista');
+    await step('search');
+    const total=await step('total');
+    if(total&&total.code==='mismatch'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:total.protocol,error:total.msg}});
+      return true;
+    }
+    const read=await step('read-totalizer');
+    if(!read||read.code==='mismatch'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read&&read.protocol,error:(read&&read.msg)||'Totalizador sem recibo conferido'}});
+      return true;
+    }
+    if(read.code!=='receipt')return true;
+    await step('request-pdf');
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read.protocol,error:'Captura do PDF oficial ainda depende da sessão e-CAC aberta; retome a fase 2.'}});
+  }catch(e){
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:String(e&&e.message||e)}});
+  }
+  return true;
+}
 async function pollControl(){
   if(polling)return;
   polling=true;
@@ -95,6 +131,7 @@ async function pollControl(){
     const {enabled=true}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
     if(await runJob())return;
+    if(await runReinfPdf())return;
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
     if(!commands.includes(p?.command)||!/^[a-f0-9]{32}$/.test(p.id))return;
     let screen=null,values=null;

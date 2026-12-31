@@ -16,6 +16,22 @@ def handle(msg):
         folder=Path(sys.executable).parent/"extension-update"
         version=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))["version"]
         return dict(version=version,folder=str(folder),active=bool(bridge_job.active()))
+    if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-capability':
+        # Protocol 12 stays. Old Desktop ignores this action.
+        return {'ok':True,'protocol':12,'reinfPdf':True,
+                'path':'e-CAC > EFD-Reinf > Fechamento R-2099 > periodo > Totalizador > Relatorio de fechamento (PDF)'}
+    if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-poll':
+        path=bridge_control.root()/'reinf-pdf-job.json'
+        try:
+            job=json.loads(path.read_text(encoding='utf-8'))
+        except (OSError,ValueError):
+            return {'job':None}
+        return {'job':job}
+    if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-result':
+        if not isinstance(msg.get('result'),dict):
+            raise ValueError('Resultado de PDF inválido')
+        bridge_control.write(bridge_control.root()/'reinf-pdf-result.json', msg['result'])
+        return {'ok':True}
     if isinstance(msg,dict) and msg.get('action') in ('pdf-chunk','pdf-finish','pdf-abort'):
         import base64, re
         job=bridge_job.active()

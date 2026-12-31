@@ -46,3 +46,4 @@ SVG = {
 }
 SVG['20']='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M1 8h3v6H1zM6.5 2h3v12h-3zM12 5h3v9h-3z"/></svg>'
 SVG['21']='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M3 0h1.5v2h7V0H13v2h1a2 2 0 012 2v10a2 2 0 01-2 2H2a2 2 0 01-2-2V4a2 2 0 012-2h1zm-1 3.5a.5.5 0 00-.5.5v1h13V4a.5.5 0 00-.5-.5zm-.5 3v7.3q0 .7.7.7h11.6q.7 0 .7-.7V6.5zm3 4 1-1L7 11l3.5-3.5 1 1L7 13z"/></svg>'
+SVG['16']='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M2 2.75C2 1.784 2.784 1 3.75 1h6.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 10.25 15h-6.5A1.75 1.75 0 0 1 2 13.25V2.75Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h6.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25h-6.5ZM5 4.5h4v1.5H5V4.5Zm0 3h4V9H5V7.5Zm0 3h2.5V12H5v-1.5Z"/></svg>'
