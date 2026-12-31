@@ -9,13 +9,13 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 | Desktop (código) | v0.99-beta.13 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
-| Desktop (última release com assets) | v0.99-beta.12 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.010.054 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
+| Desktop (última release com assets) | v0.99-beta.13 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.025.228 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
 | Bridge | 0.14.2 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
-## Último commit aprovado (fonte da beta.12)
+## Último commit aprovado (fonte da beta.13)
 
-`8af17733cc36055ff02db3ca827d91dfc67e70cd`  
+`01b34af5d4c70a87eab24a8ecd59cae4af8c599a`  
 (branch `develop/bridge-estabilidade-012`)
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
@@ -71,3 +71,5 @@ A entrada com hCaptcha requer confirmação humana. O Bridge detecta a tela e ag
 ## Bridge 0.14.2 · Geração e recuperação da guia DAS
 
 Correção do cenário RISK-014 sobre a beta.12. Na tela sem período, a retomada depende do recibo validado e dos valores concordantes. Somente baixar PDFs reconhece um recibo íntegro da tentativa original na pasta da competência. Testes com portal simulado, sem transmissão real. Confira o fluxo em BRIDGE_PROTOCOL.md.
+
+[Beta.13 publicada](https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/tag/v0.99-beta.13) com instalador e SHA-256 conferidos. Instalação, atualização e reinício aprovados no Windows. O PR #22 cobre a geração com PA ausente e a recuperação somente da guia após recibo validado.
