@@ -2264,6 +2264,9 @@ class Window(QMainWindow):
             # monitor.sqlite3 before Windows releases this profile on exit.
             if self.history_reader is not None and self.history_reader.is_alive():
                 self.history_reader.join(timeout=3.5)
+            backup_thread=getattr(self,'backup_thread',None)
+            if backup_thread is not None and backup_thread.is_alive():
+                backup_thread.join(timeout=30)
             self.homologacao.shutdown()
             e.accept()
 if __name__=='__main__':

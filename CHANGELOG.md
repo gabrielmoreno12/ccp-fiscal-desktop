@@ -8,6 +8,7 @@
 - Produção permanece bloqueada por padrão. A aba EFD-Reinf só libera Produção por ação explícita, com confirmação digitada; a liberação não persiste ao reabrir o app.
 - Bridge 0.13.0: a extensão passa a capturar o PDF oficial da EFD-Reinf. O protocolo permanece 12 porque as ações `reinf-pdf-*` são aditivas e o Desktop antigo as ignora. Bridge anterior a 0.13.0 deixa a fase 2 em `pdf_pendente` e a UI pede a atualização.
 - Item `processing` de lote morto vira `uncertain`, consulta o fechamento oficial e só então aceita com recibo válido ou libera reenvio se a consulta comprovar inexistência. `reinf-pdf-result` só aceita PDF dentro do staging. A aba EFD-Reinf mostra recibo, protocolo, PDF e motivo, com botão para abrir a pasta.
+- Ao fechar o Desktop, a thread do backup diário é aguardada para o Windows liberar `monitor.sqlite3`.
 
 # v0.99-beta.9
 

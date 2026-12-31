@@ -18,6 +18,7 @@ def idle(w):
 
 def install(w):
     w.backup_running=False
+    w.backup_thread=None
     timer=QTimer(w)
     w.daily_timer=timer
     verified={}
@@ -32,7 +33,9 @@ def install(w):
                 backup.daily(base,verified)
                 output.put(('backup_end',True))
             except Exception:output.put(('backup_end',False))
-        Thread(target=task,daemon=True).start()
+        worker=Thread(target=task,daemon=True)
+        w.backup_thread=worker
+        worker.start()
     timer.timeout.connect(start)
     timer.start(15000)
 
