@@ -279,7 +279,7 @@ class QtClockTests(unittest.TestCase):
             archive(path,c,self.base,folders,parsed=(path.read_bytes(),receipt.replace('0,00','1,00',1)))
         kind, _, target = archive(path,c,self.base,folders)
         self.assertEqual(kind,'receipt')
-        self.assertEqual(target.parent, folder)
+        self.assertTrue(target.parent.samefile(folder))
         self.assertTrue(recover_documents(c,self.base,folders))
         package = library.load()
         self.assertTrue(package[0].complete)
