@@ -33,19 +33,34 @@ def _retorno(cd, desc, protocolo='', eventos=None, tp_insc='1', nr_insc='0000000
 
 def _recibo(event_id, recibo):
     return (
-        '<Reinf><retornoEvento><ideStatus><cdRetorno>0</cdRetorno>'
-        '<descRetorno>Sucesso</descRetorno></ideStatus>'
-        f'<infoRecEv><nrRecibo>{recibo}</nrRecibo><idEv>{event_id}</idEv></infoRecEv>'
-        '</retornoEvento></Reinf>'
+        '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/evtTotal/v2_01_02">'
+        '<evtTotal>'
+        '<ideRecRetorno><ideStatus><cdRetorno>0</cdRetorno>'
+        '<descRetorno>SUCESSO</descRetorno></ideStatus></ideRecRetorno>'
+        '<infoRecEv>'
+        f'<nrRecArqBase>{recibo}</nrRecArqBase>'
+        '<dhRecepcao>2026-12-31T00:00:00</dhRecepcao>'
+        '<dhProcess>2026-12-31T00:00:01</dhProcess>'
+        '<tpEv>R-1000</tpEv>'
+        f'<idEv>{event_id}</idEv>'
+        '<hash>abc123sintetico</hash>'
+        '</infoRecEv></evtTotal></Reinf>'
     )
 
 
 def _rejeicao(event_id, motivo):
     return (
-        '<Reinf><retornoEvento><ideStatus><cdRetorno>1</cdRetorno>'
-        f'<descRetorno>{motivo}</descRetorno></ideStatus>'
-        f'<infoRecEv><idEv>{event_id}</idEv></infoRecEv>'
-        '</retornoEvento></Reinf>'
+        '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/evtTotal/v2_01_02">'
+        '<evtTotal>'
+        '<ideRecRetorno><ideStatus><cdRetorno>1</cdRetorno>'
+        f'<descRetorno>{motivo}</descRetorno></ideStatus></ideRecRetorno>'
+        '<infoRecEv>'
+        '<dhRecepcao>2026-12-31T00:00:00</dhRecepcao>'
+        '<dhProcess>2026-12-31T00:00:01</dhProcess>'
+        '<tpEv>R-1000</tpEv>'
+        f'<idEv>{event_id}</idEv>'
+        '<hash>abc123sintetico</hash>'
+        '</infoRecEv></evtTotal></Reinf>'
     )
 
 
@@ -87,7 +102,7 @@ class LocalSimulator:
         if self.mode == 'partial':
             for index, event_id in enumerate(stored['ids']):
                 if index == 0:
-                    eventos.append({'id': event_id, 'xml': _recibo(event_id, '1.2.' + event_id[-8:])})
+                    eventos.append({'id': event_id, 'xml': _recibo(event_id, '10000-03-1000-2612-10000')})
                 else:
                     eventos.append({'id': event_id, 'xml': _rejeicao(event_id, 'Evento recusado')})
             body = _retorno(3, 'Lote processado com ocorrencias', protocolo, eventos, nr_insc=self.nr_insc)
@@ -97,7 +112,30 @@ class LocalSimulator:
                        for event_id in stored['ids']]
             body = _retorno(3, 'Lote processado com ocorrencias', protocolo, eventos, nr_insc=self.nr_insc)
             return HttpResult(200, body, {})
-        eventos = [{'id': event_id, 'xml': _recibo(event_id, '1.2.' + event_id[-8:])}
+        eventos = [{'id': event_id, 'xml': _recibo(event_id, '10000-03-1000-2612-10000')}
                    for event_id in stored['ids']]
         body = _retorno(2, 'Lote processado', protocolo, eventos, nr_insc=self.nr_insc)
         return HttpResult(200, body, {})
+
+    def get_recibo_r1000(self, tp_insc, nr_insc):
+        self.consultas = getattr(self, 'consultas', 0) + 1
+        periodos = getattr(self, 'r1000_periodos', None) or []
+        if not periodos:
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01">'
+                '<ideStatus><cdRetorno>0</cdRetorno><descRetorno>Nenhum evento encontrado</descRetorno>'
+                '</ideStatus></Reinf>'
+            ).encode('utf-8')
+            return HttpResult(404, xml, {})
+        eventos = []
+        for item in periodos:
+            fim = f'<fimValid>{item["fimValid"]}</fimValid>' if item.get('fimValid') else ''
+            eventos.append(f'<evento><iniValid>{item["iniValid"]}</iniValid>{fim}</evento>')
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01">'
+            '<ideStatus><cdRetorno>1</cdRetorno><descRetorno>Um ou mais eventos encontrados</descRetorno>'
+            '</ideStatus><retornoEventos>' + ''.join(eventos) + '</retornoEventos></Reinf>'
+        ).encode('utf-8')
+        return HttpResult(200, xml, {})

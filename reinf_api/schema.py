@@ -7,17 +7,20 @@ from lxml import etree
 from reinf_api.logging import emit
 
 EVENT_NS = {
+    'R-1000': 'http://www.reinf.esocial.gov.br/schemas/evtInfoContribuinte/v2_01_02',
     'R-2099': 'http://www.reinf.esocial.gov.br/schemas/evtFechamento/v2_01_02',
     'R-4010': 'http://www.reinf.esocial.gov.br/schemas/evt4010PagtoBeneficiarioPF/v2_01_02',
     'R-4020': 'http://www.reinf.esocial.gov.br/schemas/evt4020PagtoBeneficiarioPJ/v2_01_02',
 }
 EVENT_XSD = {
+    'R-1000': 'R-1000-evtInfoContribuinte-v2_01_02.xsd',
     'R-2099': 'R-2099-evtFechamento-v2_01_02.xsd',
     'R-4010': 'R-4010-evt4010PagtoBeneficiarioPF-v2_01_02.xsd',
     'R-4020': 'R-4020-evt4020PagtoBeneficiarioPJ-v2_01_02.xsd',
 }
 LOTE_ENVIO = 'envioLoteEventosAssincrono-v1_00_00.xsd'
 LOTE_RETORNO = 'retornoLoteEventosAssincrono-v1_00_00.xsd'
+RECIBO_RETORNO = 'retornoRecibosChaveEvento-v1_05_01.xsd'
 PARSER = etree.XMLParser(resolve_entities=False, no_network=True, dtd_validation=False, huge_tree=False)
 
 
@@ -69,3 +72,7 @@ def validate_lote_envio(data, log=None):
 
 def validate_lote_retorno(data, log=None):
     return validate(data, LOTE_RETORNO, log)
+
+
+def validate_recibo_retorno(data, log=None):
+    return validate(data, RECIBO_RETORNO, log)

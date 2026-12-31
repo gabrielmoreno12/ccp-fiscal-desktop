@@ -8,6 +8,7 @@ SEPARATORS = re.compile(r'[.\-/\s]')
 CNPJ = re.compile(r'[0-9A-Z]{8}|[0-9A-Z]{14}')
 CPF = re.compile(r'[0-9]{11}')
 COMPETENCIA = re.compile(r'20[1-9][0-9]-(0[1-9]|1[0-2])')
+EVENT_ID = re.compile(r'ID([12])([0-9A-Z]{14})([0-9]{19})')
 
 
 class IdentityError(ValueError):
@@ -60,3 +61,16 @@ def competencia_ok(value):
     if not COMPETENCIA.fullmatch(text):
         raise IdentityError('Competência inválida; use AAAA-MM')
     return text
+
+
+def is_legacy_event_id(ident, tp_insc, nr_insc):
+    """True when a CNPJ event Id still carries the full 14-character inscription."""
+    match = EVENT_ID.fullmatch(str(ident or ''))
+    if not match:
+        return False
+    tp, body, _stamp = match.groups()
+    tp_insc, nr_insc = classify_inscricao(nr_insc, tp_insc)
+    if int(tp) != int(tp_insc) or tp_insc != 1 or len(nr_insc) != 14:
+        return False
+    current = contribuinte_nr_insc(nr_insc, tp_insc).ljust(14, '0')
+    return body == nr_insc and body != current

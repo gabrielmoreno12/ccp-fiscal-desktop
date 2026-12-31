@@ -1,9 +1,12 @@
 """Send and consult asynchronous Reinf batches with crash-safe persistence."""
 from batch import Cancelled, Control
-from reinf_api.events import FUTURE_EVENTS, build_r2099_sem_movimento, wrap_lote
+from reinf_api.contribuinte import periodo_cobre, validate_contribuinte
+from reinf_api.events import (
+    FUTURE_EVENTS, build_r1000_inclusao, build_r2099_sem_movimento, wrap_lote,
+)
 from reinf_api.identity import classify_inscricao, competencia_ok, contribuinte_nr_insc
 from reinf_api.logging import emit
-from reinf_api.retorno import parse_retorno
+from reinf_api.retorno import parse_recibo_r1000, parse_retorno
 from reinf_api.schema import validate_event, validate_lote_envio
 from reinf_api.sign import load_a1, sign_event, verify_event
 from reinf_api import store
@@ -13,7 +16,9 @@ from reinf_api.transport import RequestsTransport, UncertainPost
 NETWORK_ERRORS = (UncertainPost, RequestException)
 
 DEFAULT_ENV = 'restrita'
-POLL_LIMIT = 8
+DEFAULT_POLL_DELAYS = (2, 3, 5, 8, 13, 21)
+DEFAULT_POLL_BUDGET = 60
+ALREADY_EXISTS = ('já existe', 'ja existe', 'ms0022', 'ms1005')
 
 
 class ReinfError(RuntimeError):
@@ -64,26 +69,62 @@ def _control(cfg):
     return cfg.get('control') or Control()
 
 
+def _sleeper(cfg, control):
+    sleeper = (cfg or {}).get('sleep')
+    if sleeper is not None:
+        return sleeper
+    return control.wait
+
+
+def _clock(cfg):
+    clock = (cfg or {}).get('clock')
+    if clock is not None:
+        return clock
+    import time
+    return time.monotonic
+
+
+def _poll_delays(cfg):
+    delays = (cfg or {}).get('poll_delays') or DEFAULT_POLL_DELAYS
+    return tuple(float(item) for item in delays)
+
+
 def _lote_status(parsed):
     eventos = parsed['eventos']
     if parsed['cd'] == 1 or not eventos:
         return 'processing'
     accepted = [item for item in eventos if item['status'] == 'accepted']
     rejected = [item for item in eventos if item['status'] == 'rejected']
-    if accepted and rejected:
+    already = [item for item in eventos if item['status'] == 'already_exists']
+    uncertain = [item for item in eventos if item['status'] == 'uncertain']
+    if already and not rejected and not uncertain:
+        return 'already_exists' if not accepted else 'accepted'
+    if accepted and (rejected or uncertain):
         return 'partial'
-    if rejected and not accepted:
+    if rejected and not accepted and not uncertain:
         return 'rejected'
     if accepted and len(accepted) == len(eventos):
         return 'accepted'
+    if uncertain:
+        return 'uncertain'
     return 'processing'
+
+
+def _already_exists(text):
+    blob = str(text or '').lower()
+    return any(token in blob for token in ALREADY_EXISTS)
 
 
 def _apply_consulta(attempt_id, parsed, base):
     current = None
     with store.connect(base) as db:
-        row = db.execute('SELECT status FROM attempts WHERE id=?', (attempt_id,)).fetchone()
+        row = db.execute(
+            '''SELECT status, company, competencia, event_type, event_id, ini_valid, fim_valid
+               FROM attempts WHERE id=?''',
+            (attempt_id,),
+        ).fetchone()
         current = row['status'] if row else None
+        meta = dict(row) if row else {}
     if parsed.get('cd') == 9:
         store.update_attempt(
             attempt_id,
@@ -93,9 +134,12 @@ def _apply_consulta(attempt_id, parsed, base):
             base=base,
         )
         return current or 'processing'
+    for item in parsed['eventos']:
+        if item['status'] == 'rejected' and _already_exists(item.get('error')):
+            item['status'] = 'already_exists'
     status = _lote_status(parsed)
     receipts = [item['receipt'] for item in parsed['eventos'] if item['receipt']]
-    errors = [item['error'] for item in parsed['eventos'] if item['error']]
+    errors = [item['error'] for item in parsed['eventos'] if item['error'] and item['status'] != 'already_exists']
     store.update_attempt(
         attempt_id,
         status=status if status != 'processing' else 'processing',
@@ -107,6 +151,12 @@ def _apply_consulta(attempt_id, parsed, base):
     for item in parsed['eventos']:
         store.save_event_result(
             attempt_id, item['id'], item['status'], item.get('receipt'), item.get('error'), base=base)
+        if meta.get('event_type') == 'R-1000' and item['status'] in ('accepted', 'already_exists'):
+            ini_valid = meta.get('ini_valid') or meta.get('competencia')
+            fim_valid = meta.get('fim_valid')
+            store.save_r1000_periodo(
+                meta['company'], ini_valid, fim_valid, item.get('receipt'), item['id'],
+                status=item['status'], base=base)
     return status
 
 
@@ -126,22 +176,30 @@ def consult_lote(protocolo, cfg, log=None, base=None):
             owned.close()
 
 
-def _poll(transport, protocolo, control, log):
+def _poll(transport, protocolo, control, log, cfg=None):
     last = None
-    for _ in range(POLL_LIMIT):
+    sleeper = _sleeper(cfg, control)
+    clock = _clock(cfg)
+    delays = _poll_delays(cfg)
+    budget = float((cfg or {}).get('poll_budget') or DEFAULT_POLL_BUDGET)
+    started = clock()
+    attempts = max(len(delays) + 1, 1)
+    for index in range(attempts):
         control.checkpoint()
         result = transport.get_lote(protocolo)
         emit(log, 'Consulta lote HTTP ' + str(result.status_code))
         if result.status_code == 429:
-            control.wait(2)
+            sleeper(2)
             continue
         if result.status_code not in (200, 404, 422):
-            control.wait(1)
+            sleeper(1)
             continue
         last = parse_retorno(result.content, validate=True)
         if last['cd'] != 1:
             return last
-        control.wait(0.2)
+        if index >= len(delays) or (clock() - started) >= budget:
+            break
+        sleeper(delays[index])
     return last
 
 
@@ -165,7 +223,7 @@ def recover_pending(cfg, log=None, base=None):
                 recovered.append(dict(attempt, status='uncertain'))
                 continue
             try:
-                parsed = _poll(transport, attempt['protocol'], control, log)
+                parsed = _poll(transport, attempt['protocol'], control, log, cfg)
             except NETWORK_ERRORS:
                 parsed = None
             if parsed is None:
@@ -180,6 +238,69 @@ def recover_pending(cfg, log=None, base=None):
             owned.close()
 
 
+def _guard_legacy_ids(company, competencia, tp_insc, nr_insc, base):
+    blocked = store.legacy_post_reached(company, competencia, tp_insc, nr_insc, base)
+    if blocked:
+        raise ReinfError(
+            'Há tentativa com Id no formato antigo após possível POST; '
+            'consulte o protocolo ou faça revisão manual antes de qualquer novo envio')
+    for row in store.prepared_legacy(company, competencia, tp_insc, nr_insc, base):
+        store.retire_prepared_legacy(row['id'], base)
+
+
+def consult_r1000(cfg, log=None):
+    env, _tp = resolve_environment(cfg)
+    tp_insc, nr_insc = classify_inscricao(cfg.get('nr_insc') or cfg.get('cnpj') or cfg.get('company'),
+                                          cfg.get('tp_insc', 1))
+    header = contribuinte_nr_insc(nr_insc, tp_insc)
+    transport, owned = _transport(cfg, env, log)
+    try:
+        getter = getattr(transport, 'get_recibo_r1000', None)
+        if getter is None:
+            raise ReinfError('Transporte sem consulta oficial de R-1000')
+        result = getter(tp_insc, header)
+        emit(log, 'Consulta R-1000 HTTP ' + str(result.status_code))
+        if result.status_code == 404:
+            return {'cd': 0, 'desc': 'Nenhum evento encontrado', 'periodos': [], 'http': 404}
+        if result.status_code != 200:
+            return {
+                'cd': 0,
+                'desc': 'Consulta de R-1000 não confirmou vigência',
+                'periodos': [],
+                'http': result.status_code,
+            }
+        parsed = parse_recibo_r1000(result.content, validate=True)
+        parsed['http'] = result.status_code
+        if parsed.get('cd') != 1:
+            parsed['periodos'] = []
+        return parsed
+    finally:
+        if owned:
+            owned.close()
+
+
+def ensure_r1000_vigente(cfg, competencia, log=None, base=None):
+    tp_insc, nr_insc = classify_inscricao(cfg.get('nr_insc') or cfg.get('cnpj') or cfg.get('company'),
+                                          cfg.get('tp_insc', 1))
+    header = contribuinte_nr_insc(nr_insc, tp_insc)
+    local = store.r1000_vigente(header, competencia, base)
+    if local:
+        return local
+    transport = cfg.get('transport')
+    can_consult = transport is None or hasattr(transport, 'get_recibo_r1000')
+    if can_consult:
+        try:
+            parsed = consult_r1000(cfg, log=log)
+        except NETWORK_ERRORS as exc:
+            raise ReinfError('Não foi possível confirmar R-1000 vigente; envio do R-2099 bloqueado') from exc
+        if parsed.get('http') == 200 and parsed.get('cd') == 1:
+            for periodo in parsed.get('periodos') or []:
+                if periodo_cobre(periodo['iniValid'], periodo.get('fimValid'), competencia):
+                    return periodo
+    raise ReinfError(
+        'Não há R-1000 vigente para o contribuinte nesta competência; envie o R-1000 antes do R-2099')
+
+
 def send_lote(events, cfg, log=None, base=None):
     env, tp_amb = resolve_environment(cfg)
     control = _control(cfg)
@@ -187,6 +308,8 @@ def send_lote(events, cfg, log=None, base=None):
     competencia = competencia_ok(cfg['competencia'])
     tp_insc, nr_insc = classify_inscricao(cfg.get('nr_insc') or company, cfg.get('tp_insc', 1))
     header = contribuinte_nr_insc(nr_insc, tp_insc)
+    if any(item['type'] == 'R-2099' for item in events):
+        ensure_r1000_vigente(cfg, competencia, log=log, base=base)
     password = None if cfg.get('transport') is not None and cfg.get('key') is not None else _password(cfg)
     if cfg.get('key') is not None and cfg.get('cert_obj') is not None:
         key, cert = cfg['key'], cfg['cert_obj']
@@ -217,9 +340,11 @@ def send_lote(events, cfg, log=None, base=None):
                      if row['status'] in store.UNCERTAIN]
             if still:
                 raise ReinfError('Estado incerto persistido; reenvio automatico bloqueado')
+        _guard_legacy_ids(header, competencia, tp_insc, nr_insc, base)
         first = signed[0]
         attempt_id, number, sha, size = store.insert_attempt(
-            header, competencia, first['id'], first['type'], lote, env, status='prepared', base=base)
+            header, competencia, first['id'], first['type'], lote, env, status='prepared', base=base,
+            ini_valid=first.get('ini_valid'), fim_valid=first.get('fim_valid'))
         emit(log, f'Tentativa {number} gravada sha256={sha} bytes={size}')
         store.mark_posting(attempt_id, base)
         transport, owned = _transport(cfg, env, log)
@@ -247,7 +372,7 @@ def send_lote(events, cfg, log=None, base=None):
             raise ReinfError('Protocolo ausente após o POST')
         store.update_attempt(attempt_id, status='processing', protocol=protocolo, base=base)
         try:
-            consulta = _poll(transport, protocolo, control, log)
+            consulta = _poll(transport, protocolo, control, log, cfg)
         except NETWORK_ERRORS:
             store.update_attempt(attempt_id, status='processing', protocol=protocolo,
                                  error='queda na consulta; retomar por GET', base=base)
@@ -282,3 +407,43 @@ def send_r2099_sem_movimento(cfg, log=None, base=None):
         seq=int(cfg.get('seq') or 1),
     )
     return send_lote([event], cfg, log=log, base=base)
+
+
+def send_r1000_inclusao(cfg, log=None, base=None):
+    env, tp_amb = resolve_environment(cfg)
+    tp_insc, nr_insc = classify_inscricao(cfg.get('nr_insc') or cfg.get('cnpj'), cfg.get('tp_insc', 1))
+    header = contribuinte_nr_insc(nr_insc, tp_insc)
+    info = validate_contribuinte(cfg.get('contribuinte'), tp_insc)
+    ini_valid = info['iniValid']
+    existing = store.r1000_vigente(header, ini_valid, base)
+    if existing and existing.get('ini_valid') == ini_valid:
+        return {'status': existing['status'], 'attempt': None, 'periodo': existing, 'posts_blocked': True}
+    previous = store.r1000_pendente(header, ini_valid, base)
+    if any(row['status'] in ('accepted', 'already_exists') for row in previous):
+        row = [item for item in previous if item['status'] in ('accepted', 'already_exists')][-1]
+        store.save_r1000_periodo(
+            header, ini_valid, info.get('fimValid'), row.get('receipt'), row['event_id'],
+            status=row['status'], base=base)
+        return {'status': row['status'], 'attempt': row['id'], 'posts_blocked': True}
+    if any(row['status'] in store.UNCERTAIN or row['status'] in ('prepared', 'sent', 'posting')
+           for row in previous):
+        recover_pending(dict(cfg, competencia=ini_valid), log, base)
+        previous = store.r1000_pendente(header, ini_valid, base)
+        if any(row['status'] in ('accepted', 'already_exists') for row in previous):
+            row = [item for item in previous if item['status'] in ('accepted', 'already_exists')][-1]
+            return {'status': row['status'], 'attempt': row['id'], 'posts_blocked': True}
+        if any(row['status'] in store.UNCERTAIN or row['status'] == 'sent' for row in previous):
+            raise ReinfError('Inclusão R-1000 pendente ou incerta; consulte antes de reenviar')
+    event = build_r1000_inclusao(
+        nr_insc, info, tp_amb=tp_amb, tp_insc=tp_insc, seq=int(cfg.get('seq') or 1))
+    payload = dict(cfg, competencia=ini_valid)
+    result = send_lote([event], payload, log=log, base=base)
+    if result['status'] in ('accepted', 'already_exists'):
+        receipt = None
+        eventos = result.get('eventos') or []
+        if eventos:
+            receipt = eventos[0].get('receipt')
+        store.save_r1000_periodo(
+            header, ini_valid, info.get('fimValid'), receipt, event['id'],
+            status=result['status'], base=base)
+    return result
