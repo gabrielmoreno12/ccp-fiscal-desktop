@@ -9,13 +9,13 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 | Desktop (código) | v0.99-beta.11 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
-| Desktop (última release com assets) | v0.99-beta.10 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.017.384 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
+| Desktop (última release com assets) | v0.99-beta.11 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.008.728 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
 | Bridge | 0.14.0 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
-## Último commit aprovado (fonte da beta.10)
+## Último commit aprovado (fonte da beta.11)
 
-`c439cc9bb6c80f0326664a0b0be1871bfbc7831d`  
+`65e2fe1a1287487ee894df27b24465c45013b380`  
 (branch `develop/bridge-estabilidade-012`)
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
@@ -60,4 +60,4 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 
 ## FEAT-008 integrada (#20) · PGDAS-D sem movimento
 
-A Bridge 0.14.0 permite concluir com recibo único. A beta.10 permanece a referência de distribuição. Reexecutar a Conferência de DAS para obter a nova evidência de ausência de movimento. A revisão cobre testes sintéticos. Falta conferir a navegação de um PA sem receita no portal real, inclusive eventuais telas intermediárias. Ao integrar os PRs paralelos, preservar a compatibilidade com as alterações de RISK-013 e RISK-014.
+A Bridge 0.14.0 permite concluir com recibo único. A [beta.11](https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/tag/v0.99-beta.11) foi publicada com instalador e SHA-256 conferidos. Reexecutar a Conferência de DAS para obter a nova evidência de ausência de movimento. A revisão cobre testes sintéticos. Falta conferir a navegação de um PA sem receita no portal real, inclusive eventuais telas intermediárias. Ao integrar os PRs paralelos, preservar a compatibilidade com as alterações de RISK-013 e RISK-014.
