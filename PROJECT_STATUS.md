@@ -6,11 +6,11 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 | Componente | Versão | Observação |
 |------------|--------|------------|
-| Desktop (código) | v0.99-beta.10 | Branch `develop/bridge-estabilidade-012` |
+| Desktop (código) | v0.99-beta.11 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.10 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.017.384 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
-| Bridge | 0.13.0 | Código da extensão nesta branch; protocolo 12 preservado |
+| Bridge | 0.14.0 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
 ## Último commit aprovado (fonte da beta.10)
@@ -58,6 +58,6 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 4. Homologação de FEAT-006/FEAT-006b na Produção Restrita com o e-CNPJ da própria CCP concluída em 2026-12-30: R-1000 de inclusão (recibo 50950-03-1000-2612-50950) e R-2099 (recibo 40432-03-2099-2611-40432). Próximo passo: piloto da FEAT-007 em Produção com 1 ou 2 empresas e procuração EFD-REINF-Geral, após OK do Gabriel.
 5. Homologar no e-CAC autenticado o caminho Totalizador → Relatório de fechamento (PDF) após R-2099 enviado por webservice.
 
-## FEAT-008 em revisão · PGDAS-D sem movimento
+## FEAT-008 integrada (#20) · PGDAS-D sem movimento
 
-Nesta branch de implementação, a Bridge 0.14.0 permite concluir com recibo único. A beta.10 permanece a referência de distribuição. Reexecutar a Conferência de DAS para obter a nova evidência de ausência de movimento. A revisão cobre testes sintéticos. Falta conferir a navegação de um PA sem receita no portal real, inclusive eventuais telas intermediárias. Antes de integrar, conferir a compatibilidade com as alterações paralelas de RISK-013 e RISK-014.
+A Bridge 0.14.0 permite concluir com recibo único. A beta.10 permanece a referência de distribuição. Reexecutar a Conferência de DAS para obter a nova evidência de ausência de movimento. A revisão cobre testes sintéticos. Falta conferir a navegação de um PA sem receita no portal real, inclusive eventuais telas intermediárias. Ao integrar os PRs paralelos, preservar a compatibilidade com as alterações de RISK-013 e RISK-014.
