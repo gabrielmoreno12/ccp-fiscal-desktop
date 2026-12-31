@@ -1,4 +1,4 @@
-# Unreleased — FEAT-007
+# v0.99-beta.10
 
 - FEAT-007: tela EFD-Reinf para lote de R-2099 sem movimento de todas as empresas cadastradas, com um certificado de procurador do perfil, `ideContri` da empresa cliente, progresso, recibo, erro por empresa e retomada de pendentes.
 - R-1000 no lote: consulta oficial por empresa com cache `synced_at`; sem vigência confirmada a empresa fica Pendente R-1000, sem POST e sem envio automático de R-1000. Marcação explícita disponível.
@@ -9,15 +9,15 @@
 - Bridge 0.13.0: a extensão passa a capturar o PDF oficial da EFD-Reinf. O protocolo permanece 12 porque as ações `reinf-pdf-*` são aditivas e o Desktop antigo as ignora. Bridge anterior a 0.13.0 deixa a fase 2 em `pdf_pendente` e a UI pede a atualização.
 - Item `processing` de lote morto vira `uncertain`, consulta o fechamento oficial e só então aceita com recibo válido ou libera reenvio se a consulta comprovar inexistência. `reinf-pdf-result` só aceita PDF dentro do staging. A aba EFD-Reinf mostra recibo, protocolo, PDF e motivo, com botão para abrir a pasta.
 - O fechamento do Desktop usa a espera cancelável do RISK-012. O lote Reinf em andamento continua bloqueando o fechamento. O backup confere as tabelas novas da EFD-Reinf. `failed` inconclusivo vira `uncertain` e é consultado antes de qualquer POST. O Desktop revalida o `pdf_path` do staging.
-
-# v0.99-beta.9
-
 - RISK-012: o backup grava primeiro numa pasta temporária no mesmo diretório do destino, faz flush/fsync, verifica a integridade e só então publica com `os.replace`. Falha ou cancelamento remove o temporário e não deixa cópia final parcial. Ao fechar, o primeiro aviso já oferece Aguardar ou Cancelar backup. A mensagem de arquivo parcial só afirma ausência depois de join e da remoção confirmada do temporário. Na inicialização, temporários órfãos com mais de 1 h são removidos.
 - RISK-010: o primeiro acesso concorrente a `monitor.sqlite3` espera o bloqueio (`busy_timeout` de 10 s), inicializa o esquema sob `BEGIN IMMEDIATE` e repete de forma limitada se o banco ainda estiver ocupado. Evita `database is locked` na criação simultânea das tabelas.
 - RISK-010: a espera total de `connect`/`initialize` fica limitada a 10 s. O polling da UI usa teto de 2 s e pula o ciclo se o banco continuar ocupado.
 - RISK-010: o Dependency audit ignora explicitamente GHSA-rr9w-vmjp-9cg9 (pillow 13.0.0, sem 13.1.0 publicada, ImageMath não usado) e GHSA-26xg-pprf-xrpv (zeep 4.3.3, WS-Security não usado). Detalhes em KNOWN_ISSUES.md.
 - RISK-010: pin `pypdf>=7.2.0,<8` corrige GHSA-vxwm-8m4v-3m2w / CVE-2026-150312. Os ignores de pillow e zeep permanecem. KI-007 sai das pendências.
 - RISK-010: se a reclassificação da Conferência de DAS encontra o monitor ocupado, a tabela e `last_notes` permanecem como estavam para nova tentativa no próximo ciclo.
+
+# v0.99-beta.9
+
 - RISK-008: o retorno oficial do lote passa a ler o recibo em `infoRecEv/nrRecArqBase` (R-9001/evtTotal) e trata `cdRetorno=0` como sucesso. A consulta do protocolo promove `processing`/`sent` a `accepted` sem novo POST e grava o recibo e a vigência do R-1000.
 - RISK-009: `accepted` só ocorre com `cdRetorno=0` e `nrRecArqBase` válido. Sucesso sem recibo, código ausente ou código desconhecido ficam `uncertain`, sem gravar `r1000_periodos` e sem liberar o R-2099.
 - FEAT-006b: gera e envia o R-1000 de inclusão pelo mesmo motor da EFD-Reinf, com XSD oficial, XMLDSig, configuração explícita do contribuinte e idempotência por contribuinte + `iniValid`. O R-2099 só é enviado depois de R-1000 vigente confirmado no registro local ou na consulta oficial `GET /consulta/reciboevento/R1000/{tpInsc}/{nrInsc}` com HTTP 200 e `cdRetorno=1`. A consulta de lote usa backoff configurável. Descrição de ocorrência fica limitada e sem `<`/`>`. Id legado em `prepared` vira `superseded` sem bloquear o envio seguinte; Id legado após possível POST bloqueia novo envio. A recuperação do R-1000 preserva `iniValid`/`fimValid` gravados antes do POST.

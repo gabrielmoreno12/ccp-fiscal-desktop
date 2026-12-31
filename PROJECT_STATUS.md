@@ -6,7 +6,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 | Componente | Versão | Observação |
 |------------|--------|------------|
-| Desktop (código) | v0.99-beta.9 | Branch `develop/bridge-estabilidade-012` |
+| Desktop (código) | v0.99-beta.10 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.9 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (68.892.158 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
@@ -55,5 +55,5 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 1. Consolidar documentação permanente (AGENTS.md, RELEASE_PROCESS.md, UPDATER.md).
 2. Garantir que toda release futura saia com assets obrigatórios e via push descritivo.
 3. Validar o ciclo de update automático na prática.
-4. Homologar FEAT-006/FEAT-006b/FEAT-007 na Produção Restrita com o e-CNPJ da própria CCP: primeiro R-1000 de inclusão, depois R-2099; procuração EFD-REINF-Geral só no piloto em produção após OK do Gabriel.
+4. Homologação de FEAT-006/FEAT-006b na Produção Restrita com o e-CNPJ da própria CCP concluída em 2026-12-30: R-1000 de inclusão (recibo 50950-03-1000-2612-50950) e R-2099 (recibo 40432-03-2099-2611-40432). Próximo passo: piloto da FEAT-007 em Produção com 1 ou 2 empresas e procuração EFD-REINF-Geral, após OK do Gabriel.
 5. Homologar no e-CAC autenticado o caminho Totalizador → Relatório de fechamento (PDF) após R-2099 enviado por webservice.
