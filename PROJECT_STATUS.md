@@ -67,3 +67,7 @@ A Bridge 0.14.0 permite concluir com recibo único. A [beta.11](https://github.c
 A entrada com hCaptcha requer confirmação humana. O Bridge detecta a tela e aguarda a liberação de Prosseguir. Os campos fixos de ICMS e ISS devem ficar vazios. Verificação com telas simuladas, sem transmissão fiscal real.
 
 [Beta.12 publicada](https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/tag/v0.99-beta.12) pelo fluxo de distribuição com instalador e SHA-256 conferidos. Instalação, atualização e reinício aprovados no Windows.
+
+## Bridge 0.14.2 · Geração e recuperação da guia DAS
+
+Correção do cenário RISK-014 sobre a beta.12. Na tela sem período, a retomada depende do recibo validado e dos valores concordantes. Somente baixar PDFs reconhece um recibo íntegro da tentativa original na pasta da competência. Testes com portal simulado, sem transmissão real. Confira o fluxo em BRIDGE_PROTOCOL.md.

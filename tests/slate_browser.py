@@ -86,4 +86,32 @@ with sync_playwright() as p:
             page.uncheck('#enabled')
             assert not page.evaluate('prefs.enabled')
         assert not errors,errors
+    # Offline copy of the guide layout. No external requests or real tax data.
+    guide = browser.new_page()
+    tax = """<table><tr><th colspan="4">Total geral da empresa (R$)</th></tr>
+        <tr><th>IRPJ</th><th>INSS/CPP</th><th>ISS</th><th>TOTAL</th></tr>
+        <tr><td>612,22</td><td>1.150,25</td><td>887,87</td><td>2.650,34</td></tr></table>"""
+    html = f"""<!doctype html><meta charset="utf-8"><nav><a>Gerar DAS</a></nav>
+        <h1>Geração de DAS</h1><h2>Resumo da Declaração no Simples Nacional</h2>{tax}
+        <h2>Saldo devedor</h2>{tax}<table>
+        <tr><td>Principal:</td><td>2.650,34</td></tr><tr><td>Multa:</td><td>0,00</td></tr>
+        <tr><td>Juros:</td><td>0,00</td></tr><tr><td>Total:</td><td>2.650,34</td></tr>
+        <tr><td>Data de vencimento:</td><td>20/01/2027</td></tr>
+        <tr><td>Validade do cálculo:</td><td>20/01/2027</td></tr></table>
+        <button>Consolidar para outra data</button><a class="btn">$ Gerar DAS</a><button>Pagar Online</button>
+        <script>window.clicked=[];document.onclick=e=>clicked.push(e.target.innerText)</script>"""
+    guide.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html; charset=utf-8',body=html))
+    guide.goto('https://sinac.cav.receita.fazenda.gov.br/SimplesNacional/Aplicacoes/ATSP/pgdasd2018.app/Guia')
+    source=(Path(__file__).resolve().parents[1]/'chrome-bridge'/'background.js').read_text(encoding='utf-8')
+    step=source[source.index('function portalStep'):source.index('const hostName')]
+    guide.evaluate('window.step='+step+';void 0')
+    args=dict(cnpj='12345678000199',period='12/2026',das='2650.34',expires=4102444800,
+              receiptVerified=True,mode='documents-only')
+    for phase in ('guide','guideSummary'):
+        assert guide.evaluate("j=>step(j,'"+phase+"',false).next",args)=='downloadGuide'
+    assert guide.evaluate("j=>step(j,'guide',true,'downloadGuide').next",args)=='downloadGuide'
+    assert guide.evaluate("clicked")==['$ Gerar DAS']
+    guide.evaluate("document.querySelectorAll('table')[1].rows[2].cells[3].innerText='2.650,35'")
+    assert guide.evaluate("j=>step(j,'guideSummary',true).error",args)=='identity'
+    assert guide.evaluate("clicked")==['$ Gerar DAS']
     browser.close()

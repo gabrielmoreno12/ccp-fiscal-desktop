@@ -141,6 +141,23 @@ def record_documents(job,files,expected=None):
                        [(job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),stamp,job.get('companyName',''))
                         for kind,path in files.items()])
 
+def reuse_receipt(job, folder):
+    """Bind only the unchanged receipt of the original submission to recovery."""
+    with closing(connect()) as db:
+        row = db.execute("""SELECT d.path, v.digest FROM documents d
+            JOIN validated_pdf v ON v.job=d.job AND v.kind=d.kind
+            WHERE d.job=? AND d.kind='receipt' AND d.cnpj=? AND d.period=? AND d.das=?""",
+            (job['originalId'], job['cnpj'], job['period'], job['das'])).fetchone()
+    if not row or not row[1]:
+        return False
+    path = Path(row[0])
+    if (not accessible(path, header=True) or path.is_symlink()
+            or path.resolve().parent != Path(folder).resolve() or digest(path) != row[1]):
+        return False
+    record_document(job, 'receipt', path, expected=row[1])
+    return True
+
+
 def required_documents(job):
     # A persisted lot retains the canonical DAS amount but not the revenue.
     # Only confirmed no-movement jobs may be dispatched with DAS 0.00.

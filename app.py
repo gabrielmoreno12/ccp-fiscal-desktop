@@ -662,14 +662,16 @@ class Window(QMainWindow):
                 if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):raise ValueError('Confira a competência selecionada.')
                 if not bridge_root.text():bridge_root.setText(getattr(self,'audit_root',None) or self.fields['out'].text())
                 folders=self.get_config()['folders']
-                destination(c,bridge_root.text(),folders)
-                recovery=jobs.documents_only(c,folders.get(c['cnpj'],''),desktop_required=True)
+                folder,_=destination(c,bridge_root.text(),folders)
+                recovery=jobs.documents_only(c,folders.get(c['cnpj'],''),desktop_required=True,receipt_folder=folder)
                 owned.add(recovery['id'])
                 rows[:]=[c];table.setRowCount(1)
                 for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),'Somente PDFs']):
                     table.setItem(0,col,QTableWidgetItem(value))
                 update()
-                QMessageBox.information(self,'Documentos','Busca iniciada na tela de transmissão concluída do e-CAC. Acompanhe em PGDAS-D Beta.')
+                message=('Recibo já conferido. Deixe a tela de Geração de DAS ou a de transmissão concluída aberta no e-CAC.'
+                         if recovery.get('reuseReceipt') else 'Deixe a tela de transmissão concluída aberta no e-CAC para recuperar o recibo.')
+                QMessageBox.information(self,'Documentos',message+' Somente PDFs não retransmite a declaração.')
             except Exception as exc:QMessageBox.warning(self,'Documentos',str(exc))
         self.resume_documents=resume_documents
         def send_job():

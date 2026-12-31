@@ -46,7 +46,7 @@ def handle(msg):
         return dict(version=version,folder=str(folder),active=bool(bridge_job.active()))
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-capability':
         # Protocol 12 stays. Old Desktop ignores this action.
-        version='0.14.1'
+        version='0.14.2'
         try:
             folder=Path(sys.executable).parent/"extension-update"
             version=json.loads((folder/"manifest.json").read_text(encoding="utf-8")).get("version") or version
@@ -175,7 +175,7 @@ def handle(msg):
     if isinstance(msg,dict) and msg.get('action')=='job-poll':
         j=bridge_job.active()
         if j and j.get('desktopRequired') and (msg.get('protocol')!=12 or not bridge_job.desktop_ready(j)):
-            return {'error':'Abra o Desktop e atualize o Bridge para 0.14.1.'}
+            return {'error':'Abra o Desktop e atualize o Bridge para 0.14.2.'}
         docs=sorted(bridge_monitor.archived_kinds(j)) if j else []
         return {'job':j,'docs':docs,'status':bridge_job.status(j['id']) if j else None}
     if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'),msg.get('total'))}
