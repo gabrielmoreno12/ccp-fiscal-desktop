@@ -305,7 +305,8 @@ test('Confirmação de folha e ICMS vazio antes do cálculo',()=>{
   assert.equal(step(job,'salary',true).error,'payroll');
   const icms=new Input('ICMS (estado)');icms.value='0,00';
   page(header+'Valores Fixos Caso seu Estado ou Município tenha estabelecido valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[icms]);
-  assert.equal(step(job,'accepted',true).next,'calculated');assert.equal(icms.value,'');
+  assert.equal(step(job,'accepted',true).next,'fixedCheck');assert.equal(icms.value,'');
+  assert.equal(step(job,'fixedCheck',true).next,'calculated');
   assert.deepEqual(clicks,['Sim','Calcular']);
 });
 test('Recuperação em retificadora não reserva nem transmite',async()=>{
@@ -416,5 +417,52 @@ test('Sem movimento exige total zero, transmite uma vez e conclui só com recibo
  const x=runtimeFixture({noMovement:true,divergent:true});
  await vm.runInContext('runJob()',x.context);
  assert.ok(!x.clicks.includes('Transmitir'));
+ assert.ok(!x.events.includes('reserve'));
+});
+
+test('Valores fixos não recebem foco e zeros só avançam após nova leitura',()=>{
+ const {page,step,clicks,Input}=fixture();
+ const icms=new Input('ICMS (estado)'),iss=new Input('ISS (município)');
+ for(const field of [icms,iss]){
+   field.focus=()=>assert.fail('não tocar campo vazio');
+   field.blur=()=>{field.value='0,00';};
+ }
+ page(header+'Valores Fixos Caso seu Estado ou Município tenha estabelecido valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[icms,iss]);
+ assert.equal(step(job,'accepted',true).next,'calculated');
+ assert.deepEqual([icms.value,iss.value],['','']);
+ iss.value='0,00';
+ assert.equal(step(job,'summary',true).next,'fixedCheck');
+ assert.deepEqual([icms.value,iss.value],['','']);
+ iss.value='0,00';
+ assert.equal(step(job,'fixedCheck',true).error,'blocked');
+ icms.value='1,00';
+ assert.equal(step(job,'summary',true).error,'blocked');
+ assert.equal(icms.value,'1,00');
+ icms.value='0';
+ assert.equal(step(job,'accepted',true).next,'fixedCheck');
+ assert.equal(step(job,'fixedCheck',true).next,'calculated');
+ assert.deepEqual([icms.value,iss.value],['','']);
+ assert.deepEqual(clicks,['Calcular','Calcular']);
+});
+
+test('Entrada do PGDAS aguarda a pessoa e só prossegue uma vez no mesmo documento',async()=>{
+ const x=runtimeFixture(),f=fixture(),button=f.element('Prosseguir',{disabled:true});
+ x.stored.pilot.phase='period';
+ f.page('PGDAS-D 2018 Entrada - Captcha Clique abaixo para prosseguir.',[button],[ ],[f.element('Sou humano')],[]);
+ assert.equal(f.step(x.j,'period',true,'afterCaptcha').error,'blocked');
+ let probes=0;
+ x.context.chrome.scripting.executeScript=async({args:[data,phase,execute,expected]})=>{
+   if(phase==='guard')return [{result:{ok:true}}];
+   if(!execute){
+     probes++;
+     if(probes===50){assert.equal(x.stored.pilot.stage,'captcha');assert.deepEqual(f.clicks,[]);button.disabled=false;}
+     if(probes>53){x.stored.pilotPaused=x.j.id;return [];}
+   }
+   return [{result:f.step(data,phase,execute,expected),documentId:'portal'}];
+ };
+ await vm.runInContext('runJob()',x.context);
+ assert.deepEqual(f.clicks,['Prosseguir']);
+ assert.equal(x.stored.pilot.phase,'period');
+ assert.equal(x.events.at(-1),'paused');
  assert.ok(!x.events.includes('reserve'));
 });

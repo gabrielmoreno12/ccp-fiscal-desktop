@@ -584,6 +584,7 @@ class Window(QMainWindow):
                     summary.setText('Pacote interrompido. Encerre e confira a situação no e-CAC antes de prosseguir.')
                     return
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
+                elif stage=='captcha':summary.setText('Verificação no e-CAC. Marque “Sou humano” no Chrome. Se necessário, clique em Prosseguir.')
                 elif stage=='complete':
                     try:
                         archived=journal.archived_kinds(job, max_wait=journal.UI_MAX_WAIT)
