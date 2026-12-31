@@ -98,9 +98,26 @@ def _mark_inflight_uncertain(company, competencia, base, error):
     return latest
 
 
+def _failed_conclusivo(item, latest):
+    error = str((item or {}).get('error') or (latest or {}).get('error') or '')
+    if latest and latest.get('status') == 'rejected' and error:
+        return True
+    upper = error.upper()
+    return any(code in upper for code in (
+        'MS0003', 'MS0004', 'MS0005', 'MS0006', 'MS0007', 'MS0013', 'MS0015',
+        'MS0016', 'MS0017', 'MS0020', 'MS1009', 'MS7006',
+    ))
+
+
 def _recover_dead_claim(company, cfg, previous, log, base):
-    """Dead processing claim: uncertain, clear token, consult, never fail permanently."""
-    if not previous or previous.get('status') != 'processing':
+    """Dead processing or inconclusive failed: uncertain, consult, never POST first."""
+    latest = None
+    if previous:
+        latest = store.latest_attempt(company_header(company), competencia_ok(cfg['competencia']), base)
+    inconclusive_failed = (
+        previous and previous.get('status') == 'failed' and not _failed_conclusivo(previous, latest)
+    )
+    if not previous or (previous.get('status') != 'processing' and not inconclusive_failed):
         return None
     env, _tp = resolve_environment(cfg)
     competencia = competencia_ok(cfg['competencia'])
@@ -166,6 +183,9 @@ def process_company(company, cfg, log=None, base=None):
     recovered = _recover_dead_claim(company, cfg, previous, log, base)
     if recovered is not None:
         return recovered
+    latest_failed = store.latest_attempt(header, competencia, base)
+    if previous and previous.get('status') == 'failed' and _failed_conclusivo(previous, latest_failed):
+        return previous
     accepted = store.r2099_accepted(header, competencia, base)
     if accepted:
         store.save_batch_item(

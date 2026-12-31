@@ -34,6 +34,35 @@ def capability_ok(payload):
     return version_tuple(payload.get('version')) >= version_tuple(BRIDGE_PDF_MIN_VERSION)
 
 
+def _safe_staging_pdf(raw):
+    import os
+    from pathlib import Path
+    text = str(raw or '')
+    if not text or '..' in Path(text).parts:
+        raise RuntimeError('Caminho de PDF inválido')
+    staging = root()
+    staging_real = Path(os.path.realpath(staging))
+    candidate = Path(text)
+    if not candidate.is_absolute():
+        candidate = staging / candidate
+    current = Path(candidate.anchor) if candidate.anchor else Path('.')
+    for part in candidate.parts[1:] if candidate.anchor else candidate.parts:
+        current = current / part
+        if current.exists() and current.is_symlink():
+            raise RuntimeError('PDF em link não é aceito')
+    resolved = Path(os.path.realpath(candidate))
+    try:
+        resolved.relative_to(staging_real)
+    except ValueError:
+        raise RuntimeError('PDF fora da pasta de staging')
+    if resolved.suffix.lower() != '.pdf' or not resolved.is_file() or resolved.is_symlink():
+        raise RuntimeError('PDF inválido')
+    with resolved.open('rb') as stream:
+        if stream.read(5) != b'%PDF-':
+            raise RuntimeError('PDF inválido')
+    return resolved
+
+
 class FileBridge:
     """Talks to the Chrome Bridge through local job files. Protocol 12 stays."""
 
@@ -92,10 +121,7 @@ class FileBridge:
                 time.sleep(0.2)
                 continue
             if result.get('pdf_path'):
-                from pathlib import Path
-                path = Path(result['pdf_path'])
-                if path.is_file():
-                    result = dict(result, pdf=path.read_bytes())
+                result = dict(result, pdf=_safe_staging_pdf(result['pdf_path']).read_bytes())
             elif result.get('pdf_base64'):
                 result = dict(result, pdf=base64.b64decode(result['pdf_base64']))
             if not result.get('ok'):

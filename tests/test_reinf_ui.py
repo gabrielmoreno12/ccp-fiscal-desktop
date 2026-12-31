@@ -100,10 +100,30 @@ class ReinfUiTests(unittest.TestCase):
         worker.assert_not_called()
         self.assertFalse(w.reinf_allow_production)
 
-    def test_on_done_chama_lock_production(self):
-        import inspect
+    def test_on_done_trava_producao_ao_terminar_worker(self):
         from reinf_ui import on_done
-        self.assertIn('lock_production', inspect.getsource(on_done))
+        w = self.w
+        w.navigate(16)
+        self.qt.processEvents()
+        w.reinf_allow_production = True
+        w.reinf_busy = True
+        w.reinf_worker = type('FakeWorker', (), {'cfg': {}})()
+        on_done(w, [])
+        self.qt.processEvents()
+        self.assertFalse(w.reinf_allow_production)
+        self.assertIn('Produção Restrita', w.reinf_env_banner.text())
+
+    def test_resume_pdfs_falha_antes_do_worker_trava_producao(self):
+        from reinf_ui import resume_pdfs
+        w = self.w
+        w.navigate(16)
+        self.qt.processEvents()
+        w.reinf_allow_production = True
+        with patch('reinf_ui.competencia_atual', side_effect=ValueError('competencia invalida')), \
+                patch('PySide6.QtWidgets.QMessageBox.warning'):
+            resume_pdfs(w)
+        self.assertFalse(w.reinf_allow_production)
+        self.assertFalse(w.reinf_busy)
 
     def test_abrir_pasta_pdfs_desabilitado_sem_pasta(self):
         w = self.w

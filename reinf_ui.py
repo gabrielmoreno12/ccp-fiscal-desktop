@@ -529,6 +529,7 @@ def on_fail(window, message):
 
 def resume_pdfs(window):
     if window.reinf_busy or window.busy or window.update_busy:
+        lock_production(window)
         return
     try:
         competencia = competencia_atual(window)
@@ -546,6 +547,7 @@ def resume_pdfs(window):
             'bridge': __import__('reinf_api.bridge_pdf', fromlist=['FileBridge']).FileBridge(),
         }
     except Exception as exc:
+        lock_production(window)
         QMessageBox.warning(window, 'EFD-Reinf', str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
         return
     window.reinf_busy = True

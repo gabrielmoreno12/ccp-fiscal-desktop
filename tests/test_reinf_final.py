@@ -173,3 +173,54 @@ class StagingPathTests(unittest.TestCase):
             'action': 'reinf-pdf-result',
             'result': {'id': token, 'ok': True, 'pdf_path': str(good)},
         })['ok'])
+
+
+class FailedRecoveryTests(DeadClaimTests):
+    def test_failed_inconclusivo_consulta_antes_de_post(self):
+        farm = FarmSimulator()
+        store.save_batch_item(
+            COMP, 'restrita', CNPJ_NUM[:8], selected=True, status='failed',
+            error='queda de rede; consulte antes de reenviar', base=self.base)
+        execute_batch(self.companies, self.cfg(farm), selected=[CNPJ_NUM], base=self.base)
+        self.assertGreaterEqual(farm.consultas_fechamento, 1)
+        self.assertEqual(farm.posts, 1)
+        item = store.batch_item(COMP, 'restrita', CNPJ_NUM[:8], self.base)
+        self.assertEqual(item['status'], 'accepted')
+
+    def test_failed_conclusivo_permanece_failed(self):
+        farm = FarmSimulator()
+        store.save_batch_item(
+            COMP, 'restrita', CNPJ_NUM[:8], selected=True, status='failed',
+            error='MS0015 — sem procuração', base=self.base)
+        execute_batch(self.companies, self.cfg(farm), selected=[CNPJ_NUM], base=self.base)
+        self.assertEqual(farm.posts, 0)
+        self.assertEqual(farm.consultas_fechamento, 0)
+        item = store.batch_item(COMP, 'restrita', CNPJ_NUM[:8], self.base)
+        self.assertEqual(item['status'], 'failed')
+
+
+class BackupReinfTablesTests(unittest.TestCase):
+    def test_backup_contem_e_verify_confere_tabelas_reinf(self):
+        import sqlite3
+        from contextlib import closing
+        import fiscal_backup as backup
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, LOCALAPPDATA=tmp.name)
+        env.start()
+        self.addCleanup(env.stop)
+        base = Path(tmp.name) / 'CCP-NFSe'
+        base.mkdir()
+        with store.connect(base) as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        needed = {
+            'attempts', 'event_results', 'leases', 'r1000_periodos', 'r1000_consultas',
+            'r1000_marcacoes', 'batch_leases', 'batch_items', 'batch_stages',
+        }
+        self.assertTrue(needed <= tables)
+        copy = backup.snapshot(base)
+        backup.verify(copy)
+        with closing(sqlite3.connect(copy / backup.REINF)) as db:
+            copied = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertTrue(needed <= copied)
+        self.assertTrue(needed <= set(backup.TABLES[backup.REINF]))
