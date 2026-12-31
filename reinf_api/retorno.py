@@ -34,14 +34,15 @@ def parse_retorno(xml_bytes, validate=True):
             receipt = _find_local(payload, 'nrRecibo')
             cd_evt = _find_local(payload, 'cdRetorno') or _find_local(payload, 'cdResposta')
             desc_evt = _find_local(payload, 'descRetorno') or _find_local(payload, 'descResposta')
+            ocorrencias = _format_ocorrencias(_ocorrencias(payload))
             if receipt:
                 event_status = 'accepted'
             elif cd_evt and cd_evt not in ('0', '1', '2'):
                 event_status = 'rejected'
-                error = desc_evt or ('ocorrencia ' + cd_evt)
+                error = ocorrencias or desc_evt or ('ocorrencia ' + cd_evt)
             elif cd in (3, 7, 8, 9):
                 event_status = 'rejected'
-                error = desc_evt or desc
+                error = ocorrencias or desc_evt or desc
         eventos.append({
             'id': evento.get('Id'),
             'receipt': receipt,
@@ -62,3 +63,36 @@ def _find_local(node, name):
         if isinstance(child.tag, str) and etree.QName(child).localname == name and child.text:
             return child.text.strip()
     return ''
+
+
+def _child_text(node, name):
+    for child in node:
+        if isinstance(child.tag, str) and etree.QName(child).localname == name and child.text:
+            return child.text.strip()
+    return ''
+
+
+def _ocorrencias(node):
+    """Collect occurrence codes and descriptions. Does not keep fiscal XML."""
+    found = []
+    for child in node.iter():
+        if not isinstance(child.tag, str):
+            continue
+        local = etree.QName(child).localname
+        if local not in ('regOcorrs', 'ocorrencia'):
+            continue
+        code = _child_text(child, 'codResp') or _child_text(child, 'codigo')
+        desc = _child_text(child, 'dscResp') or _child_text(child, 'descricao')
+        if code or desc:
+            found.append((code, desc))
+    return found
+
+
+def _format_ocorrencias(items):
+    parts = []
+    for code, desc in items:
+        if code and desc:
+            parts.append(code + ' ' + desc)
+        elif code or desc:
+            parts.append(code or desc)
+    return '; '.join(parts)

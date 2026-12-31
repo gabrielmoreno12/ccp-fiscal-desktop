@@ -42,11 +42,14 @@ def event_id(tp_insc, nr_insc, when=None, seq=1):
     when = when or sao_paulo_now()
     if isinstance(when, datetime) and when.tzinfo is None:
         raise IdentityError('Horário do evento precisa de fuso')
-    body = nr_insc.ljust(14, '0')
+    # REGRA_VALIDA_ID_EVENTO: CNPJ usa a mesma inscrição de ideContri/nrInsc
+    # (raiz de 8, zeros à direita até 14). CPF permanece com 11 dígitos + zeros.
+    tp = int(tp_insc)
+    body = contribuinte_nr_insc(nr_insc, tp).ljust(14, '0')
     if len(body) != 14:
         raise IdentityError('Inscrição não cabe no identificador do evento')
     stamp = when.strftime('%Y%m%d%H%M%S')
-    ident = f'ID{int(tp_insc)}{body}{stamp}{int(seq):05d}'
+    ident = f'ID{tp}{body}{stamp}{int(seq):05d}'
     if len(ident) != 36:
         raise IdentityError('Identificador do evento fora do leiaute')
     return ident
