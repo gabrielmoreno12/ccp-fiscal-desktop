@@ -6,29 +6,60 @@ from bridge_control import root
 from archive_checks import accessible, inspect_pair
 
 def connect():
-    db=sqlite3.connect(root()/'monitor.sqlite3',timeout=3)
+    db=sqlite3.connect(root()/'monitor.sqlite3',timeout=10)
     try:
+        db.execute('PRAGMA busy_timeout=10000')
         return initialize(db)
     except Exception:
         db.close()
         raise
 
+_MONITOR_TABLES={'events','documents','annotations','audit','stats_das','stats_xml','stats_nfse','validated_pdf'}
+
+def _schema_ready(db):
+    tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not _MONITOR_TABLES<=tables:
+        return False
+    indexes={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    if 'documents_by_stamp' not in indexes:
+        return False
+    return 'company' in {row[1] for row in db.execute('PRAGMA table_info(documents)')}
+
 def initialize(db):
-    db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
-    db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
-    db.execute('CREATE INDEX IF NOT EXISTS documents_by_stamp ON documents(stamp DESC,job,kind)')
-    db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
-    if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
-        db.execute('BEGIN IMMEDIATE')
-        if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
-            db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
-    db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS stats_das (key TEXT PRIMARY KEY, revenue TEXT, declared TEXT, stamp REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS stats_xml (key TEXT PRIMARY KEY, exported INTEGER)')
-    db.execute('CREATE TABLE IF NOT EXISTS stats_nfse (key TEXT PRIMARY KEY, name TEXT, normal TEXT, issued INTEGER, valid INTEGER, cancelled INTEGER, retained INTEGER, stamp REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS validated_pdf (job TEXT,kind TEXT,digest TEXT,PRIMARY KEY(job,kind))')
-    db.commit()
-    return db
+    # Readers must keep working while another connection holds BEGIN IMMEDIATE.
+    # Take the reserved lock only when the schema still has to be created or migrated.
+    db.execute('PRAGMA busy_timeout=10000')
+    last=None
+    for attempt in range(8):
+        try:
+            if _schema_ready(db):
+                return db
+            db.execute('BEGIN IMMEDIATE')
+            if not _schema_ready(db):
+                db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
+                db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
+                db.execute('CREATE INDEX IF NOT EXISTS documents_by_stamp ON documents(stamp DESC,job,kind)')
+                db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
+                if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
+                    db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
+                db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
+                db.execute('CREATE TABLE IF NOT EXISTS stats_das (key TEXT PRIMARY KEY, revenue TEXT, declared TEXT, stamp REAL)')
+                db.execute('CREATE TABLE IF NOT EXISTS stats_xml (key TEXT PRIMARY KEY, exported INTEGER)')
+                db.execute('CREATE TABLE IF NOT EXISTS stats_nfse (key TEXT PRIMARY KEY, name TEXT, normal TEXT, issued INTEGER, valid INTEGER, cancelled INTEGER, retained INTEGER, stamp REAL)')
+                db.execute('CREATE TABLE IF NOT EXISTS validated_pdf (job TEXT,kind TEXT,digest TEXT,PRIMARY KEY(job,kind))')
+            db.commit()
+            return db
+        except sqlite3.OperationalError as exc:
+            last=exc
+            try: db.rollback()
+            except sqlite3.Error: pass
+            message=str(exc).lower()
+            if 'locked' not in message and 'busy' not in message:
+                raise
+            if attempt==7:
+                raise
+            time.sleep(0.05*(attempt+1))
+    raise last
 
 def annotations(keys=None):
     with closing(connect()) as db:
