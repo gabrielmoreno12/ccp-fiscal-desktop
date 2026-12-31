@@ -1,5 +1,6 @@
 # v0.99-beta.9
 
+- RISK-012: o backup grava primeiro numa pasta temporária no mesmo diretório do destino, faz flush/fsync, verifica a integridade e só então publica com `os.replace`. Falha ou cancelamento remove o temporário e não deixa cópia final parcial. Ao fechar, o primeiro aviso já oferece Aguardar ou Cancelar backup. A mensagem de arquivo parcial só afirma ausência depois de join e da remoção confirmada do temporário. Na inicialização, temporários órfãos com mais de 1 h são removidos.
 - RISK-010: o primeiro acesso concorrente a `monitor.sqlite3` espera o bloqueio (`busy_timeout` de 10 s), inicializa o esquema sob `BEGIN IMMEDIATE` e repete de forma limitada se o banco ainda estiver ocupado. Evita `database is locked` na criação simultânea das tabelas.
 - RISK-010: a espera total de `connect`/`initialize` fica limitada a 10 s. O polling da UI usa teto de 2 s e pula o ciclo se o banco continuar ocupado.
 - RISK-010: o Dependency audit ignora explicitamente GHSA-rr9w-vmjp-9cg9 (pillow 13.0.0, sem 13.1.0 publicada, ImageMath não usado) e GHSA-26xg-pprf-xrpv (zeep 4.3.3, WS-Security não usado). Detalhes em KNOWN_ISSUES.md.

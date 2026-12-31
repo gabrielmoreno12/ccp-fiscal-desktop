@@ -5,13 +5,18 @@ from unittest.mock import patch
 class SlateTest(unittest.TestCase):
     def test_desktop(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,LOCALAPPDATA=temp,QT_QPA_PLATFORM="offscreen"):
-            from PySide6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication,QMessageBox
             from PySide6.QtTest import QTest
             from app import Window
             from xp_style import LUNA,BLACK
+            import backup_ui
             import json
             qt=QApplication.instance() or QApplication([])
-            with patch.object(Window,'check_updates'):
+            with patch.object(Window,'check_updates'), \
+                 patch.object(QMessageBox,'information',return_value=QMessageBox.StandardButton.Ok), \
+                 patch.object(QMessageBox,'question',return_value=QMessageBox.StandardButton.Yes), \
+                 patch.object(QMessageBox,'warning',return_value=QMessageBox.StandardButton.Ok), \
+                 patch('backup_ui.confirm_close',return_value='wait'):
                 window=Window()
                 try:
                     window.show()
@@ -63,6 +68,7 @@ class SlateTest(unittest.TestCase):
                     self.assertEqual(window.sidebar.width(),window.sidebar_expanded_width)
                 finally:
                     window.close()
+                    backup_ui.release(window)
                     window.deleteLater()
                     qt.processEvents()
 
