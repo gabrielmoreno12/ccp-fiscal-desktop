@@ -3,6 +3,7 @@
 from reinf_api.engine import (
     ProductionBlocked,
     ReinfError,
+    confirm_r1000_vigente,
     consult_lote,
     consult_r1000,
     recover_pending,
@@ -10,6 +11,7 @@ from reinf_api.engine import (
     send_r1000_inclusao,
     send_r2099_sem_movimento,
 )
+from reinf_api.lote import execute_batch, pending_companies, registered_companies
 from reinf_api.events import FUTURE_EVENTS, build_r1000_inclusao, build_r2099_sem_movimento
 from reinf_api.identity import normalize_inscricao
 from reinf_api.store import DATABASE, pending
@@ -21,8 +23,12 @@ __all__ = [
     'ReinfError',
     'build_r1000_inclusao',
     'build_r2099_sem_movimento',
+    'confirm_r1000_vigente',
     'consult_lote',
     'consult_r1000',
+    'execute_batch',
+    'pending_companies',
+    'registered_companies',
     'normalize_inscricao',
     'pending',
     'recover_pending',

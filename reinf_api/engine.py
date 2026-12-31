@@ -248,6 +248,31 @@ def _guard_legacy_ids(company, competencia, tp_insc, nr_insc, base):
         store.retire_prepared_legacy(row['id'], base)
 
 
+def consult_fechamento(cfg, log=None):
+    """Official closing consult (R-9011 / lote) before any resend after a dead claim."""
+    env, _tp = resolve_environment(cfg)
+    transport, owned = _transport(cfg, env, log)
+    try:
+        company = cfg.get('company') or cfg.get('cnpj')
+        competencia = cfg.get('competencia')
+        probe = getattr(transport, 'consult_fechamento', None)
+        if callable(probe):
+            parsed = probe(company, competencia)
+            emit(log, 'Consulta fechamento R-9011')
+            return parsed or {'found': False}
+        protocolo = cfg.get('protocol')
+        if protocolo:
+            parsed = consult_lote(protocolo, cfg, log=log)
+            eventos = parsed.get('eventos') or []
+            receipt = eventos[0].get('receipt') if eventos else None
+            found = bool(receipt) or parsed.get('cd') in (0, 2)
+            return {'found': found, 'protocolo': protocolo, 'receipt': receipt, 'parsed': parsed}
+        return {'found': False}
+    finally:
+        if owned:
+            owned.close()
+
+
 def consult_r1000(cfg, log=None):
     env, _tp = resolve_environment(cfg)
     tp_insc, nr_insc = classify_inscricao(cfg.get('nr_insc') or cfg.get('cnpj') or cfg.get('company'),
@@ -279,24 +304,43 @@ def consult_r1000(cfg, log=None):
             owned.close()
 
 
-def ensure_r1000_vigente(cfg, competencia, log=None, base=None):
+def confirm_r1000_vigente(cfg, competencia, log=None, base=None):
+    """Return a covering R-1000 period or None. Never POSTs R-1000."""
     tp_insc, nr_insc = classify_inscricao(cfg.get('nr_insc') or cfg.get('cnpj') or cfg.get('company'),
                                           cfg.get('tp_insc', 1))
     header = contribuinte_nr_insc(nr_insc, tp_insc)
     local = store.r1000_vigente(header, competencia, base)
     if local:
         return local
+    cached = store.r1000_consulta_vigente(header, competencia, base)
+    if cached:
+        return cached
+    marked = store.r1000_marcado(header, competencia, base)
+    if marked:
+        return marked
     transport = cfg.get('transport')
     can_consult = transport is None or hasattr(transport, 'get_recibo_r1000')
-    if can_consult:
-        try:
-            parsed = consult_r1000(cfg, log=log)
-        except NETWORK_ERRORS as exc:
-            raise ReinfError('Não foi possível confirmar R-1000 vigente; envio do R-2099 bloqueado') from exc
-        if parsed.get('http') == 200 and parsed.get('cd') == 1:
-            for periodo in parsed.get('periodos') or []:
-                if periodo_cobre(periodo['iniValid'], periodo.get('fimValid'), competencia):
-                    return periodo
+    if not can_consult:
+        return None
+    parsed = consult_r1000(cfg, log=log)
+    if parsed.get('http') == 200 and parsed.get('cd') == 1:
+        covering = None
+        for periodo in parsed.get('periodos') or []:
+            store.save_r1000_consulta(
+                header, periodo['iniValid'], periodo.get('fimValid'), 200, 1, base=base)
+            if periodo_cobre(periodo['iniValid'], periodo.get('fimValid'), competencia):
+                covering = periodo
+        return covering
+    return None
+
+
+def ensure_r1000_vigente(cfg, competencia, log=None, base=None):
+    try:
+        found = confirm_r1000_vigente(cfg, competencia, log=log, base=base)
+    except NETWORK_ERRORS as exc:
+        raise ReinfError('Não foi possível confirmar R-1000 vigente; envio do R-2099 bloqueado') from exc
+    if found:
+        return found
     raise ReinfError(
         'Não há R-1000 vigente para o contribuinte nesta competência; envie o R-1000 antes do R-2099')
 
@@ -327,6 +371,19 @@ def send_lote(events, cfg, log=None, base=None):
         signed.append(dict(item, xml=payload))
     lote = wrap_lote(tp_insc, header, signed)
     validate_lote_envio(lote, log)
+    batch_owner = (cfg or {}).get('batch_owner')
+    if batch_owner:
+        decision = store.guard_pre_post(
+            header, competencia, env, batch_owner,
+            now=(cfg.get('clock')() if cfg.get('clock') else None), base=base)
+        if decision != 'ok':
+            raise ReinfError('Reconferência pré-POST bloqueou reenvio: ' + decision)
+        hook = (cfg or {}).get('before_post')
+        if hook:
+            hook()
+        store.assert_claim_owner(
+            header, competencia, env, batch_owner,
+            now=(cfg.get('clock')() if cfg.get('clock') else None), base=base)
     owner = store.acquire_lease(header, competencia, base=base)
     transport = None
     owned = None

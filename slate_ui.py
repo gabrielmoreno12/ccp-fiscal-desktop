@@ -15,7 +15,7 @@ import xp_style
 GROUPS = [
     ('', [(8,'Visão geral'),(12,'Estatísticas')]),
     ('Consultas', [(0,'NFS-e Nacional'),(4,'NF-C SAT SEF'),(3,'Consulta em lote')]),
-    ('Apuração', [(13,'Fechamento mensal'),(14,'Inconsistências'),(6,'Conferência de DAS'),(7,'PGDAS-D Beta'),(9,'Histórico de envios')]),
+    ('Apuração', [(13,'Fechamento mensal'),(14,'Inconsistências'),(6,'Conferência de DAS'),(7,'PGDAS-D Beta'),(16,'EFD-Reinf'),(9,'Histórico de envios')]),
     ('Gerenciamento', [(5,'Cadastro de empresas'),(10,'Documentos'),(2,'Diagnóstico')]),
     ('Sistema', [(15,'Homologação'),(1,'Configurações'),(11,'Atualizações')])]
 
@@ -188,6 +188,8 @@ def build(w):
     from homologacao_ui import Center
     w.homologacao=Center()
     w.stack.addWidget(w.homologacao)
+    import reinf_ui
+    reinf_ui.build(w)
     for index in range(w.stack.count()):
         content=w.stack.widget(index)
         if content.layout() and index!=12:

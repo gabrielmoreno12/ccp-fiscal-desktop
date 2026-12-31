@@ -2240,7 +2240,7 @@ class Window(QMainWindow):
                 if button:button.setIcon(pdf)
         self.style_sat_status()
     def closeEvent(self,e):
-        if self.busy or self.archiving() or not self.das_button.isEnabled():
+        if self.busy or getattr(self,'reinf_busy',False) or self.archiving() or not self.das_button.isEnabled():
             QMessageBox.information(self,'Consulta','Aguarde a conclusão da consulta ou da gravação dos documentos.')
             e.ignore()
         else:

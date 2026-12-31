@@ -1,3 +1,15 @@
+# Unreleased — FEAT-007
+
+- FEAT-007: tela EFD-Reinf para lote de R-2099 sem movimento de todas as empresas cadastradas, com um certificado de procurador do perfil, `ideContri` da empresa cliente, progresso, recibo, erro por empresa e retomada de pendentes.
+- R-1000 no lote: consulta oficial por empresa com cache `synced_at`; sem vigência confirmada a empresa fica Pendente R-1000, sem POST e sem envio automático de R-1000. Marcação explícita disponível.
+- Fase 2: depois do envio de todas as empresas, a Bridge busca o PDF oficial no Totalizador do R-2099, confere o recibo e grava o arquivo com nome configurável. `pdf_ok` só com arquivo salvo e recibo conferido.
+- RISK-011: heartbeat da trava do lote a cada empresa, reconferência pré-POST de `accepted`/`uncertain`/`processing` e aborto limpo se a trava for perdida. A reconferência reserva o item em `BEGIN IMMEDIATE` com o token do lote; o POST só ocorre se o token ainda for o dono. Lote zumbi não rebaixa `accepted`. Cache de consulta R-1000 expira em 30 minutos e rejeita timestamp futuro além de 2 minutos; marcação manual permanece. Fase 2 usa timeout de 150 s, polling e `pdf_erro` com `relatório indisponível`. Retomar PDFs roda em worker. `r2099_send_mode=web` fica reservado e responde `não implementado`.
+- Etapas `send`/`pdf`/`dctfweb` por empresa e competência; DCTFWeb não entra nesta entrega.
+- Produção permanece bloqueada por padrão. A aba EFD-Reinf só libera Produção por ação explícita, com confirmação digitada; a liberação não persiste ao reabrir o app.
+- Bridge 0.13.0: a extensão passa a capturar o PDF oficial da EFD-Reinf. O protocolo permanece 12 porque as ações `reinf-pdf-*` são aditivas e o Desktop antigo as ignora. Bridge anterior a 0.13.0 deixa a fase 2 em `pdf_pendente` e a UI pede a atualização.
+- Item `processing` de lote morto vira `uncertain`, consulta o fechamento oficial e só então aceita com recibo válido ou libera reenvio se a consulta comprovar inexistência. `reinf-pdf-result` só aceita PDF dentro do staging. A aba EFD-Reinf mostra recibo, protocolo, PDF e motivo, com botão para abrir a pasta.
+- O fechamento do Desktop usa a espera cancelável do RISK-012. O lote Reinf em andamento continua bloqueando o fechamento. O backup confere as tabelas novas da EFD-Reinf. `failed` inconclusivo vira `uncertain` e é consultado antes de qualquer POST. O Desktop revalida o `pdf_path` do staging.
+
 # v0.99-beta.9
 
 - RISK-012: o backup grava primeiro numa pasta temporária no mesmo diretório do destino, faz flush/fsync, verifica a integridade e só então publica com `os.replace`. Falha ou cancelamento remove o temporário e não deixa cópia final parcial. Ao fechar, o primeiro aviso já oferece Aguardar ou Cancelar backup. A mensagem de arquivo parcial só afirma ausência depois de join e da remoção confirmada do temporário. Na inicialização, temporários órfãos com mais de 1 h são removidos.

@@ -1,6 +1,6 @@
-# EFD-Reinf via API REST (FEAT-006)
+# EFD-Reinf via API REST (FEAT-006 / FEAT-007)
 
-Entrega atual: **R-1000 de inclusão** (Informações do Contribuinte), fechamento **R-2099 sem movimento** e consulta de lote assíncrono. A ordem obrigatória é R-1000 vigente e só então R-2099. Alteração e exclusão do R-1000, R-4010 e R-4020 ficam para depois.
+Entrega atual: **R-1000 de inclusão**, fechamento **R-2099 sem movimento** em lote pela tela **EFD-Reinf**, consulta de lote assíncrono e fase 2 do PDF oficial pela Bridge. A ordem obrigatória é R-1000 vigente e só então R-2099. Alteração e exclusão do R-1000, R-4010, R-4020 e DCTFWeb ficam para depois.
 
 Nenhuma chamada real à Receita faz parte desta entrega. Os testes usam um simulador em processo, sem porta HTTP local.
 
@@ -21,7 +21,7 @@ Nenhuma chamada real à Receita faz parte desta entrega. Os testes usam um simul
 
 A consulta de recibo do R-1000 está no item 6.1 do manual v2.8. O retorno segue `retornoRecibosChaveEvento-v1_05_01.xsd` e informa os períodos `iniValid`/`fimValid`. Essa consulta **não** devolve o número do recibo; o recibo vem da consulta do lote.
 
-Produção só é aceita com `allow_production=True` explícito. mTLS usa o A1 já carregado por `certificate.checked_pfx` e `requests-pkcs12`, no mesmo padrão de `core.py`. A senha vem do cofre (`credentials.py` / keyring). O lote tem no máximo 50 eventos.
+Produção só é aceita com `allow_production=True` explícito. Na aba EFD-Reinf a liberação é só por ação do usuário, com confirmação digitada `PRODUCAO`, e não persiste ao reabrir o app nem após o lote. mTLS usa o A1 já carregado por `certificate.checked_pfx` e `requests-pkcs12`, no mesmo padrão de `core.py`. A senha vem do cofre (`credentials.py` / keyring). O lote tem no máximo 50 eventos.
 
 ## XML, XSD e assinatura
 
@@ -85,7 +85,7 @@ O backup fiscal inclui `reinf.sqlite`. Cópias antigas sem esse arquivo, sem as 
 6. Simular queda depois do POST e confirmar que a retomada consulta e não reenvia.
 7. Só então avaliar liberar Produção com configuração explícita.
 
-## Uso interno (sem UI nesta entrega)
+## Uso interno do motor
 
 ```python
 from reinf_api import send_r1000_inclusao, send_r2099_sem_movimento, recover_pending
@@ -111,4 +111,24 @@ send_r2099_sem_movimento(cfg)
 recover_pending(cfg)
 ```
 
-A integração PySide6 fica opcional e fora desta entrega.
+## Lote Desktop (FEAT-007)
+
+A tela **EFD-Reinf** usa o cadastro de empresas e os perfis de procurador `CCP`/`WILSON`. Um único certificado do perfil selecionado assina e autentica (manual v2.8, itens 3.5 e 3.6). O `ideContri` de cada evento é o da empresa cliente. Não há CNPJ de procurador fixo no código.
+
+Procuração: o certificado do procurador habilitado no e-CAC (EFD-REINF-Geral) assina o XMLDSig e faz o mTLS. Rejeições mapeadas na tabela oficial *Mensagens do Sistema* v1.4: **MS0015** (certificado/procurador não habilitado), **MS0020** (falha no Sistema de Procuração Eletrônica), **MS7006** (acesso não permitido), além de MS0003–MS0007, MS0013, MS0016 e MS0017 para certificado/assinatura. A Produção Restrita **não** aceita procurador (manual v2.8, item 8.1). Produção continua bloqueada salvo `allow_production is True`.
+
+R-1000: o lote consulta `GET /consulta/reciboevento/R1000/{tpInsc}/{nrInsc}` por empresa. Só HTTP 200 + `cdRetorno=1` confirma vigência; o cache local grava `synced_at` em America/Sao_Paulo. O cache de consulta vale **30 minutos** (TTL curto): cada lote reconsulta se o cache passou desse prazo. A marcação manual **R-1000 já vigente na Receita** continua válida sem TTL. Sem confirmação, a empresa fica **Pendente R-1000** e o lote segue. O lote **não** envia R-1000.
+
+Fase 1 envia o R-2099 de todas as empresas selecionadas. Fase 2 só começa depois disso. A Bridge percorre e-CAC → EFD-Reinf → Fechamento R-2099 → período → Totalizador → Relatório de fechamento (PDF), confere o recibo com igualdade exata a `nrRecArqBase` e grava o PDF oficial com o nome configurável padrão `RELATORIO REINF {nome} {mm-aa}.pdf`. Recibo divergente = `pdf_erro` sem salvar. Relatório ausente = `pdf_erro` com motivo `relatório indisponível`. Timeout padrão da fase 2: **150 s** por empresa (configurável em `FileBridge(timeout=...)`). Falha de PDF não reverte `accepted` nem reenvia o evento. Bridge **0.13.0** / protocolo **12**. Bridge anterior ou sem capability deixa `pdf_pendente` e a UI pede atualização; isso não vira `pdf_erro`.
+
+RISK-011: a trava por competência é renovada a cada empresa (heartbeat com o token do lote). A reconferência pré-POST ocorre em `BEGIN IMMEDIATE`: recusa `accepted`/`uncertain`/`processing`, reserva o item com o token do lote e só então o POST confere de novo se o token ainda é o dono do item e da trava. Se a trava se perdeu, o lote aborta e só rebaixa itens do próprio token que não estejam `accepted`/`uncertain`. Cache R-1000 com data futura além de 2 minutos é tratado como expirado. Item `processing` cujo token pertence a lote com trava expirada ou inexistente vira `uncertain`, o token é limpo e o fechamento é consultado (R-9011/consulta oficial) antes de qualquer reenvio.
+
+`r2099_send_mode`: `api` (padrão) ou `web` (reservado). O modo `web` devolve `não implementado` e é o plano B se o PDF oficial não aparecer para R-2099 enviado por API.
+
+Etapas por empresa+competência ficam em `batch_stages` (`send`, `pdf`, `dctfweb` reservada). A etapa DCTFWeb **não** é implementada neste PR.
+
+A homologação autenticada no e-CAC do caminho do PDF após envio por webservice continua ponto em aberto: o aviso SPED de 09/05/2024 restringe o relatório ao fechamento feito exclusivamente pela aplicação WEB.
+
+## Uso interno
+
+O motor unitário continua disponível como na FEAT-006. O lote usa `reinf_api.lote.execute_batch`.

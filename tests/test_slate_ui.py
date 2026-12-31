@@ -22,7 +22,7 @@ class SlateTest(unittest.TestCase):
                     window.show()
                     self.assertEqual(window.stack.currentIndex(),8)
                     self.assertEqual(window.theme.currentText(),LUNA)
-                    self.assertEqual(window.stack.count(),16)
+                    self.assertEqual(window.stack.count(),17)
                     for index,button in window.nav.items():
                         button.click()
                         qt.processEvents()

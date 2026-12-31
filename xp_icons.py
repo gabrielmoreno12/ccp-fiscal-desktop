@@ -27,6 +27,7 @@ SYMBOLS = {
     13: '<rect x="2" y="4" width="20" height="17" rx="2" fill="url(#paper)" stroke="#4374af"/><path fill="#e05b49" d="M2 4h20v5H2z"/><path stroke="#4e89cf" d="M9 9v12m6-12v12M2 15h20"/><path fill="#37b458" d="M10 10h4v4h-4z"/>',
     14: '<path fill="url(#gold)" stroke="#ac7011" d="M12 2 23 21H1z"/><path fill="#5f3e16" d="M10 8h4l-1 7h-2zm1 9h2v2h-2z"/>',
     15: PAPER + '<path d="m8 16 4 4 10-11" stroke="#2bad49" fill="none" stroke-width="4"/>',
+    16: PAPER + '<path d="M8 9h8M8 12h6M8 15h7" stroke="#5f80a4" fill="none"/><path fill="#3ab055" d="M7 16h10v4H7z"/>',
     'panel': '<path fill="url(#paper)" stroke="#416db2" d="M2 4h20v16H2z"/><path fill="url(#blue)" d="M3 5h7v14H3z"/><path stroke="#4e79c9" d="M12 8h7m-7 4h7m-7 4h5"/>',
     'backup': '<path fill="#766198" stroke="#483969" d="M2 2h18l2 3v17H2z"/><path fill="url(#paper)" d="M6 2h11v8H6zm0 12h12v7H6z"/><path fill="#4e4277" d="M13 3h3v5h-3z"/>',
     'search': '<circle cx="10" cy="10" r="7" fill="url(#paper)" stroke="#4a88c7" stroke-width="2"/><path d="m15 15 7 7" stroke="#3569ad" stroke-width="4"/>',

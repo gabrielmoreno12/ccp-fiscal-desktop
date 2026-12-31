@@ -88,6 +88,90 @@ chrome.alarms.create('cleanup-archived',{periodInMinutes:1});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cleanup-archived')serializeTracking(cleanArchivedDownloads).catch(()=>{});});
 let polling=false;
 const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'];
+try{importScripts('reinf_pdf.js');}catch{}
+async function runReinfPdfCapability(){
+  const polled=await native({action:'reinf-pdf-capability-poll'});
+  const req=polled&&polled.request;
+  if(!req||!req.id||req.done)return false;
+  await native({action:'reinf-pdf-capability-result',result:{
+    id:req.id,ok:true,protocol:12,reinfPdf:true,
+    version:chrome.runtime.getManifest().version
+  }});
+  return true;
+}
+async function runReinfPdf(){
+  const polled=await native({action:'reinf-pdf-poll'});
+  const job=polled&&polled.job;
+  if(!job||!job.id||job.done)return false;
+  const tabs=await chrome.tabs.query({});
+  const tab=tabs.find(t=>/^https:\/\/(cav|www3\.cav)\.receita\.(fazenda|economia|federal)\.gov\.br\//i.test(t.url||''));
+  if(!tab){
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:'Abra o e-CAC autenticado para baixar o PDF oficial.'}});
+    return true;
+  }
+  const step=async action=>{
+    const [out]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:(act,j)=>ReinfPdfNav.portal(act,j),args:[action,{period:job.period,recibo:job.recibo,cnpj:job.cnpj}]});
+    return out&&out.result;
+  };
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  try{
+    if((tab.url||'').includes('www3.cav.receita'))await step('open-lista');
+    await wait(400);
+    await step('search');
+    await wait(600);
+    const total=await step('total');
+    if(total&&total.code==='mismatch'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:total.protocol,error:total.msg}});
+      return true;
+    }
+    await wait(600);
+    let read=null;
+    for(let i=0;i<20;i++){
+      read=await step('read-totalizer');
+      if(read&&(read.code==='receipt'||read.code==='mismatch'))break;
+      await wait(500);
+    }
+    if(!read||read.code==='mismatch'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read&&read.protocol,error:(read&&read.msg)||'Totalizador sem recibo conferido'}});
+      return true;
+    }
+    if(read.code!=='receipt'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:'Totalizador sem recibo conferido'}});
+      return true;
+    }
+    const requested=await step('request-pdf');
+    if(!requested||requested.code==='unavailable'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read.protocol,error:'relatório indisponível'}});
+      return true;
+    }
+    if(requested.code==='mismatch'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:requested.protocol,error:requested.msg}});
+      return true;
+    }
+    let captured=null;
+    for(let i=0;i<30;i++){
+      const [out]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>ReinfPdfNav.capturePdf()});
+      captured=out&&out.result;
+      if(captured&&captured.code==='pdf')break;
+      await wait(500);
+    }
+    if(!captured||captured.code!=='pdf'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read.protocol,error:'relatório indisponível'}});
+      return true;
+    }
+    const raw=atob(captured.base64);
+    for(let offset=0;offset<raw.length;offset+=18000){
+      const slice=raw.slice(offset,offset+18000);
+      const chunk=btoa(slice);
+      const ack=await native({action:'reinf-pdf-chunk',id:job.id,offset,data:chunk});
+      if(!ack||!ack.ok)throw Error('Falha ao gravar bloco do PDF oficial');
+    }
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:true,recibo:read.protocol}});
+  }catch(e){
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:String(e&&e.message||e)}});
+  }
+  return true;
+}
 async function pollControl(){
   if(polling)return;
   polling=true;
@@ -95,6 +179,8 @@ async function pollControl(){
     const {enabled=true}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
     if(await runJob())return;
+    if(await runReinfPdfCapability())return;
+    if(await runReinfPdf())return;
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
     if(!commands.includes(p?.command)||!/^[a-f0-9]{32}$/.test(p.id))return;
     let screen=null,values=null;
