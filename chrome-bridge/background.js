@@ -560,8 +560,20 @@ function portalStep(j, phase, execute=false, expected=null) {
     return result&&amended&&!result.error?{...result,rectifying:true}:result;
   }
   if(j.noMovement && ['activities','expand','selected','allocation'].includes(phase))return block();
+  const commerce=j.manualSN===true&&j.annex==='I'&&!j.noMovement;
+  if(j.annex==='I'&&!j.noMovement&&!commerce)return block();
+  const category=commerce?/^revenda de mercadorias,? exceto para o exterior$/:/^prestacao de servicos,? exceto para o exterior$/;
+  const resale=/revenda de mercadorias,? exceto para o exterior\s*[>:\-–—]?\s*/;
+  const normalResale=/^sem substituicao tributaria(?:\s*[/,]\s*tributacao monofasica\s*[/,]\s*antecipacao com encerramento de tributacao)?(?:\s*\(.*?\))?$/;
+  function domestic(s){
+    if(!resale.test(body)||/isencao|reducao|imunidade|exportacao/.test(s)||!normalResale.test(s.split(resale).pop()))return false;
+    if(resale.test(s)&&s.search(resale)!==0)return false;
+    const before=body.split(s)[0];
+    const sections=before.match(/(?:revenda de mercadorias|venda de mercadorias industrializadas pelo contribuinte|prestacao de servicos),? (?:exceto )?para o exterior/g);
+    return resale.test(s)||category.test(sections?.at(-1)||'');
+  }
   const activity=/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
-  const matchesActivity=s=>activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
+  const matchesActivity=s=>commerce?domestic(s):activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
   if(['activities','expand','selected'].includes(phase)){
     // PGDAS renders activity checkboxes as hidden inputs or icon links.
     const rows=list('a,label,[role=checkbox],tr,li,div,span').filter(e=>{
@@ -570,7 +582,10 @@ function portalStep(j, phase, execute=false, expected=null) {
     });
     // Bootstrap can render the same activity as a DIV > A > SPAN and a
     // hidden checkbox. Collapse nested candidates, not distinct activities.
-    const target=one(rows.filter(e=>!rows.some(child=>child!==e&&e.contains?.(child))));
+    const candidates=rows.filter(e=>!rows.some(child=>child!==e&&e.contains?.(child)));
+    if(commerce&&candidates.length>1)return block();
+    const target=one(candidates);
+    if(commerce&&target&&!target.querySelector)return block();
     if(target){
       let row=target;
       for(let p=target.parentElement;p&&p!==document.body;p=p.parentElement){
@@ -606,18 +621,20 @@ function portalStep(j, phase, execute=false, expected=null) {
       return click(action,'selected','activity');
     }
     const boxes=list('input[type=checkbox]');
-    const field=one(boxes.filter(e=>matchesActivity(label(e))||matchesActivity(norm(container(e,/fator r/,boxes)?.innerText))));
+    const field=one(boxes.filter(e=>matchesActivity(label(e))||matchesActivity(norm(container(e,commerce?/sem substituicao tributaria/:/fator r/,boxes)?.innerText))));
     if(field){
       if(boxes.some(e=>e!==field&&e.checked))return block();
       if(!field.checked)return phase==='selected'?null:click(field,'selected','activity');
       return click(one(controls(/^salvar$/)),'allocation','activity');
     }
     if(phase!=='activities')return null;
-    return click(one(controls(/^prestacao de servicos,? exceto para o exterior$/)),'expand','activity');
+    return click(one(controls(category)),'expand','activity');
   }
   if(phase==='allocation'){
     const f=one(fields);
-    const desc=body.split(/prestacao de servicos,? exceto para o exterior\s*[>:-]?\s*/).pop();
+    const desc=commerce?body.split(resale).pop().split(/\s*receita\s*\(r\$\)/)[0].trim():
+      body.split(/prestacao de servicos,? exceto para o exterior\s*[>:-]?\s*/).pop();
+    if(commerce&&body.split(resale).length!==2)return block();
     if(!f||!matchesActivity(desc)||!canFill(f)||!/\breceita\s*\(r\$\)/.test(body))return null;
     if(list('select').some(e=>e.value&&e.value!=='0')||list('input:checked').length)return block();
     return click(one(controls(/^(salvar|calcular)$/)),'summary','allocation',()=>putRevenue(f));
@@ -677,6 +694,11 @@ function portalStep(j, phase, execute=false, expected=null) {
           title.test(norm(table.caption?.innerText))||title.test(content)||
           title.test(norm(table.previousElementSibling?.innerText));
         if(!rowLabel&&!section)return block('identity');
+        if(commerce){
+          const icms=header.indexOf('icms'),iss=header.indexOf('iss');
+          if(icms<0||header.lastIndexOf('icms')!==icms||values.length!==header.length||
+             cash(values[icms])!==j.icms||cash(values[iss])!=='0.00')return block('identity');
+        }
         if(j.noMovement && values.slice(0,-1).some(v=>v && !title.test(v) && cash(v)!=='0.00'))return block('identity');
         totals.push(cash(values.at(-1)));
       }
@@ -780,7 +802,7 @@ async function runJob(){
   const emptyPeriod=j.noMovement===true;
   const validAmounts=emptyPeriod
     ? ['Não aplicável','III','I'].includes(j.annex)&&j.revenue==='0.00'&&j.das==='0.00'
-    : j.annex==='III'&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
+    : (j.annex==='III'&&!j.manualSN||j.annex==='I'&&j.manualSN===true&&/^\d+\.\d{2}$/.test(j.icms))&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
   if(!['pgdas-v2','documents-only'].includes(j.mode)||j.regime!=='competencia'||j.factor!==false||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
      !validAmounts)return true;

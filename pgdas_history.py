@@ -95,6 +95,8 @@ def clear(scope):
             db.execute("DELETE FROM events WHERE stage IN ('PDF arquivado','PDF pendente','Áudio indisponível') OR job IN (SELECT job FROM documents) OR length(job)=32 AND job NOT GLOB '*[^a-f0-9]*'")
         if scope in ('results','all'):
             db.execute(SCHEMA)
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='manual_approvals'").fetchone():
+                db.execute('DELETE FROM manual_approvals')
             db.execute('DELETE FROM annotations WHERE job IN (SELECT job FROM documents UNION SELECT job FROM pgdas_runs)')
             for table in ('pgdas_runs','validated_pdf','documents'):
                 db.execute('DELETE FROM '+table)

@@ -694,7 +694,7 @@ class Window(QMainWindow):
                 i=len(rows)
                 rows.append(c)
                 table.insertRow(i)
-                for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),status]):
+                for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),'SN manual aprovado' if c.get('manualSN') else status]):
                     table.setItem(i,col,QTableWidgetItem(value))
             table.resizeColumnsToContents()
             summary.setText(f'{len(rows)} empresa(s) disponível(is) para envio.')
@@ -722,6 +722,11 @@ class Window(QMainWindow):
                 QMessageBox.information(self,'Documentos',message+' Somente PDFs não retransmite a declaração.')
             except Exception as exc:QMessageBox.warning(self,'Documentos',str(exc))
         self.resume_documents=resume_documents
+        def verify_manual_notes(c):
+            if c.get('manualSN'):
+                from pgdas_manual import service_conflict
+                if service_conflict([self.result,*self.batch_results.values()],c['cnpj'],c['period']):
+                    raise ValueError('Há movimento ou pendência em NFS-e. Refaça a conferência.')
         def send_job():
             c=selected()
             if not c:return
@@ -745,12 +750,13 @@ class Window(QMainWindow):
                             'Esta empresa já tem uma tentativa registrada. Confira o e-CAC. O novo envio pode transmitir uma retificadora real. Deseja liberar esta tentativa?',
                             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
                         if not repeat:return
+                verify_manual_notes(c)
                 sent=jobs.dispatch(c['report'],desktop_required=True,test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
                 owned.add(sent['id'])
                 journal.set_state(c['report'],'Automática', max_wait=journal.UI_MAX_WAIT)
                 self.das_override.pop(c['report'],None)
                 self.reclassify_das_tests(False)
-                table.item(table.currentRow(),5).setText('Enviado ao Bridge')
+                table.item(table.currentRow(),5).setText('Em processamento no Bridge')
                 self.start_pgdas_clock()
                 update()
             except Exception as exc:summary.setText('Envio bloqueado — '+str(exc))
@@ -769,6 +775,7 @@ class Window(QMainWindow):
                     from bridge_archive import destination
                     destination(c,bridge_root.text(),self.get_config()['folders'])
                     table.selectRow(index)
+                    verify_manual_notes(c)
                     job=jobs.dispatch(c['report'],company_name=self.get_config()['folders'].get(c['cnpj'],''),before_publish=lot_store.claim,desktop_required=True)
                     owned.add(job["id"])
                     queue_ids.pop(0)
@@ -891,7 +898,7 @@ class Window(QMainWindow):
             from bridge_archive import archive
             inbox=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'bridge-inbox'
             if not inbox.is_dir():return
-            candidates=[dict(c) for c in rows if (c['annex']=='III' or c.get('noMovement')) and c['retained']==0]
+            candidates=[dict(c) for c in rows if (c['annex']=='III' or c.get('noMovement') or c.get('manualSN')) and c['retained']==0]
             if not candidates:return
             root=bridge_root.text(); folders=dict(self.get_config()['folders'])
             pending=[p for p in sorted(inbox.glob('*.json')) if p not in bridge_seen][:10]
@@ -965,6 +972,9 @@ class Window(QMainWindow):
         self.sync_timer.timeout.connect(self.sync_states)
         self.sync_timer.start(2000)
         tools=QHBoxLayout();layout.addLayout(tools)
+        manual=QPushButton('Revisar faturamento manual')
+        tools.addWidget(manual)
+        manual.clicked.connect(self.review_manual_sn)
         change=QPushButton('Alterar situação'); tools.addWidget(change); change.clicked.connect(self.change_das)
         pdf=QPushButton('Somente baixar PDFs'); tools.addWidget(pdf); pdf.clicked.connect(lambda:self.resume_documents())
         remove=QPushButton('Excluir selecionadas'); tools.addWidget(remove); remove.clicked.connect(self.remove_das_rows)
@@ -1108,6 +1118,55 @@ class Window(QMainWindow):
         self.update_das_totals()
         return True
 
+    def review_manual_sn(self):
+        import bridge_job as jobs, pgdas_manual
+        from pgdas_assisted import candidate
+        if jobs.active() or self.lot_pending() or not self.das_button.isEnabled():
+            QMessageBox.warning(self,'Faturamento manual','Finalize a operação atual primeiro.')
+            return
+        indices={i.row() for i in self.das_table.selectedIndexes() if not self.das_table.isRowHidden(i.row())}
+        if len(indices)!=1:
+            QMessageBox.information(self,'Faturamento manual','Selecione uma empresa de comércio para revisar.')
+            return
+        index=indices.pop()
+        report=self.das_rows[index][0].split('\nPendência: ',1)[0]
+        try:
+            c=candidate(report)
+            pgdas_manual.verify(c)
+            if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):
+                raise ValueError('Competência diferente da selecionada.')
+            accept=not pgdas_manual.approved(c)
+            dialog=QDialog(self)
+            dialog.setWindowTitle('Faturamento manual · Anexo I')
+            form=QFormLayout(dialog)
+            form.addRow('Empresa',QLabel(self.das_table.item(index,0).text()))
+            form.addRow('CNPJ',QLabel(c['cnpj']))
+            form.addRow('Competência',QLabel(c['period']))
+            form.addRow('Receita no relatório SN',QLabel(money(c['revenue'])))
+            form.addRow('DAS conferido',QLabel(money(c['das'])))
+            confirm=QCheckBox('Confirmo que não houve notas de venda nem de serviço nesta competência.')
+            if c['missingSAT']:
+                form.addRow(QLabel('Atenção! Consulta SAT-SC ausente. A receita será a do relatório SN.'))
+                if accept:form.addRow(confirm)
+            else:form.addRow(QLabel('Consulta SAT-SC completa, sem notas de venda.'))
+            form.addRow(QLabel('Revenda interna comum. A aprovação permite incluir no lote, sem transmitir agora.'))
+            actions=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+            ok=actions.addButton('Aprovar competência' if accept else 'Revogar aprovação',QDialogButtonBox.ButtonRole.AcceptRole)
+            if accept and c['missingSAT']:
+                ok.setEnabled(False)
+                confirm.toggled.connect(ok.setEnabled)
+            actions.accepted.connect(dialog.accept)
+            actions.rejected.connect(dialog.reject)
+            form.addRow(actions)
+            if not dialog.exec():return
+            if jobs.active() or self.lot_pending() or not self.das_button.isEnabled() or not any(
+                    text.split('\nPendência: ',1)[0]==report for text,_ in self.das_rows):
+                raise ValueError('Conferência alterada. Revise novamente.')
+            pgdas_manual.review(report,accept,confirm_no_notes=confirm.isChecked())
+            self.reclassify_das_tests(False)
+            self.refresh_loaded()
+        except Exception as exc:QMessageBox.warning(self,'Faturamento manual',str(exc))
+
     def change_das(self):
         import bridge_job as jobs
         if jobs.active() or not self.das_button.isEnabled():
@@ -1160,7 +1219,8 @@ class Window(QMainWindow):
         conferred=fields.get('Receita NFS-e')
         if conferred is None: conferred=fields.get('Receita SAT-SC')
         values=[fields.get('Receita Domínio'),conferred,fields.get('Diferença receita'),fields.get('DAS Domínio'),fields.get('DAS calculado'),fields.get('Diferença DAS')]
-        preview='Apuração bloqueada' in fields
+        manual='SAT-SC manual' in fields
+        preview='Apuração bloqueada' in fields or (manual and 'REVISÃO MANUAL OBRIGATÓRIA' in report)
         status='Bloqueado' if preview or values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
         key=journal.key_for(report)
         note=(journal.annotations(max_wait=journal.UI_MAX_WAIT) if notes is None else notes).get(key,{})
@@ -1183,6 +1243,8 @@ class Window(QMainWindow):
                           max_wait=journal.UI_MAX_WAIT)
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)).removeprefix('R$').strip() if v is not None else '—' for v in values]+[status]
+        if manual:
+            cells[0]+=' · SN manual' if not cells[0].endswith(' · SN manual') else ''
         row_kind=slate.das_row_kind(fields,status)
         for col,value in enumerate(cells):
             item=DasAmount(value) if col in range(1,7) else QTableWidgetItem(value)
@@ -1362,7 +1424,12 @@ class Window(QMainWindow):
             seen.add(key)
             if calc and calc.get('annex')=='I':
                 from das_sat import cross_check
-                return '\n'.join(cross_check(self.base,data,calc,lines))
+                result_lines=cross_check(self.base,data,calc,lines)
+                if any(line.startswith('SAT-SC manual:') for line in result_lines):
+                    from pgdas_manual import service_conflict
+                    if service_conflict(cached,key[0],'%02d/%d'%(key[2],key[1])):
+                        result_lines.append('REVISÃO MANUAL OBRIGATÓRIA — NFS-e com movimento ou pendência.')
+                return '\n'.join(result_lines)
             from safety import das_evidence
             result=next((x for x in cached if x.get('env')=='Produção' and
                          (x.get('cnpj'),x.get('year'),x.get('month'))==key),None)
@@ -1501,8 +1568,8 @@ class Window(QMainWindow):
 
         layout.addWidget(QLabel('Pasta de destino: código-apelido. Vincule o CNPJ antes de baixar XMLs.'))
         self.registry_search=QLineEdit(); self.registry_search.setPlaceholderText('Pesquisar código, apelido ou CNPJ'); layout.addWidget(self.registry_search)
-        self.registry_table=QTableWidget(0,3)
-        self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ'])
+        self.registry_table=QTableWidget(0,4)
+        self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ','Receita de comércio'])
         self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.registry_table,1)
         new=QPushButton('Nova empresa')
@@ -1533,6 +1600,7 @@ class Window(QMainWindow):
         for i,r in enumerate(rows):
             for j,k in enumerate(('code','alias','cnpj')):
                 self.registry_table.setItem(i,j,QTableWidgetItem(r[k]))
+            self.registry_table.setItem(i,3,QTableWidgetItem('Manual · relatório SN' if r.get('manual_sn') else 'Padrão'))
     def selected_registry_codes(self):
         return {self.registry_table.item(i.row(),0).text() for i in self.registry_table.selectionModel().selectedRows() if self.registry_table.item(i.row(),0)}
     def selected_registry(self):
@@ -1569,11 +1637,19 @@ class Window(QMainWindow):
             fields={}
             for k,label in [('code','Código'),('alias','Apelido'),('cnpj','CNPJ (opcional)')]:
                 fields[k]=QLineEdit(old.get(k,'')); form.addRow(label,fields[k])
+            manual=QCheckBox('Comércio · faturamento manual pelo relatório SN do Domínio')
+            manual.setChecked(old.get('manual_sn')=='sim')
+            form.addRow(manual)
+            form.addRow(QLabel('Anexo I sem notas de venda. Exige aprovação por competência na Conferência de DAS.'))
             buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); form.addRow(buttons)
             if not dialog.exec():return
-            new=registry.entry(**{k:w.text() for k,w in fields.items()})
+            new=registry.entry(**{k:w.text() for k,w in fields.items()},manual_sn='sim' if manual.isChecked() else '')
             if self.busy or registry.load(self.registry_path)!=rows:raise ValueError('Cadastro ocupado ou alterado. Tente novamente.')
+            import pgdas_manual
+            if old.get('manual_sn') and (not new.get('manual_sn') or new['cnpj']!=old['cnpj']):
+                pgdas_manual.forget(old['cnpj'])
             registry.save(self.registry_path,[r for r in rows if r['code']!=code]+[new]); self.refresh_registry()
+            self.reclassify_das_tests(False)
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def delete_registry(self):
         if self.busy:return
@@ -1581,7 +1657,12 @@ class Window(QMainWindow):
         if not codes:return
         if QMessageBox.question(self,'Excluir',f'Excluir {len(codes)} cadastro(s) selecionado(s)? Os XMLs existentes serão preservados.')!=QMessageBox.StandardButton.Yes:return
         try:
-            registry.save(self.registry_path,[r for r in registry.load(self.registry_path) if r['code'] not in codes]); self.refresh_registry()
+            import pgdas_manual
+            rows=registry.load(self.registry_path)
+            for r in rows:
+                if r['code'] in codes and r.get('manual_sn'):pgdas_manual.forget(r['cnpj'])
+            registry.save(self.registry_path,[r for r in rows if r['code'] not in codes]); self.refresh_registry()
+            self.reclassify_das_tests(False)
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e))
     def bulk_registry(self):
         if self.busy:return

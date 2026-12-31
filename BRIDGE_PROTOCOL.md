@@ -83,3 +83,9 @@ O protocolo 12 ganha a capacidade `runLedger` em `job-poll`. Para pacotes gerenc
 `monitor.runs` mostra as últimas 400 operações de `pgdas_runs` em monitor.sqlite3. Cada linha representa um pacote. Tentativas contam a execução inicial e a retomada. O horário de envio é o clique local quando observado, separado da confirmação e da validação dos PDFs. A folha original é registrada por posição no banco local. Os registros antigos continuam nos eventos sem inferência retroativa de horários.
 
 `clear-pgdas` exige confirm verdadeiro e scope events, results ou all. Recusa pacote ativo e fila salva. Limpar resultados remove índices e hashes de PDFs, inclusive os usados para reaproveitar recibos. Preserva arquivos, travas de transmissão, conferências SN, cadastro e preferências. O Desktop exporta o histórico completo em JSON. O arquivo contém dados fiscais e deve ficar em local protegido.
+
+### Comércio com faturamento manual
+
+O campo opcional `manual_sn` em empresas.json vale `sim` para empresas habilitadas. A tabela local `manual_approvals` registra o CNPJ, a competência, o identificador do conteúdo da conferência e o instante da aprovação. Não se restauram autorizações por mesclagem de backups. Limpar resultados revoga aprovações. Revalide a empresa quando mudar o relatório, a situação do SAT-SC ou o cadastro.
+
+O pacote com movimento do Anexo I exige `manualSN` verdadeiro e `icms` em decimal de duas casas. O campo `missingSAT` distingue consulta ausente de consulta completa sem vendas. Antes da reserva, o host reconfere cadastro, consulta e aprovação. A extensão restringe a seleção à revenda interna comum e bloqueia inconsistências de ICMS ou ISS no resumo. Valores fixos de ICMS e ISS permanecem vazios. Empresas sem movimento e serviços seguem os fluxos anteriores.

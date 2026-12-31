@@ -139,6 +139,7 @@ class QtClockTests(unittest.TestCase):
         self.qt = QApplication.instance() or QApplication([])
         self.enterContext(patch.object(Window, 'check_updates'))
         self.enterContext(patch('slate_ui.refresh'))
+        self.enterContext(patch('pgdas_ui.ring'))
         self.w = Window()
         self.w.show()
         self.qt.processEvents()
@@ -353,6 +354,36 @@ class QtClockTests(unittest.TestCase):
         stop.click()
         self.assertFalse(self.w.pgdas_clock.timer.running)
         self.assertEqual(self.w.pgdas_clock_label.text(), '00:04')
+
+    def test_manual_commerce_approval_dialog(self):
+        import bridge_job as jobs
+        import registry
+        import das_report
+        from test_manual_sn import SN,CNPJ
+        from PySide6.QtWidgets import QCheckBox,QPushButton,QMessageBox,QDialog
+        registry.save(self.w.registry_path,[registry.entry('7','Teste',CNPJ,manual_sn='sim')])
+        self.w.das_year.setValue(2026)
+        self.w.das_month.setCurrentText('11')
+        self.w.navigate(6)
+        with patch('das_report.read_pdf',return_value=das_report.parse(SN)):
+            report=self.w.audit_das_file('sn.pdf',None,[],set(),(2026,11),CNPJ)
+        self.w.add_das_row(report,'Teste')
+        self.assertEqual(self.w.das_rows[0][1],'Pendente')
+        def approve(dialog):
+            ok=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Aprovar competência')
+            self.assertFalse(ok.isEnabled())
+            dialog.findChild(QCheckBox).click()
+            self.assertTrue(ok.isEnabled())
+            ok.click()
+            return dialog.result()
+        self.w.das_table.selectRow(0)
+        with patch.object(QDialog,'exec',approve),patch.object(QMessageBox,'warning') as warning:
+            self.w.review_manual_sn()
+            warning.assert_not_called()
+        self.assertEqual(self.w.das_rows[0][1],jobs.AVAILABLE)
+        self.w.navigate(7)
+        next(b for b in self.w.stack.widget(7).findChildren(QPushButton) if b.text()=='Importar empresas disponíveis').click()
+        self.assertTrue(jobs.eligible(self.w.das_rows[0][0])['manualSN'])
 
     def test_skip_first_then_finish(self):
         self._batch(skip=True)

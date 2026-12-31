@@ -16,6 +16,8 @@ def parse_money(value):
         raise ValueError("Informe um valor em reais, por exemplo 504,00")
     return Decimal(value.replace('.','').replace(',','.')).quantize(Decimal('.01'))
 
+MANUAL_SOURCE='Relatório SN do Domínio (manual)'
+
 def candidate(report):
     fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
     try:
@@ -37,7 +39,9 @@ def candidate(report):
         elif annex not in ('I','III') or 'Sem movimento confirmado' in fields:return None
         retained=Decimal(fields.get('Receita com ISS retido (SN)','0'))
         if not retained.is_finite() or not 0<=retained<=revenue:return None
-        return dict(noMovement=revenue==0,cnpj=fields['CNPJ'],period=fields['Competência'],annex=annex, revenue=revenue,retained=retained,das=sn,report=report,fingerprint=hashlib.sha256(report.encode()).hexdigest())
+        manual=fields.get('Base do DAS Proposto')==MANUAL_SOURCE
+        if manual and (annex!='I' or revenue<=0 or retained):return None
+        return dict(**({'manualSN':True,'missingSAT':fields.get('SAT-SC manual')=='ausente'} if manual else {}),noMovement=revenue==0,cnpj=fields['CNPJ'],period=fields['Competência'],annex=annex, revenue=revenue,retained=retained,das=sn,report=report,fingerprint=hashlib.sha256(report.encode()).hexdigest())
     except (KeyError,ArithmeticError,ValueError):
         return None
 

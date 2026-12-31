@@ -17,9 +17,9 @@ def parse_snapshot(source):
     return payload,text
 
 def archive(source,c,root,folders,*,parsed=None):
-    if (c['annex']!='III' and not c.get('noMovement')) or c['retained']!=0:raise ValueError('Fora do escopo')
+    if (c['annex']!='III' and not c.get('noMovement') and not (c['annex']=='I' and c.get('manualSN'))) or c['retained']!=0:raise ValueError('Fora do escopo')
     payload,text=parsed if parsed is not None else parse_snapshot(source)
-    if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' in text:
+    if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' in re.sub(r'[ \t]+',' ',text):
         kind='receipt'; data=receipt(text,c)
         if data['revenue']!=c['revenue'] or data['debt']!=c['das']:raise ValueError('Recibo divergente')
     else:
@@ -28,6 +28,7 @@ def archive(source,c,root,folders,*,parsed=None):
         if data['principal']!=c['das']:raise ValueError('Guia divergente')
         from pgdas_assisted import shares_match
         data['review_shares']=not shares_match(c,data['shares'])
+        if c.get('manualSN') and data['review_shares']:raise ValueError('Partilha do comércio divergente')
     data['digest']=hashlib.sha256(payload).hexdigest()
     dest,name=destination(c,root,folders)
     month,year=c['period'].split('/')
@@ -137,6 +138,9 @@ def archive_match(c,dest,name,kind):
             continue
         if kind=='receipt' and (data['revenue']!=c['revenue'] or data['debt']!=c['das']):continue
         if kind=='guide' and data['principal']!=c['das']:continue
+        if kind=='guide' and c.get('manualSN'):
+            from pgdas_assisted import shares_match
+            if not shares_match(c,data['shares']):continue
         if match:raise ValueError('Múltiplas revisões compatíveis. Confira os documentos.')
         match=(path,before)
     if not match:raise ValueError('Documento arquivado divergente')

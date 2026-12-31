@@ -278,7 +278,7 @@ async function render(){
  el('diagnostic').hidden=view!=='Diagnóstico';el('historyPanel').hidden=view!=='Diagnóstico';el('queuePanel').hidden=view!=='Pendências';el('settings').hidden=view!=='Configurações';
  el('process').hidden=!['Visão geral','Processamento'].includes(view);
  el('capture').textContent='Captura de PDFs · '+(v.enabled===false?'Desativada':'Ativa');
- el('identity').textContent=j?[j.companyName,j.cnpj].filter(Boolean).join(' · '):'Nenhum pacote ativo';
+ el('identity').textContent=j?[j.companyName,j.cnpj,j.manualSN?'SN manual · Comércio':''].filter(Boolean).join(' · '):'Nenhum pacote ativo';
  el('amount').textContent=j?j.period+' · '+money(j.das):'—';const detail=v.pilot?.id===j?.id&&v.pilot?.stage===s?.stage?v.pilot?.detail:null;
  el('stage').textContent=j?(detail||labels[s?.stage]||'Aguardando Chrome'):'—';
  el('age').textContent=s?.time?stamp(s.time):'—';
@@ -343,7 +343,7 @@ el('refresh').onclick=refresh;el('search').oninput=el('filter').onchange=()=>{la
 el('skip').onclick=async()=>{if(snapshot?.job)await chrome.storage.local.set({pilotSkip:snapshot.job.id});await refresh();};
 el('erase').onclick=async()=>{
  const choice=el('scope'),scope=choice.value;
- if(busy||snapshot?.job||!confirm('Apagar '+choice.selectedOptions[0].textContent+' de todas as competências no Bridge e Desktop? A ação é irreversível. PDFs, bloqueios de envio, conferências e cadastros serão preservados.'))return;
+ if(busy||snapshot?.job||!confirm('Apagar '+choice.selectedOptions[0].textContent+' de todas as competências no Bridge e Desktop? Limpar resultados também remove aprovações manuais. A ação é irreversível. PDFs, bloqueios de envio, conferências e cadastros serão preservados.'))return;
  busy=true;
  try{
    const response=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'clear-pgdas',scope,confirm:true});

@@ -33,6 +33,14 @@ def cross_check(base, data, calc, lines):
     period = f"{data['year']:04d}-{data['month']:02d}"
     evidence = read_cache(base, data['cnpj'], period)
     lines = list(lines)
+    if calc and data['revenue']>0 and data['due']>0 and (evidence['missing'] or not evidence['sales']):
+        import pgdas_manual
+        if pgdas_manual.enabled(base,data['cnpj']) and pgdas_manual.evidence_state(evidence)!='incompatível':
+            if evidence['missing']:
+                lines.append(MISSING)
+            else:
+                lines.extend(['Receita SAT-SC: 0.00','Diferença receita: '+str(-data['revenue'])])
+            return pgdas_manual.propose(lines,evidence)
     lines.append(ORIGIN)
     if evidence['missing']:
         lines.append(MISSING)

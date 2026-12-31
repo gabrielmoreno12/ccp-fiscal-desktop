@@ -180,7 +180,7 @@ test('Mudança da página entre leitura e ação não dispensa a reserva',()=>{
   assert.deepEqual(clicks,[]);
 });
 
-function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
+function runtimeFixture({divergent=false,recover=false,noMovement=false,commerce=false}={}){
   const j={...job,allowRectification:true};
   const f=fixture(),{page,step,Input,element}=f;
   if(noMovement){
@@ -188,6 +188,10 @@ function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
     f.tax.rows[1].cells.forEach(cell=>cell.innerText='0,00');
     f.revenue.rows[1].cells[1].innerText='0,00';
   }
+  const category=commerce?'Revenda de mercadorias, exceto para o exterior':'Prestação de Serviços, exceto para o exterior';
+  const selection=commerce?'Sem substituição tributária':activity;
+  if(commerce)Object.assign(j,{annex:'I',manualSN:true,icms:'13.60',das:'40.00'});
+  if(commerce)f.tax.rows[1].cells[2].innerText='40,00';
   const h=header.replace('Original','Retificadora');
   const stored={enabled:true,pilot:{...j,phase:'rpa',stage:'period',tabId:1}};
   const docs=[],events=[],downloads=[],listeners={};
@@ -199,13 +203,17 @@ function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
     a.value='900,00';b.value='0,00';
     switch(phase){
       case 'rpa':page(h+'Receita Bruta Total do Período de Apuração',['Salvar'],[a,b]);break;
-      case 'activities':{const box=new Input(activity);box.checked=true;page(h+activity,['Salvar'],[],[box]);break;}
-      case 'allocation':page(h+'Prestação de Serviços, exceto para o exterior > '+activity+' Receita (R$)',['Salvar'],[new Input('')]);break;
+      case 'activities':{const box=new Input(selection);box.checked=true;page(h+category+' > '+selection,['Salvar'],[],[box]);break;}
+      case 'allocation':page(h+category+' > '+selection+' Receita (R$)',['Salvar'],[new Input('')]);break;
       case 'summary':
         if(divergent)f.tax.rows[1].cells[2].innerText='60,01';
-        page(h+'Resumo da declaração no Simples Nacional',['Transmitir']);break;
+        if(commerce){
+          const table=f.table('Total geral da empresa (R$)',['IRPJ','ICMS','ISS','TOTAL'],['2,20','13,60','0,00','40,00']);
+          page(h+'Resumo da declaração no Simples Nacional',['Transmitir'],[],[],[table,f.revenue]);
+        }else page(h+'Resumo da declaração no Simples Nacional',['Transmitir']);
+        break;
       case 'success':case 'guide':page(h+'Declaração transmitida com sucesso!',['Gerar DAS','Imprimir Recibo']);break;
-      case 'guideSummary':page(h+'Geração de DAS Principal: 60,00',['Gerar DAS']);break;
+      case 'guideSummary':page(h+'Geração de DAS Principal: '+j.das.replace('.',','),['Gerar DAS']);break;
       case 'downloadGuide':page(h+'Declaração transmitida com sucesso!',['Imprimir Recibo']);break;
     }
   }
@@ -581,4 +589,38 @@ test('Pedido de salto simultâneo à reserva impede o clique sem liberar reenvio
  assert.ok(!x.clicks.includes('Transmitir'));
  await vm.runInContext('runJob()',x.context);
  assert.ok(!x.clicks.includes('Transmitir'));
+});
+
+test('Comércio manual seleciona revenda interna comum e confere ICMS e ISS',()=>{
+ const f=fixture(),j={...job,annex:'I',manualSN:true,icms:'13.60',das:'40.00'};
+ const title='Revenda de mercadorias, exceto para o exterior';
+ const normal='Sem substituição tributária/tributação monofásica/antecipação com encerramento de tributação';
+ const box=new f.Input(normal);
+ f.page(header+'Atividades',[title]);
+ assert.equal(f.step(j,'activities',true).next,'expand');
+ f.page(header+title+' '+normal,['Salvar'],[],[box]);
+ assert.equal(f.step(j,'expand',true).next,'selected');
+ assert.equal(f.step(j,'selected',true).next,'allocation');
+ const value=new f.Input('');
+ f.page(header+title+' > '+normal+' Receita (R$)',['Salvar'],[value]);
+ assert.equal(f.step(j,'allocation',true).next,'summary');
+ assert.equal(value.value,'1000,00');
+ const tax=f.table('Total geral da empresa (R$)',['IRPJ','ICMS','ISS','TOTAL'],['2,20','13,60','0,00','40,00']);
+ f.page(summary,['Transmitir'],[],[],[tax,f.revenue]);
+ assert.equal(f.step({...j,manualSN:false},'summary',true).error,'blocked');
+ assert.equal(f.step({...j,icms:'13.61'},'summary',true).error,'identity');
+ assert.equal(f.step(j,'summary',true).next,'success');
+ assert.equal(f.clicks.filter(t=>t==='Transmitir').length,1);
+ for(const label of ['Com substituição tributária','Sem substituição tributária com redução',activity]){
+    f.page(header+title+' > '+label+' Receita (R$)',['Salvar'],[new f.Input('')]);
+    assert.equal(f.step(j,'allocation',true),null);
+ }
+});
+
+test('Lote de comércio manual usa a receita SN, transmite uma vez e exige os dois PDFs',async()=>{
+ const x=runtimeFixture({commerce:true});
+ await vm.runInContext('runJob()',x.context);
+ assert.equal(x.events.at(-1),'complete');
+ assert.equal(x.clicks.filter(v=>v==='Transmitir').length,1);
+ assert.deepEqual(x.docs,['receipt','guide']);
 });

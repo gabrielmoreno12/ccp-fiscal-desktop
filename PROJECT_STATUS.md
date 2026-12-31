@@ -19,6 +19,12 @@ O histórico PGDAS-D separa o clique local, a confirmação e a conclusão. Incl
 
 Validação offline com dados sintéticos. Pendentes de homologação no e-CAC a navegação pelo início, a incidência de CAPTCHA e o fluxo completo de produção. A versão instalável publicada permanece beta.13.
 
+### Receita manual de comércio
+
+Em Cadastro de Empresas, habilitar o faturamento manual do Domínio por CNPJ antes de importar o SN. Em Conferência de DAS, selecionar uma empresa e usar **Revisar faturamento manual**. Conferir receita, DAS e competência. Com SAT-SC ausente, confirmar também que não houve notas. A aprovação é revogável no mesmo botão e só vale para a conferência aprovada. Depois, importar as disponíveis no PGDAS-D.
+
+Somente revenda interna comum do Anexo I, com receita e DAS positivos. Consulta SAT-SC incompleta, venda ou pendência impedem a exceção. A presença de NFS-e normal ou pendência nos resultados carregados bloqueia a aprovação. O Bridge exige o perfil correto, revenda comum, receita, ICMS, ISS zerado no resumo e DAS compatíveis. O envio personalizado requer recibo e guia. A identificação da atividade comercial no e-CAC aguarda homologação real.
+
 ## Último commit aprovado (fonte da beta.13)
 
 `01b34af5d4c70a87eab24a8ecd59cae4af8c599a`  

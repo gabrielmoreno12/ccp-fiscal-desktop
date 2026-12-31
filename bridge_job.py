@@ -107,6 +107,11 @@ def automatic_review(c):
     if not c:raise ValueError('Selecione uma empresa')
     from pgdas_assisted import candidate
     if candidate(c['report'])!=c:raise ValueError('Conferência fiscal inconsistente')
+    if c.get('manualSN'):
+        import pgdas_manual
+        pgdas_manual.verify(c)
+        if not pgdas_manual.approved(c):raise ValueError('Revise e aprove o faturamento manual desta competência.')
+        return True
     if (c['annex']!='III' and not c.get('noMovement')) or c['retained']!=0:raise ValueError('Anexo ou retenção fora do piloto')
     shares=tax_shares(c)
     if not shares:raise ValueError('Partilha incompleta ou divergente')
@@ -172,6 +177,8 @@ def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, 
                regime='competencia', annex=c['annex'], noMovement=c['noMovement'], factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])
+    if c.get('manualSN'):
+        job.update(manualSN=True,missingSAT=c['missingSAT'],icms=format(tax_shares(c)['ICMS'][1],'.2f'))
     if desktop_required:
         job['desktopRequired']=True
         heartbeat(job)
@@ -190,6 +197,9 @@ def _reserve(token, total):
     job=active()
     if not job or not desktop_ready(job) or job['mode']!='pgdas-v2' or token!=job['id'] or total!=job['das']:
         return False
+    if job.get('manualSN'):
+        import pgdas_manual
+        if not pgdas_manual.current(job) or not pgdas_manual.approved(job):return False
     last=status(token) or {}
     if last.get('stage')!='summary' or last.get('total')!=total:
         return False
@@ -212,6 +222,8 @@ def documents_only(c,name,*,desktop_required=False,receipt_folder=None):
     if desktop_required:
         job['desktopRequired']=True
         heartbeat(job)
+    if c.get('manualSN'):
+        job.update(manualSN=True,missingSAT=c['missingSAT'],icms=format(tax_shares(c)['ICMS'][1],'.2f'))
     if receipt_folder and not c['noMovement'] and lock.get('fingerprint') == c['fingerprint']:
         from bridge_monitor import reuse_receipt
         job['reuseReceipt'] = reuse_receipt(job,receipt_folder)

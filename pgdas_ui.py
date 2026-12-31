@@ -38,7 +38,9 @@ def ring():
                 audio.writeframes(samples.tobytes())
             winsound.PlaySound(data.getvalue(),winsound.SND_MEMORY|winsound.SND_NODEFAULT)
         except Exception:
-            journal.safe_event('Áudio indisponível')
+            # The audio worker can outlive the window and its local profile.
+            import logging
+            logging.getLogger(__name__).warning('Sino de conclusão indisponível')
     Thread(target=play,daemon=True).start()
 
 
@@ -89,7 +91,7 @@ def history(parent):
         except Exception:QMessageBox.warning(dialog,'Histórico','Falha ao exportar o histórico.')
     def erase():
         if QMessageBox.question(dialog,'Limpar no Desktop e Bridge',
-                f'Apagar {scope.currentText()} de todas as competências? A ação é irreversível. PDFs, bloqueios de envio, conferências e cadastros serão preservados.',
+                f'Apagar {scope.currentText()} de todas as competências? Limpar resultados também remove aprovações manuais. A ação é irreversível. PDFs, bloqueios de envio, conferências e cadastros serão preservados.',
                 QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
         try:ledger.clear(scope.currentData())
         except Exception as exc:QMessageBox.warning(dialog,'Histórico',str(exc))
