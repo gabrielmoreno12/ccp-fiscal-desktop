@@ -62,7 +62,8 @@ class BridgeWindow(QDialog):
                 amount=format(Decimal(j['das']),',.2f').replace(',','X').replace('.',',').replace('X','.')
                 self.current.setText(f"{j['cnpj']} | {j['period']} | DAS R$ {amount} | {LABELS.get(s.get('stage'),'Aguardando Chrome')} | "+(f'Último retorno há {age}s' if age is not None else 'Sem retorno')+f" | Expira em {max(0,int(j['expires']-time.time()))}s")
             else:self.current.setText('Nenhum pacote ativo. Histórico disponível abaixo.')
-            history=events();files=pending()
+            from bridge_monitor import UI_MAX_WAIT
+            history=events(max_wait=UI_MAX_WAIT);files=pending()
             stamp=lambda x:datetime.fromtimestamp(x).strftime('%d/%m/%Y %H:%M:%S') if x else '—'
             self.fill(self.history,[(stamp(t),job,LABELS.get(stage,stage),detail) for t,job,stage,detail in history])
             self.fill(self.files,[(stamp(t),name,path,state) for t,name,path,state in files])

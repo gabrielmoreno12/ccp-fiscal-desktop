@@ -5,33 +5,98 @@ from contextlib import closing
 from bridge_control import root
 from archive_checks import accessible, inspect_pair
 
-def connect():
-    db=sqlite3.connect(root()/'monitor.sqlite3',timeout=3)
-    try:
-        return initialize(db)
-    except Exception:
-        db.close()
-        raise
+DEFAULT_MAX_WAIT=10.0
+UI_MAX_WAIT=2.0
 
-def initialize(db):
-    db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
-    db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
-    db.execute('CREATE INDEX IF NOT EXISTS documents_by_stamp ON documents(stamp DESC,job,kind)')
-    db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
-    if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
-        db.execute('BEGIN IMMEDIATE')
-        if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
-            db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
-    db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS stats_das (key TEXT PRIMARY KEY, revenue TEXT, declared TEXT, stamp REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS stats_xml (key TEXT PRIMARY KEY, exported INTEGER)')
-    db.execute('CREATE TABLE IF NOT EXISTS stats_nfse (key TEXT PRIMARY KEY, name TEXT, normal TEXT, issued INTEGER, valid INTEGER, cancelled INTEGER, retained INTEGER, stamp REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS validated_pdf (job TEXT,kind TEXT,digest TEXT,PRIMARY KEY(job,kind))')
-    db.commit()
-    return db
+def is_busy(exc):
+    message=str(exc).lower()
+    return 'locked' in message or 'busy' in message
 
-def annotations(keys=None):
-    with closing(connect()) as db:
+def _deadline(max_wait):
+    if max_wait is None:
+        max_wait=DEFAULT_MAX_WAIT
+    return time.monotonic()+float(max_wait)
+
+def _remaining(deadline):
+    return deadline-time.monotonic()
+
+def _apply_busy_timeout(db, deadline):
+    remaining=_remaining(deadline)
+    if remaining<=0:
+        raise sqlite3.OperationalError('database is locked')
+    db.execute('PRAGMA busy_timeout=%d'%max(1,int(remaining*1000)))
+
+def connect(*, max_wait=None):
+    deadline=_deadline(max_wait)
+    last=None
+    while True:
+        remaining=_remaining(deadline)
+        if remaining<=0:
+            if last is not None:raise last
+            raise sqlite3.OperationalError('database is locked')
+        db=sqlite3.connect(root()/'monitor.sqlite3',timeout=remaining)
+        try:
+            _apply_busy_timeout(db, deadline)
+            return initialize(db, deadline)
+        except Exception as exc:
+            db.close()
+            if isinstance(exc, sqlite3.OperationalError) and is_busy(exc) and _remaining(deadline)>0:
+                last=exc
+                time.sleep(min(0.05, max(0.0, _remaining(deadline))))
+                continue
+            raise
+
+_MONITOR_TABLES={'events','documents','annotations','audit','stats_das','stats_xml','stats_nfse','validated_pdf'}
+
+def _schema_ready(db):
+    tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not _MONITOR_TABLES<=tables:
+        return False
+    indexes={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    if 'documents_by_stamp' not in indexes:
+        return False
+    return 'company' in {row[1] for row in db.execute('PRAGMA table_info(documents)')}
+
+def initialize(db, deadline=None):
+    # Readers must keep working while another connection holds BEGIN IMMEDIATE.
+    # Take the reserved lock only when the schema still has to be created or migrated.
+    if deadline is None:
+        deadline=_deadline(None)
+    last=None
+    while True:
+        try:
+            _apply_busy_timeout(db, deadline)
+            if _schema_ready(db):
+                return db
+            db.execute('BEGIN IMMEDIATE')
+            if not _schema_ready(db):
+                db.execute('CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, stamp REAL, job TEXT, stage TEXT, detail TEXT)')
+                db.execute('CREATE TABLE IF NOT EXISTS documents (job TEXT, kind TEXT, cnpj TEXT, period TEXT, das TEXT, path TEXT, stamp REAL, PRIMARY KEY(job,kind))')
+                db.execute('CREATE INDEX IF NOT EXISTS documents_by_stamp ON documents(stamp DESC,job,kind)')
+                db.execute('CREATE TABLE IF NOT EXISTS annotations (job TEXT PRIMARY KEY, label TEXT, state TEXT)')
+                if 'company' not in {r[1] for r in db.execute('PRAGMA table_info(documents)')}:
+                    db.execute("ALTER TABLE documents ADD COLUMN company TEXT DEFAULT ''")
+                db.execute('CREATE TABLE IF NOT EXISTS audit (key TEXT PRIMARY KEY, name TEXT, das TEXT, status TEXT, stamp REAL)')
+                db.execute('CREATE TABLE IF NOT EXISTS stats_das (key TEXT PRIMARY KEY, revenue TEXT, declared TEXT, stamp REAL)')
+                db.execute('CREATE TABLE IF NOT EXISTS stats_xml (key TEXT PRIMARY KEY, exported INTEGER)')
+                db.execute('CREATE TABLE IF NOT EXISTS stats_nfse (key TEXT PRIMARY KEY, name TEXT, normal TEXT, issued INTEGER, valid INTEGER, cancelled INTEGER, retained INTEGER, stamp REAL)')
+                db.execute('CREATE TABLE IF NOT EXISTS validated_pdf (job TEXT,kind TEXT,digest TEXT,PRIMARY KEY(job,kind))')
+            db.commit()
+            return db
+        except sqlite3.OperationalError as exc:
+            last=exc
+            try: db.rollback()
+            except sqlite3.Error: pass
+            if not is_busy(exc):
+                raise
+            remaining=_remaining(deadline)
+            if remaining<=0:
+                raise
+            time.sleep(min(0.05, remaining))
+    raise last
+
+def annotations(keys=None, *, max_wait=None):
+    with closing(connect(max_wait=max_wait)) as db:
         sql='SELECT job,label,state FROM annotations'
         if keys is None:rows=db.execute(sql)
         else:
@@ -42,12 +107,12 @@ def annotations(keys=None):
                 rows.extend(db.execute(sql+' WHERE job IN ('+','.join('?' for _ in batch)+')',batch))
         return {job:dict(label=label,state=state) for job,label,state in rows}
 
-def annotate(job,label,state):
+def annotate(job,label,state, *, max_wait=None):
     import re
     if not isinstance(job,str) or not (re.fullmatch(r'[a-f0-9]{32}',job) or re.fullmatch(r'\d{14}\|(?:0[1-9]|1[0-2])/\d{4}',job)):
         raise ValueError('Registro inválido')
     if state not in ('Automática','Em revisão','Refazer','Arquivado','Pendente','Bloqueado','Disponível para envio de DAS'):raise ValueError('Situação inválida')
-    with closing(connect()) as db, db:
+    with closing(connect(max_wait=max_wait)) as db, db:
         if label is None:
             db.execute("INSERT INTO annotations VALUES (?,'',?) ON CONFLICT(job) DO UPDATE SET state=excluded.state",(job,state))
         else:
@@ -76,8 +141,8 @@ def record_documents(job,files,expected=None):
                        [(job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),stamp,job.get('companyName',''))
                         for kind,path in files.items()])
 
-def archived_kinds(job):
-    with closing(connect()) as db:
+def archived_kinds(job, *, max_wait=None):
+    with closing(connect(max_wait=max_wait)) as db:
         rows=db.execute('SELECT kind,path FROM documents WHERE job=? AND cnpj=? AND period=? AND das=?',
                         (job['id'],job['cnpj'],job['period'],job['das'])).fetchall()
         saved=dict(db.execute('SELECT kind,digest FROM validated_pdf WHERE job=?',(job['id'],)))
@@ -112,8 +177,8 @@ def document_path(job_id, kind):
     return None
 
 
-def documents(*,header=False):
-    with closing(connect()) as db:
+def documents(*,header=False, max_wait=None):
+    with closing(connect(max_wait=max_wait)) as db:
         rows=db.execute('''SELECT job,kind,cnpj,period,das,path,stamp,company FROM documents
             WHERE job IN (SELECT job FROM documents GROUP BY job ORDER BY MAX(stamp) DESC,job LIMIT 400)
             ORDER BY stamp DESC,job''').fetchall()
@@ -145,8 +210,8 @@ def event(stage,detail='',job=''):
         row=(str(job),str(stage),str(detail)[:3000])
         if last!=row:db.execute('INSERT INTO events(stamp,job,stage,detail) VALUES(?,?,?,?)',(time.time(),*row))
 
-def events():
-    with closing(connect()) as db:
+def events(*, max_wait=None):
+    with closing(connect(max_wait=max_wait)) as db:
         return db.execute('SELECT stamp,job,stage,detail FROM events ORDER BY seq DESC LIMIT 500').fetchall()
 
 def pending():
@@ -172,13 +237,13 @@ def key_for(report):
     key=fields.get('CNPJ','')+'|'+fields.get('Competência','')
     return key if re.fullmatch(r'\d{14}\|(?:0[1-9]|1[0-2])/\d{4}',key) else None
 
-def set_state(report,state):
+def set_state(report,state, *, max_wait=None):
     key=key_for(report)
-    if key:annotate(key,None,state)
+    if key:annotate(key,None,state, max_wait=max_wait)
 
-def audit_row(key,name='',das='',status=None,*,revenue=None,declared=None):
+def audit_row(key,name='',das='',status=None,*,revenue=None,declared=None, max_wait=None):
     if not key:return
-    with closing(connect()) as db, db:
+    with closing(connect(max_wait=max_wait)) as db, db:
         if status is None:
             db.execute('DELETE FROM audit WHERE key=?',(key,))
             db.execute('DELETE FROM stats_das WHERE key=?',(key,))
