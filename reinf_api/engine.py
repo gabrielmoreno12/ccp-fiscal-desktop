@@ -96,14 +96,17 @@ def _lote_status(parsed):
     accepted = [item for item in eventos if item['status'] == 'accepted']
     rejected = [item for item in eventos if item['status'] == 'rejected']
     already = [item for item in eventos if item['status'] == 'already_exists']
-    if already and not rejected:
+    uncertain = [item for item in eventos if item['status'] == 'uncertain']
+    if already and not rejected and not uncertain:
         return 'already_exists' if not accepted else 'accepted'
-    if accepted and rejected:
+    if accepted and (rejected or uncertain):
         return 'partial'
-    if rejected and not accepted:
+    if rejected and not accepted and not uncertain:
         return 'rejected'
     if accepted and len(accepted) == len(eventos):
         return 'accepted'
+    if uncertain:
+        return 'uncertain'
     return 'processing'
 
 

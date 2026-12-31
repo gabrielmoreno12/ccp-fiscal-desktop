@@ -102,7 +102,7 @@ class LocalSimulator:
         if self.mode == 'partial':
             for index, event_id in enumerate(stored['ids']):
                 if index == 0:
-                    eventos.append({'id': event_id, 'xml': _recibo(event_id, '1.2.' + event_id[-8:])})
+                    eventos.append({'id': event_id, 'xml': _recibo(event_id, '10000-03-1000-2612-10000')})
                 else:
                     eventos.append({'id': event_id, 'xml': _rejeicao(event_id, 'Evento recusado')})
             body = _retorno(3, 'Lote processado com ocorrencias', protocolo, eventos, nr_insc=self.nr_insc)
@@ -112,7 +112,7 @@ class LocalSimulator:
                        for event_id in stored['ids']]
             body = _retorno(3, 'Lote processado com ocorrencias', protocolo, eventos, nr_insc=self.nr_insc)
             return HttpResult(200, body, {})
-        eventos = [{'id': event_id, 'xml': _recibo(event_id, '1.2.' + event_id[-8:])}
+        eventos = [{'id': event_id, 'xml': _recibo(event_id, '10000-03-1000-2612-10000')}
                    for event_id in stored['ids']]
         body = _retorno(2, 'Lote processado', protocolo, eventos, nr_insc=self.nr_insc)
         return HttpResult(200, body, {})

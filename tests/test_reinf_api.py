@@ -996,6 +996,92 @@ class ReinfApiTests(unittest.TestCase):
         self.assertEqual(periodos[0]['receipt'], '10000-03-1000-2612-10000')
         self.assertTrue(recovered)
 
+    def retorno_oficial_variante(self, cd_retorno='0', recibo='10000-03-1000-2612-10000',
+                                 omit_cd=False, omit_recibo=False):
+        xml = FIXTURE_RETORNO_R1000
+        if omit_cd:
+            xml = xml.replace('<cdRetorno>0</cdRetorno>', '')
+        elif cd_retorno != '0':
+            xml = xml.replace('<cdRetorno>0</cdRetorno>', f'<cdRetorno>{cd_retorno}</cdRetorno>')
+        if omit_recibo:
+            xml = xml.replace('<nrRecArqBase>10000-03-1000-2612-10000</nrRecArqBase>', '')
+        elif recibo != '10000-03-1000-2612-10000':
+            xml = xml.replace(
+                '<nrRecArqBase>10000-03-1000-2612-10000</nrRecArqBase>',
+                f'<nrRecArqBase>{recibo}</nrRecArqBase>',
+            )
+        return xml.encode('utf-8')
+
+    def _assert_retorno_nao_aceito(self, payload, expected_status):
+        parsed = parse_retorno(payload, validate=True)
+        self.assertEqual(parsed['eventos'][0]['status'], expected_status)
+        self.assertNotEqual(parsed['eventos'][0]['status'], 'accepted')
+
+    def _assert_recuperacao_nao_libera_r2099(self, payload, expected_status):
+        protocolo = '2.202612.0000000000000000001'
+        event_id = 'ID1000000000000002026123100000000001'
+        attempt, *_ = store.insert_attempt(
+            CNPJ_NUM[:8], INI_VALID, event_id, 'R-1000', b'lote-r1000', 'restrita',
+            status='prepared', base=self.base, ini_valid=INI_VALID, fim_valid='2026-06')
+        store.mark_posting(attempt, self.base)
+        store.update_attempt(attempt, status='processing', protocol=protocolo, base=self.base)
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+
+        class Consulta(LocalSimulator):
+            def get_lote(inner, asked):
+                inner.gets += 1
+                return HttpResult(200, payload, {})
+
+        sim = Consulta('success', nr_insc=CNPJ_NUM[:8])
+        recover_pending(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 0)
+        row = store.latest_attempt(CNPJ_NUM[:8], INI_VALID, self.base)
+        self.assertEqual(row['status'], expected_status)
+        self.assertNotEqual(row['status'], 'accepted')
+        self.assertEqual(store.r1000_periodos(CNPJ_NUM[:8], self.base), [])
+        bloqueado = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError):
+            send_r2099_sem_movimento(self.cfg(bloqueado), log=self.log, base=self.base)
+        self.assertEqual(bloqueado.posts, 0)
+
+    def test_parser_cdretorno_zero_sem_recibo_fica_uncertain(self):
+        self._assert_retorno_nao_aceito(self.retorno_oficial_variante(omit_recibo=True), 'uncertain')
+
+    def test_parser_cdretorno_zero_recibo_vazio_fica_uncertain(self):
+        self._assert_retorno_nao_aceito(self.retorno_oficial_variante(recibo='   '), 'uncertain')
+
+    def test_parser_cdretorno_ausente_com_recibo_fica_uncertain(self):
+        self._assert_retorno_nao_aceito(self.retorno_oficial_variante(omit_cd=True), 'uncertain')
+
+    def test_parser_cdretorno_desconhecido_com_recibo_fica_uncertain(self):
+        self._assert_retorno_nao_aceito(self.retorno_oficial_variante(cd_retorno='7'), 'uncertain')
+        self._assert_retorno_nao_aceito(self.retorno_oficial_variante(cd_retorno='x'), 'uncertain')
+
+    def test_recuperacao_cdretorno_zero_sem_recibo_nao_libera_r2099(self):
+        self._assert_recuperacao_nao_libera_r2099(
+            self.retorno_oficial_variante(omit_recibo=True), 'uncertain')
+
+    def test_recuperacao_cdretorno_zero_recibo_vazio_nao_libera_r2099(self):
+        self._assert_recuperacao_nao_libera_r2099(
+            self.retorno_oficial_variante(recibo='   '), 'uncertain')
+
+    def test_recuperacao_cdretorno_ausente_com_recibo_nao_libera_r2099(self):
+        self._assert_recuperacao_nao_libera_r2099(
+            self.retorno_oficial_variante(omit_cd=True), 'uncertain')
+
+    def test_recuperacao_cdretorno_desconhecido_com_recibo_nao_libera_r2099(self):
+        self._assert_recuperacao_nao_libera_r2099(
+            self.retorno_oficial_variante(cd_retorno='7'), 'uncertain')
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM attempts')
+            db.execute('DELETE FROM event_results')
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        self._assert_recuperacao_nao_libera_r2099(
+            self.retorno_oficial_variante(cd_retorno='x'), 'uncertain')
+
     def test_consult_404_cd9_preserves_description_without_changing_status(self):
         attempt, *_ = store.insert_attempt(
             CNPJ_NUM[:8], COMP, 'ID-404', 'R-2099', b'lote', 'restrita', base=self.base)

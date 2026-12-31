@@ -1,4 +1,6 @@
 """Parse asynchronous lote responses without logging fiscal XML."""
+import re
+
 from lxml import etree
 
 from reinf_api.schema import parse_xml, validate_lote_retorno, validate_recibo_retorno
@@ -6,6 +8,14 @@ from reinf_api.schema import parse_xml, validate_lote_retorno, validate_recibo_r
 NS = {'r': 'http://www.reinf.esocial.gov.br/schemas/retornoLoteEventosAssincrono/v1_00_00'}
 NS_RECIBO = {'r': 'http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01'}
 OCORRENCIA_DESC_LIMIT = 500
+# Recibo oficial observado: grupos alfanuméricos separados por hífen
+# (ex.: 10000-03-1000-2612-10000). Vazio ou só espaços não vale.
+RECIBO_OK = re.compile(r'^[0-9A-Za-z]+(?:-[0-9A-Za-z]+){2,}$')
+
+
+def recibo_valido(value):
+    text = str(value or '').strip()
+    return bool(text) and bool(RECIBO_OK.fullmatch(text))
 
 
 def _text(node, path):
@@ -36,17 +46,20 @@ def parse_retorno(xml_bytes, validate=True):
             # R-9001/evtTotal e R-9011: o recibo oficial é infoRecEv/nrRecArqBase.
             # O XSD do evento admite cdRetorno 0|1|2. Homologação e o fluxo de
             # sucesso usam 0 = sucesso e 1 = erro. Não há fallback para nrRecibo.
-            receipt = _find_local(payload, 'nrRecArqBase')
-            cd_evt = _find_local(payload, 'cdRetorno') or _find_local(payload, 'cdResposta')
+            receipt = (_find_local(payload, 'nrRecArqBase') or '').strip()
+            cd_evt = _find_local(payload, 'cdRetorno')
             desc_evt = _find_local(payload, 'descRetorno') or _find_local(payload, 'descResposta')
             ocorrencias = _format_ocorrencias(_ocorrencias(payload))
-            if cd_evt == '0':
-                event_status = 'accepted'
-            elif receipt and cd_evt not in ('1', '2'):
-                event_status = 'accepted'
-            elif cd_evt == '1' or (cd_evt and cd_evt not in ('0', '1', '2')):
+            if cd_evt == '1':
                 event_status = 'rejected'
-                error = ocorrencias or desc_evt or ('ocorrencia ' + (cd_evt or ''))
+                error = ocorrencias or desc_evt or 'ocorrencia 1'
+            elif cd_evt == '0' and recibo_valido(receipt):
+                event_status = 'accepted'
+            elif cd_evt == '0' or not cd_evt or not str(cd_evt).isdigit() or cd_evt not in ('0', '1'):
+                # Sem código, código desconhecido, ou sucesso sem recibo válido:
+                # não confirma. Recibo sozinho também não basta.
+                event_status = 'uncertain'
+                error = ocorrencias or desc_evt or 'retorno sem confirmação conclusiva'
             elif cd in (3, 7, 8, 9):
                 event_status = 'rejected'
                 error = ocorrencias or desc_evt or desc
