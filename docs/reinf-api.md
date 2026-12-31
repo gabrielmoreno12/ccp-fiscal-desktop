@@ -53,21 +53,21 @@ A inclusão é idempotente por contribuinte + `iniValid`. Inclusão já aceita o
 Antes de qualquer POST de R-2099 o motor confirma R-1000 vigente na competência:
 
 1. recibo local aceito em `r1000_periodos`, cobrindo a competência; ou
-2. consulta oficial `GET /consulta/reciboevento/R1000/{tpInsc}/{nrInsc}` com período vigente.
+2. consulta oficial `GET /consulta/reciboevento/R1000/{tpInsc}/{nrInsc}` com HTTP 200, `cdRetorno=1` e período vigente. HTTP 422, `cdRetorno=3` ou qualquer outro resultado não confirmam vigência.
 
 Sem confirmação, o envio é bloqueado com mensagem clara e **não** há POST. A homologação na Produção Restrita com o Id corrigido (protocolo `2.202612.34424887`) retornou MS1009 exatamente por falta desse evento.
 
 ## Persistência e recuperação
 
-Arquivo: `%LOCALAPPDATA%\CCP-NFSe\reinf.sqlite` (esquema versão 2, com `r1000_periodos`)
+Arquivo: `%LOCALAPPDATA%\CCP-NFSe\reinf.sqlite` (esquema versão 3, com `r1000_periodos` e vigência do R-1000 na tentativa)
 
-A tentativa é gravada **antes** do POST, com hash e tamanho do lote (o XML fiscal não vai para o banco nem para o log). Estados `sent`, `posting`, `uncertain`, `processing` e `incomplete` impedem reenvio automático. Se o POST cair sem protocolo, o estado fica `uncertain` e a recuperação **não** gera segunda escrita. Se o protocolo já foi gravado, a recuperação consulta `GET /consulta/lotes/{protocolo}`.
+A tentativa é gravada **antes** do POST, com hash e tamanho do lote e, no R-1000, com `iniValid`/`fimValid` do evento enviado (o XML fiscal não vai para o banco nem para o log). A confirmação por consulta ou recuperação reusa esses valores; `fimValid` não vira nulo quando o evento tinha fim de vigência. Estados `sent`, `posting`, `uncertain`, `processing` e `incomplete` impedem reenvio automático. Se o POST cair sem protocolo, o estado fica `uncertain` e a recuperação **não** gera segunda escrita. Se o protocolo já foi gravado, a recuperação consulta `GET /consulta/lotes/{protocolo}`.
 
 A consulta do lote usa backoff configurável (`poll_delays`, `poll_budget`, `sleep` e `clock` injetáveis). O padrão espera 2, 3, 5, 8, 13 e 21 segundos (cerca de um minuto) e deixa o lote em `processing` para recuperação posterior.
 
 Id no formato antigo (CNPJ completo nas 14 posições, anterior ao PR #12):
 
-- `prepared` (nunca houve POST): o registro antigo é aposentado e o envio segue com Id no formato novo
+- `prepared` (nunca houve POST): o registro antigo vira `superseded` (final, sem POST, não bloqueia o envio seguinte) e o envio segue com Id no formato novo
 - `sent` ou qualquer estado em que o POST pode ter chegado à Receita: **não** há novo POST com Id novo; a mensagem exige consulta, recuperação ou revisão manual
 
 Um único executor por empresa/competência: lease transacional em SQLite. `synced_at` usa `America/Sao_Paulo`.

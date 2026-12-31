@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS attempts (
     env TEXT NOT NULL,
     created_at TEXT NOT NULL,
     posted_at TEXT,
-    synced_at TEXT
+    synced_at TEXT,
+    ini_valid TEXT,
+    fim_valid TEXT
 );
 CREATE TABLE IF NOT EXISTS event_results (
     attempt_id INTEGER NOT NULL,
@@ -58,9 +60,9 @@ CREATE TABLE IF NOT EXISTS r1000_periodos (
 );
 '''
 UNCERTAIN = ('sent', 'posting', 'uncertain', 'processing', 'incomplete')
-FINAL = ('accepted', 'rejected', 'partial', 'already_exists')
+FINAL = ('accepted', 'rejected', 'partial', 'already_exists', 'superseded')
 POST_REACHED = ('sent', 'posting', 'uncertain', 'processing', 'incomplete', 'accepted', 'partial', 'already_exists')
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class StoreError(RuntimeError):
@@ -89,6 +91,11 @@ def digest_payload(payload):
 def initialize(db):
     db.execute('PRAGMA foreign_keys=ON')
     db.executescript(SCHEMA)
+    cols = {row[1] for row in db.execute('PRAGMA table_info(attempts)')}
+    if 'ini_valid' not in cols:
+        db.execute('ALTER TABLE attempts ADD COLUMN ini_valid TEXT')
+    if 'fim_valid' not in cols:
+        db.execute('ALTER TABLE attempts ADD COLUMN fim_valid TEXT')
     db.execute('PRAGMA user_version=%d' % SCHEMA_VERSION)
 
 
@@ -154,16 +161,18 @@ def next_attempt_number(db, company, competencia, event_id):
     return int(row[0] or 0) + 1
 
 
-def insert_attempt(company, competencia, event_id, event_type, payload, env, status='prepared', base=None):
+def insert_attempt(company, competencia, event_id, event_type, payload, env, status='prepared',
+                   base=None, ini_valid=None, fim_valid=None):
     sha, size = digest_payload(payload)
     stamp = synced_at()
     with transaction(base) as db:
         number = next_attempt_number(db, company, competencia, event_id)
         cursor = db.execute(
             '''INSERT INTO attempts(company,competencia,event_id,event_type,attempt,payload_hash,
-               payload_size,status,env,created_at,synced_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
-            (company, competencia, event_id, event_type, number, sha, size, status, env, stamp, stamp),
+               payload_size,status,env,created_at,synced_at,ini_valid,fim_valid)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (company, competencia, event_id, event_type, number, sha, size, status, env, stamp, stamp,
+             ini_valid, fim_valid),
         )
         return cursor.lastrowid, number, sha, size
 
@@ -293,8 +302,8 @@ def retire_prepared_legacy(attempt_id, base=None):
         if current['status'] != 'prepared':
             raise StoreError('Só tentativa prepared pode ter o Id regenerado')
         db.execute(
-            '''UPDATE attempts SET status='incomplete', error=?, synced_at=? WHERE id=?''',
-            ('Id legado em prepared; regenerado no formato novo antes do envio', stamp, attempt_id),
+            '''UPDATE attempts SET status='superseded', error=?, synced_at=? WHERE id=?''',
+            ('Id legado em prepared; substituído sem POST pelo formato novo', stamp, attempt_id),
         )
 
 

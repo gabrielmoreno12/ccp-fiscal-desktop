@@ -115,8 +115,11 @@ def _already_exists(text):
 def _apply_consulta(attempt_id, parsed, base):
     current = None
     with store.connect(base) as db:
-        row = db.execute('SELECT status, company, competencia, event_type, event_id FROM attempts WHERE id=?',
-                         (attempt_id,)).fetchone()
+        row = db.execute(
+            '''SELECT status, company, competencia, event_type, event_id, ini_valid, fim_valid
+               FROM attempts WHERE id=?''',
+            (attempt_id,),
+        ).fetchone()
         current = row['status'] if row else None
         meta = dict(row) if row else {}
     if parsed.get('cd') == 9:
@@ -146,8 +149,10 @@ def _apply_consulta(attempt_id, parsed, base):
         store.save_event_result(
             attempt_id, item['id'], item['status'], item.get('receipt'), item.get('error'), base=base)
         if meta.get('event_type') == 'R-1000' and item['status'] in ('accepted', 'already_exists'):
+            ini_valid = meta.get('ini_valid') or meta.get('competencia')
+            fim_valid = meta.get('fim_valid')
             store.save_r1000_periodo(
-                meta['company'], meta['competencia'], None, item.get('receipt'), item['id'],
+                meta['company'], ini_valid, fim_valid, item.get('receipt'), item['id'],
                 status=item['status'], base=base)
     return status
 
@@ -254,10 +259,17 @@ def consult_r1000(cfg, log=None):
         emit(log, 'Consulta R-1000 HTTP ' + str(result.status_code))
         if result.status_code == 404:
             return {'cd': 0, 'desc': 'Nenhum evento encontrado', 'periodos': [], 'http': 404}
-        if result.status_code not in (200, 422):
-            raise ReinfError('Consulta de R-1000 falhou com HTTP ' + str(result.status_code))
+        if result.status_code != 200:
+            return {
+                'cd': 0,
+                'desc': 'Consulta de R-1000 não confirmou vigência',
+                'periodos': [],
+                'http': result.status_code,
+            }
         parsed = parse_recibo_r1000(result.content, validate=True)
         parsed['http'] = result.status_code
+        if parsed.get('cd') != 1:
+            parsed['periodos'] = []
         return parsed
     finally:
         if owned:
@@ -278,9 +290,10 @@ def ensure_r1000_vigente(cfg, competencia, log=None, base=None):
             parsed = consult_r1000(cfg, log=log)
         except NETWORK_ERRORS as exc:
             raise ReinfError('Não foi possível confirmar R-1000 vigente; envio do R-2099 bloqueado') from exc
-        for periodo in parsed.get('periodos') or []:
-            if periodo_cobre(periodo['iniValid'], periodo.get('fimValid'), competencia):
-                return periodo
+        if parsed.get('http') == 200 and parsed.get('cd') == 1:
+            for periodo in parsed.get('periodos') or []:
+                if periodo_cobre(periodo['iniValid'], periodo.get('fimValid'), competencia):
+                    return periodo
     raise ReinfError(
         'Não há R-1000 vigente para o contribuinte nesta competência; envie o R-1000 antes do R-2099')
 
@@ -327,7 +340,8 @@ def send_lote(events, cfg, log=None, base=None):
         _guard_legacy_ids(header, competencia, tp_insc, nr_insc, base)
         first = signed[0]
         attempt_id, number, sha, size = store.insert_attempt(
-            header, competencia, first['id'], first['type'], lote, env, status='prepared', base=base)
+            header, competencia, first['id'], first['type'], lote, env, status='prepared', base=base,
+            ini_valid=first.get('ini_valid'), fim_valid=first.get('fim_valid'))
         emit(log, f'Tentativa {number} gravada sha256={sha} bytes={size}')
         store.mark_posting(attempt_id, base)
         transport, owned = _transport(cfg, env, log)

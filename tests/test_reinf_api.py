@@ -769,6 +769,122 @@ class ReinfApiTests(unittest.TestCase):
             self.assertIn('r1000_periodos', tables)
             self.assertTrue({'attempts', 'event_results', 'leases'} <= tables)
 
+    def test_r1000_recuperacao_preserva_fim_valid_e_bloqueia_r2099_fora_da_vigencia(self):
+        from reinf_api.engine import send_r1000_inclusao
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = LocalSimulator('crash_during_consult', nr_insc=CNPJ_NUM[:8])
+        cfg = self.cfg_r1000(sim, contribuinte=contribuinte_sintetico(fimValid='2026-06'))
+        with self.assertRaises(ReinfError):
+            send_r1000_inclusao(cfg, log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 1)
+        row = store.latest_attempt(CNPJ_NUM[:8], INI_VALID, self.base)
+        self.assertEqual(row['status'], 'processing')
+        self.assertTrue(row['protocol'])
+        sim.mode = 'success'
+        recovered = recover_pending(cfg, log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 1)
+        self.assertEqual(recovered[-1]['status'], 'accepted')
+        periodos = store.r1000_periodos(CNPJ_NUM[:8], self.base)
+        self.assertEqual(len(periodos), 1)
+        self.assertEqual(periodos[0]['ini_valid'], INI_VALID)
+        self.assertEqual(periodos[0]['fim_valid'], '2026-06')
+        sim_nov = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError) as raised:
+            send_r2099_sem_movimento(self.cfg(sim_nov, competencia='2026-11'), log=self.log, base=self.base)
+        self.assertIn('R-1000', str(raised.exception))
+        self.assertEqual(sim_nov.posts, 0)
+        sim_mai = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        result = send_r2099_sem_movimento(self.cfg(sim_mai, competencia='2026-05'), log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'accepted')
+        self.assertEqual(sim_mai.posts, 1)
+
+    def test_id_legado_prepared_superseded_nao_bloqueia_envio_seguinte(self):
+        old_id = 'ID1' + CNPJ_NUM + '2026123020560600001'
+        store.insert_attempt(
+            CNPJ_NUM[:8], COMP, old_id, 'R-2099', b'lote-preparado', 'restrita',
+            status='prepared', base=self.base)
+        sim = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        first = send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(first['status'], 'accepted')
+        self.assertEqual(sim.posts, 1)
+        rows = store.attempts_for(CNPJ_NUM[:8], COMP, self.base)
+        legado = [row for row in rows if row['event_id'] == old_id]
+        self.assertEqual(legado[0]['status'], 'superseded')
+        second = send_r2099_sem_movimento(self.cfg(sim, seq=2), log=self.log, base=self.base)
+        self.assertEqual(second['status'], 'accepted')
+        self.assertEqual(sim.posts, 2)
+        sent_id = 'ID1' + CNPJ_NUM + '2026123020560600002'
+        attempt, *_ = store.insert_attempt(
+            CNPJ_NUM[:8], '2026-10', sent_id, 'R-2099', b'lote-enviado', 'restrita',
+            status='prepared', base=self.base)
+        store.mark_posting(attempt, self.base)
+        store.update_attempt(attempt, status='sent', protocol='2.202612.34424887', base=self.base)
+        blocked = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError):
+            send_r2099_sem_movimento(self.cfg(blocked, competencia='2026-10'), log=self.log, base=self.base)
+        self.assertEqual(blocked.posts, 0)
+
+    def test_consulta_r1000_http_422_nao_confirma_vigencia(self):
+        class Consulta422(LocalSimulator):
+            def get_recibo_r1000(inner, tp_insc, nr_insc):
+                inner.consultas = getattr(inner, 'consultas', 0) + 1
+                return HttpResult(422, recibo_r1000_xml([{'iniValid': INI_VALID}]), {})
+
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = Consulta422('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError) as raised:
+            send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertIn('R-1000', str(raised.exception))
+        self.assertEqual(sim.posts, 0)
+        self.assertGreaterEqual(sim.consultas, 1)
+
+    def test_consulta_r1000_cdretorno_3_nao_confirma_vigencia(self):
+        class ConsultaErro(LocalSimulator):
+            def get_recibo_r1000(inner, tp_insc, nr_insc):
+                inner.consultas = getattr(inner, 'consultas', 0) + 1
+                return HttpResult(
+                    200,
+                    recibo_r1000_xml([{'iniValid': INI_VALID}], cd='3', desc='Erro na consulta'),
+                    {},
+                )
+
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = ConsultaErro('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError) as raised:
+            send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertIn('R-1000', str(raised.exception))
+        self.assertEqual(sim.posts, 0)
+        self.assertGreaterEqual(sim.consultas, 1)
+
+    def test_r1000_local_rejected_ou_uncertain_nao_conta_como_vigente(self):
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        store.save_r1000_periodo(
+            CNPJ_NUM[:8], INI_VALID, None, None,
+            'ID1' + CNPJ_NUM[:8].ljust(14, '0') + '2026010112000000001',
+            status='rejected', base=self.base)
+        sim = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError) as raised:
+            send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertIn('R-1000', str(raised.exception))
+        self.assertEqual(sim.posts, 0)
+        store.save_r1000_periodo(
+            CNPJ_NUM[:8], INI_VALID, None, None,
+            'ID1' + CNPJ_NUM[:8].ljust(14, '0') + '2026010112000000002',
+            status='uncertain', base=self.base)
+        sim2 = LocalSimulator('success', nr_insc=CNPJ_NUM[:8])
+        with self.assertRaises(ReinfError):
+            send_r2099_sem_movimento(self.cfg(sim2), log=self.log, base=self.base)
+        self.assertEqual(sim2.posts, 0)
+        self.assertIsNone(store.r1000_vigente(CNPJ_NUM[:8], COMP, self.base))
+
     def test_consult_404_cd9_preserves_description_without_changing_status(self):
         attempt, *_ = store.insert_attempt(
             CNPJ_NUM[:8], COMP, 'ID-404', 'R-2099', b'lote', 'restrita', base=self.base)
