@@ -1,4 +1,4 @@
-# Em desenvolvimento · Bridge 0.15.0
+# v0.99-beta.14 · Bridge 0.15.0
 
 - Comércio com faturamento manual no Domínio por opção no cadastro e aprovação por competência. Consulta ausente exige confirmação de que não houve notas.
 
