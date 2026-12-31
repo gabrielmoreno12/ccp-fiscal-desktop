@@ -2252,6 +2252,23 @@ class Window(QMainWindow):
                     e.ignore()
                     return
                 jobs.cancel()
+            if backup_ui.alive(self):
+                QMessageBox.information(self,'Backup em andamento',
+                    'Há um backup em andamento. O Desktop vai aguardar a conclusão.')
+                if not backup_ui.join_backup(self, backup_ui.CLOSE_WAIT):
+                    cancel=QMessageBox.question(self,'Backup em andamento',
+                        'O backup ainda não terminou. Cancelar o backup e fechar?',
+                        QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No)
+                    if cancel!=QMessageBox.StandardButton.Yes:
+                        e.ignore()
+                        return
+                    backup_ui.request_cancel(self)
+                    backup_ui.join_backup(self, backup_ui.CANCEL_WAIT)
+                if backup_ui.alive(self):
+                    QMessageBox.warning(self,'Backup em andamento',
+                        'O backup não foi concluído. Nenhum arquivo parcial ficou na pasta de backups.')
+            self.backup_running=False
             if hasattr(self,'stop_pgdas_clock'):
                 self.stop_pgdas_clock()
             # close() can leave the window alive until Qt processes deferred deletion.

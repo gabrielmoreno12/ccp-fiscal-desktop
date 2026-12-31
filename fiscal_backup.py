@@ -3,11 +3,11 @@ from contextlib import closing
 from datetime import datetime
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sqlite3
-import tempfile
 import time
 import uuid
 
@@ -33,8 +33,50 @@ LOCK=re.compile(r'envio-[0-9]{14}-(?:0[1-9]|1[0-2])-[0-9]{4}(?:-historico-[a-f0-
 MANIFEST='manifesto.json'
 
 
+class BackupCancelled(Exception):
+    """Raised when a snapshot is cancelled between stages."""
+
+
 def folder(base):
     return base/'Backups'/'Fiscal'
+
+
+def _cancelled(cancel):
+    if cancel is not None and cancel.is_set():
+        raise BackupCancelled('Backup cancelado')
+
+
+def _fsync_file(path):
+    try:
+        with Path(path).open('rb') as stream:
+            os.fsync(stream.fileno())
+    except OSError:
+        pass
+
+
+def _fsync_dir(path):
+    try:
+        fd=os.open(path,os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _discard(path):
+    if path is None:
+        return
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink(missing_ok=True)
+        elif path.is_dir():
+            shutil.rmtree(path,ignore_errors=True)
+    except OSError:
+        pass
 
 
 def digest(path):
@@ -63,13 +105,15 @@ def source_db(path):
     return db
 
 
-def database_copy(src,dst):
+def database_copy(src,dst,cancel=None):
     deadline=time.monotonic()+120
     def progress(*args):
+        _cancelled(cancel)
         if time.monotonic()>deadline:raise TimeoutError('Banco ocupado')
     with closing(source_db(src)) as source,closing(sqlite3.connect(dst)) as target:
         source.backup(target,pages=512,progress=progress)
         target.execute('PRAGMA journal_mode=DELETE')
+    _fsync_file(dst)
 
 
 def verify(path):
@@ -116,32 +160,51 @@ def verify(path):
     return files
 
 
-def snapshot(base,kind='manual',destination=None,*,omit=None):
+def snapshot(base,kind='manual',destination=None,*,omit=None,cancel=None):
     root=destination or folder(base)
     root.mkdir(parents=True,exist_ok=True)
     stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
     final=root/f'{kind}-{stamp}-{uuid.uuid4().hex[:8]}'
-    with tempfile.TemporaryDirectory(dir=root,prefix='.criando-') as tmp:
-        work=Path(tmp)/'dados'
+    work=root/f'.{final.name}.tmp'
+    published=False
+    try:
+        _cancelled(cancel)
         work.mkdir()
         for name in LABELS:
+            _cancelled(cancel)
             src=location(base,name)
             if name in (LEDGER,omit) or not src.is_file():continue
             if src.is_symlink():raise ValueError('Link não permitido')
-            if name in TABLES:database_copy(src,work/name)
+            if name in TABLES:database_copy(src,work/name,cancel)
             elif name in PREFS:bridge_control.write(work/name,filtered(src))
-            else:shutil.copyfile(src,work/name)
+            else:
+                shutil.copyfile(src,work/name)
+                _fsync_file(work/name)
         locks={}
         for p in (base/'bridge-control').glob('envio-*.json'):
+            _cancelled(cancel)
             if LOCK.fullmatch(p.name):
                 if p.is_symlink():raise ValueError('Link não permitido')
                 locks[p.name]=read(p)
         bridge_control.write(work/LEDGER,locks)
         files={p.name:digest(p) for p in work.iterdir()}
         bridge_control.write(work/MANIFEST,dict(format='ccp-1',files=files))
+        for item in work.iterdir():
+            if item.is_file() and not item.is_symlink():
+                _fsync_file(item)
+        _fsync_dir(work)
         verify(work)
-        work.rename(final)
-    return final
+        _cancelled(cancel)
+        os.replace(work,final)
+        published=True
+        _fsync_dir(root)
+        return final
+    except Exception:
+        if not published:
+            _discard(work)
+            if final.exists() and not (final/MANIFEST).is_file():
+                _discard(final)
+        raise
 
 
 def signature(path):
@@ -149,10 +212,11 @@ def signature(path):
                         for p in path.iterdir() for st in [p.lstat()]))
 
 
-def daily(base, cache=None):
+def daily(base, cache=None, cancel=None):
     """The hourly timer can reuse validation only for an unchanged snapshot.
     Restores always perform full verification independently.
     """
+    _cancelled(cancel)
     root=folder(base)
     today=datetime.now().strftime('%Y%m%d')
     for path in sorted(root.glob('diario-'+today+'-*'),reverse=True):
@@ -171,7 +235,7 @@ def daily(base, cache=None):
             cache.clear()
             cache[path]=before
         return
-    snapshot(base,'diario')
+    snapshot(base,'diario',cancel=cancel)
     copies=sorted((p for p in root.glob('diario-*') if re.fullmatch(r'diario-\d{8}-\d{6}-[a-f0-9]{8}',p.name)
                    and p.is_dir() and not p.is_symlink()),reverse=True)
     # Two attempts on the same day must not evict another recovery date.
