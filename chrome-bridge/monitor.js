@@ -1,5 +1,5 @@
 const el=id=>document.getElementById(id);
-const labels={captcha:'Marque “Sou humano” no e-CAC. Se necessário, clique em Prosseguir.',received:'Recebido',waiting:'Aguardando aba do e-CAC',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação',confirmed:'Transmissão confirmada',documents:'Aguardando PDFs',complete:'Documentação arquivada',blocked:'Tela não reconhecida',existing:'Tentativa anterior',identity:'Dados incompatíveis',payroll:'Folha inesperada',divergent:'DAS divergente',unknown:'Resultado incerto',paused:'Pausado',cancelled:'Encerrado'};
+const labels={skipped:'Pulado',sent:'Clique em Transmitir realizado. Aguardando confirmação',retry:'Retomando a partir do início',captcha:'Marque “Sou humano” no e-CAC. Se necessário, clique em Prosseguir.',received:'Recebido',waiting:'Aguardando aba do e-CAC',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação',confirmed:'Transmissão confirmada',documents:'Aguardando PDFs',complete:'Documentação arquivada',blocked:'Tela não reconhecida',existing:'Tentativa anterior',identity:'Dados incompatíveis',payroll:'Folha inesperada',divergent:'DAS divergente',unknown:'Resultado incerto',paused:'Pausado',cancelled:'Encerrado'};
 let snapshot=null,busy=false,view='Visão geral',selected=null,annotations={};
 const views=['Visão geral','Empresas','Processamento','Concluídas','Pendências','Diagnóstico','Configurações'];
 const stamp=t=>t?new Date(t*1000).toLocaleString('pt-BR'):'—';
@@ -80,9 +80,9 @@ function records(){
    const prev=groups.get(key);
    const state=d.id===j?.id?s?.stage:null;
    const complete=d.files?.receipt?.available&&(d.das==='0.00'||d.files?.guide?.available);
-   const status=state==='divergent'?'Divergência':
+   const status=state==='skipped'?'Pulado':state==='divergent'?'Divergência':
      state&&['blocked','existing','identity','payroll','unknown','cancelled'].includes(state)?'Pendente':
-     complete?'Concluído':d.id===j?.id?'Em andamento':'Pendente';
+     complete&&(d.id!==j?.id||state==='complete')?'Concluído':d.id===j?.id?'Em andamento':'Pendente';
    const row={...d,status,stage:state,previous:[]};
    if(!prev)groups.set(key,row);
    else if(d.id===j?.id){row.previous=[prev,...prev.previous];groups.set(key,row);}
@@ -269,7 +269,7 @@ function details(list){
 }
 let lastRows='',lastEvents='',lastQueue='';
 async function render(){
- const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled','pilot']);
+ const v=await chrome.storage.local.get(['pilotSkip','pilotPaused','pilotCancelled','enabled','pilot']);
  const j=snapshot?.job,s=snapshot?.status;
  const list=records();nav();metrics(list);
  el('title').textContent=view;el('subtitle').textContent='Monitoramento local do PGDAS-D';
@@ -278,18 +278,29 @@ async function render(){
  el('diagnostic').hidden=view!=='Diagnóstico';el('historyPanel').hidden=view!=='Diagnóstico';el('queuePanel').hidden=view!=='Pendências';el('settings').hidden=view!=='Configurações';
  el('process').hidden=!['Visão geral','Processamento'].includes(view);
  el('capture').textContent='Captura de PDFs · '+(v.enabled===false?'Desativada':'Ativa');
- el('identity').textContent=j?[j.companyName,j.cnpj].filter(Boolean).join(' · '):'Nenhum pacote ativo';
+ el('identity').textContent=j?[j.companyName,j.cnpj,j.manualSN?'SN manual · Comércio':''].filter(Boolean).join(' · '):'Nenhum pacote ativo';
  el('amount').textContent=j?j.period+' · '+money(j.das):'—';const detail=v.pilot?.id===j?.id&&v.pilot?.stage===s?.stage?v.pilot?.detail:null;
  el('stage').textContent=j?(detail||labels[s?.stage]||'Aguardando Chrome'):'—';
  el('age').textContent=s?.time?stamp(s.time):'—';
- const stopped=!j||['blocked','existing','identity','payroll','divergent','unknown','cancelled','complete'].includes(s?.stage)||v.pilotCancelled===j.id||el('connection').classList.contains('offline');
+ const stopped=!j||['skipped','blocked','existing','identity','payroll','divergent','unknown','cancelled','complete'].includes(s?.stage)||v.pilotCancelled===j.id||el('connection').classList.contains('offline');
+ el('skip').disabled=stopped||v.enabled===false||j.mode!=='pgdas-v2'||v.pilotSkip===j.id||
+   (v.pilot?.id===j.id&&v.pilot.reserved)||['submitting','sent','confirmed','documents'].includes(s?.stage);
  el('pause').disabled=stopped||v.pilotPaused===j?.id;el('resume').disabled=stopped||v.pilotPaused!==j?.id;el('stop').disabled=stopped;
  el('controlStatus').textContent=v.enabled===false?'Monitoramento desativado no popup':j&&v.pilotCancelled===j.id?'Encerramento solicitado':j&&v.pilotPaused===j.id?'Pausa solicitada':'';
  el('activity').hidden=stopped||v.enabled===false||v.pilotPaused===j?.id||
-   ['blocked','existing','identity','payroll','divergent','unknown','cancelled','complete','paused'].includes(s?.stage);
+   ['skipped','blocked','existing','identity','payroll','divergent','unknown','cancelled','complete','paused'].includes(s?.stage);
  const signature=main?JSON.stringify([view,list,annotations,el('search').value,el('filter').value]):'';
  if(main&&signature!==lastRows)rows(list);
  lastRows=signature;
+ el('runPanel').hidden=!['Processamento','Diagnóstico'].includes(view);
+ if(!el('runPanel').hidden){
+   const runs=snapshot?.runs||[];
+   el('erase').disabled=!!j||!Array.isArray(snapshot?.runs);
+   el('runCounts').textContent=['Sucesso','Pendente','Pulado','Erro','Intervenção','PDFs recuperados']
+     .map(key=>key+' '+runs.filter(row=>row[7]===key).length).join(' · ');
+   table('runs',runs);
+ }
+ if(selected&&!list.some(row=>row.id===selected)&&el('detail').open)el('detail').close();
  const history=snapshot?.events||[],queue=snapshot?.pending||[];
  el('historyTitle').textContent='Histórico · '+history.length+' eventos recentes';
  el('queueTitle').textContent='Fila de PDFs · '+queue.length+' registros';
@@ -325,10 +336,21 @@ async function refresh(){
  if(!Array.isArray(v?.events)||!Array.isArray(v?.pending))throw Error('Atualize o Desktop para a versão compatível');
  el('connection').classList.toggle('offline',!Array.isArray(v.documents));snapshot=v;annotations=v.annotations||{};el('connection').textContent=Array.isArray(v.documents)?'Receptor conectado · '+new Date().toLocaleTimeString('pt-BR'):'Atualize o Desktop para listar documentos arquivados';
  await render();
- }catch(e){el('connection').classList.add('offline');el('activity').hidden=true;el('connection').textContent='Falha de consulta · '+String(e.message||e)+' · Dados podem estar desatualizados';el('pause').disabled=el('resume').disabled=el('stop').disabled=true;}
+ }catch(e){el('connection').classList.add('offline');el('activity').hidden=true;el('connection').textContent='Falha de consulta · '+String(e.message||e)+' · Dados podem estar desatualizados';el('skip').disabled=el('erase').disabled=el('pause').disabled=el('resume').disabled=el('stop').disabled=true;}
  finally{busy=false;}
 }
 el('refresh').onclick=refresh;el('search').oninput=el('filter').onchange=()=>{lastRows='';rows(records());};
+el('skip').onclick=async()=>{if(snapshot?.job)await chrome.storage.local.set({pilotSkip:snapshot.job.id});await refresh();};
+el('erase').onclick=async()=>{
+ const choice=el('scope'),scope=choice.value;
+ if(busy||snapshot?.job||!confirm('Apagar '+choice.selectedOptions[0].textContent+' de todas as competências no Bridge e Desktop? Limpar resultados também remove aprovações manuais. A ação é irreversível. PDFs, bloqueios de envio, conferências e cadastros serão preservados.'))return;
+ busy=true;
+ try{
+   const response=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'clear-pgdas',scope,confirm:true});
+   el('eraseStatus').textContent=response?.ok?'Limpeza concluída.':response?.error||'Limpeza não confirmada.';
+ }catch{el('eraseStatus').textContent='Verifique a conexão com o Desktop.';}
+ finally{busy=false;await refresh();}
+};
 el('pause').onclick=async()=>{if(snapshot?.job)await chrome.storage.local.set({pilotPaused:snapshot.job.id});await refresh();};
 el('resume').onclick=async()=>{let v=await chrome.storage.local.get('pilotPaused');if(snapshot?.job?.id===v.pilotPaused)await chrome.storage.local.remove('pilotPaused');await refresh();};
 el('stop').onclick=async()=>{if(snapshot?.job&&confirm('Encerrar o pacote ativo?'))await chrome.storage.local.set({pilotCancelled:snapshot.job.id});await refresh();};

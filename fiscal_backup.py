@@ -370,6 +370,10 @@ def merge_db(base,path,name):
         with db:
             db.execute('BEGIN IMMEDIATE')
             tables=TABLES[name]
+            if name==MONITOR and source_has_table(src,'pgdas_runs'):
+                import pgdas_history
+                db.execute(pgdas_history.SCHEMA)
+                tables+=('pgdas_runs',)
             if name==MONITOR and source_has_table(src,'validated_pdf'):
                 tables+=('validated_pdf',)
             required=set(TABLES[name])

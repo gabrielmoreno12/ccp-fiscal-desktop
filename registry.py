@@ -4,7 +4,7 @@ from bridge_control import write
 from pathlib import Path
 from core import valid_cnpj
 
-def entry(code, alias, cnpj=''):
+def entry(code, alias, cnpj='', manual_sn=''):
     code=code.strip()
     alias=alias.strip()
     cnpj=re.sub(r'[./\s-]','',cnpj)
@@ -13,7 +13,11 @@ def entry(code, alias, cnpj=''):
     if cnpj and not valid_cnpj(cnpj):
         raise ValueError('CNPJ inválido')
     if int(code)==0:raise ValueError('Código deve ser positivo')
-    return dict(code=str(int(code)),alias=alias,cnpj=cnpj)
+    result=dict(code=str(int(code)),alias=alias,cnpj=cnpj)
+    if manual_sn:
+        if manual_sn!='sim' or not cnpj:raise ValueError('Vincule o CNPJ para usar o faturamento manual.')
+        result['manual_sn']='sim'
+    return result
 
 def validate(rows):
     codes=set(); ids=set(); normalized=[]

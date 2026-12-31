@@ -214,6 +214,16 @@ class Recovery(unittest.TestCase):
         self.assertTrue(evidence['complete'])
         self.assertEqual(evidence['synced_at'],fresh)
 
+    def test_restore_pgdas_only_on_explicit_restore(self):
+        import pgdas_history
+        job=dict(id='a'*32,cnpj=A,period='11/2026',mode='pgdas-v2')
+        pgdas_history.record(job,'skipped')
+        copy=backup.snapshot(self.base)
+        pgdas_history.clear('all')
+        self.assertFalse(pgdas_history.snapshot())
+        backup.restore(self.base,copy,backup.MONITOR)
+        self.assertEqual(pgdas_history.snapshot()[0][7],'Pulado')
+
     def test_restore_monitor_without_company_column(self):
         bridge_monitor.event('sample')
         copy=backup.snapshot(self.base)

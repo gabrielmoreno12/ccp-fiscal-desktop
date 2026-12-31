@@ -17,9 +17,9 @@ def parse_snapshot(source):
     return payload,text
 
 def archive(source,c,root,folders,*,parsed=None):
-    if (c['annex']!='III' and not c.get('noMovement')) or c['retained']!=0:raise ValueError('Fora do escopo')
+    if (c['annex']!='III' and not c.get('noMovement') and not (c['annex']=='I' and c.get('manualSN'))) or c['retained']!=0:raise ValueError('Fora do escopo')
     payload,text=parsed if parsed is not None else parse_snapshot(source)
-    if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' in text:
+    if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' in re.sub(r'[ \t]+',' ',text):
         kind='receipt'; data=receipt(text,c)
         if data['revenue']!=c['revenue'] or data['debt']!=c['das']:raise ValueError('Recibo divergente')
     else:
@@ -28,6 +28,7 @@ def archive(source,c,root,folders,*,parsed=None):
         if data['principal']!=c['das']:raise ValueError('Guia divergente')
         from pgdas_assisted import shares_match
         data['review_shares']=not shares_match(c,data['shares'])
+        if c.get('manualSN') and data['review_shares']:raise ValueError('Partilha do comércio divergente')
     data['digest']=hashlib.sha256(payload).hexdigest()
     dest,name=destination(c,root,folders)
     month,year=c['period'].split('/')
@@ -69,36 +70,12 @@ def recover_documents(c,root,folders):
     """Index existing validated archives without submitting or moving files."""
     import uuid
     dest,name=destination(c,root,folders)
-    month,year=c['period'].split('/')
-    stem=name+' '+month+'-'+year[-2:]
     found={};digests={}
-    for kind,prefix in [('receipt','RECIBO PGDAS '),('guide','GUIA DAS ')]:
+    for kind in ('receipt','guide'):
         if kind=='guide' and c.get('noMovement'):continue
-        # The counters belong to each type separately. Never infer a pair
-        # from matching suffixes, file dates or directory enumeration order.
-        pattern=re.compile(re.escape(prefix+stem)+r'(?: - REV [0-9]{2,3})?\.pdf',re.I)
-        matches=[p for p in dest.iterdir() if pattern.fullmatch(p.name)]
-        if not matches:return False
-        for path in matches:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size>30*1024*1024:
-                raise ValueError('Arquivo de revisão inválido')
-            with path.open('rb') as f:
-                if f.read(5)!=b'%PDF-':raise ValueError('PDF inválido')
-            try:
-                before=hashlib.sha256(path.read_bytes()).hexdigest()
-                text=read_text(path)
-            except Exception as exc:
-                raise ValueError('PDF arquivado ilegível') from exc
-            try:
-                data=receipt(text,c) if kind=='receipt' else guide(text,c)
-            except ValueError:
-                continue
-            if kind=='receipt' and (data['revenue']!=c['revenue'] or data['debt']!=c['das']):continue
-            if kind=='guide' and data['principal']!=c['das']:continue
-            if kind in found:raise ValueError('Múltiplas revisões compatíveis. Confira os documentos.')
-            found[kind]=path
-            digests[kind]=before
-        if kind not in found:raise ValueError('Documento arquivado divergente')
+        match=archive_match(c,dest,name,kind)
+        if not match:return False
+        found[kind],digests[kind]=match
     from bridge_monitor import record_documents
     import bridge_job
     lock=bridge_job.lock_path(c)
@@ -133,3 +110,62 @@ def cleanup_snapshot(source,target,token,kind,entry):
         return True
     except OSError:
         return False
+
+
+def archive_match(c,dest,name,kind):
+    month,year=c['period'].split('/')
+    stem=name+' '+month+'-'+year[-2:]
+    prefix={'receipt':'RECIBO PGDAS ','guide':'GUIA DAS '}[kind]
+    match=None
+    # The counters belong to each type separately. Never infer a pair
+    # from matching suffixes, file dates or directory enumeration order.
+    pattern=re.compile(re.escape(prefix+stem)+r'(?: - REV [0-9]{2,3})?\.pdf',re.I)
+    matches=[p for p in dest.iterdir() if pattern.fullmatch(p.name)]
+    if not matches:return None
+    for path in matches:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size>30*1024*1024:
+            raise ValueError('Arquivo de revisão inválido')
+        with path.open('rb') as f:
+            if f.read(5)!=b'%PDF-':raise ValueError('PDF inválido')
+        try:
+            before=hashlib.sha256(path.read_bytes()).hexdigest()
+            text=read_text(path)
+        except Exception as exc:
+            raise ValueError('PDF arquivado ilegível') from exc
+        try:
+            data=receipt(text,c) if kind=='receipt' else guide(text,c)
+        except ValueError:
+            continue
+        if kind=='receipt' and (data['revenue']!=c['revenue'] or data['debt']!=c['das']):continue
+        if kind=='guide' and data['principal']!=c['das']:continue
+        if kind=='guide' and c.get('manualSN'):
+            from pgdas_assisted import shares_match
+            if not shares_match(c,data['shares']):continue
+        if match:raise ValueError('Múltiplas revisões compatíveis. Confira os documentos.')
+        match=(path,before)
+    if not match:raise ValueError('Documento arquivado divergente')
+    return match
+
+
+def scan_period(companies,root,folders):
+    """Read-only. A file on disk is never proof that this run transmitted."""
+    for c in companies:
+        label=folders.get(c['cnpj'],c['cnpj'])
+        try:
+            dest,name=destination(c,root,folders)
+            def check(kind):
+                try:
+                    match=archive_match(c,dest,name,kind)
+                    if not match:return 'Ausente'
+                    from bridge_monitor import digest
+                    return 'Válido' if digest(match[0])==match[1] else 'Alterado durante a leitura'
+                except ValueError as exc:return str(exc)
+                except OSError:return 'Erro de leitura'
+            receipt_status=check('receipt')
+            guide_status='Dispensada' if c['noMovement'] else check('guide')
+        except (ValueError,OSError) as exc:
+            receipt_status=str(exc) if isinstance(exc,ValueError) else 'Pasta inacessível'
+            guide_status='Dispensada' if c['noMovement'] else receipt_status
+        valid=receipt_status=='Válido' and guide_status in ('Dispensada','Válido')
+        yield [label,c['cnpj'],c['period'],'Não' if c['noMovement'] else 'Sim',
+               receipt_status,guide_status,'Documentação completa' if valid else 'Revisar']

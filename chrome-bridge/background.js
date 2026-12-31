@@ -327,7 +327,7 @@ async function setupAlarm(){if(!await chrome.alarms.get('ccp-control'))await chr
 chrome.runtime.onInstalled.addListener(setupAlarm);
 chrome.runtime.onStartup.addListener(setupAlarm);
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')pollControl();});
-chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&(c.enabled?.newValue||c.pilotCancelled||c.pilotPaused))pollControl();});
+chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&(c.enabled?.newValue||c.pilotSkip||c.pilotCancelled||c.pilotPaused))pollControl();});
 setupAlarm();
 
 // Runs in an isolated world. Probe first, then re-evaluate inside the same document.
@@ -375,8 +375,26 @@ function portalStep(j, phase, execute=false, expected=null) {
     return null;
   }
   const ids=[...body.matchAll(/procurador de:\s*([\d./-]{14,18})/g)].map(m=>digits(m[1]));
-  if(['start','switch','verify','guard'].includes(phase)){
+  if(['start','home','restart','switch','verify','guard'].includes(phase)){
     if(!ecac||window!==top)return null;
+    const inApp=/\/aplicacao\.aspx$/i.test(location.pathname)||list('iframe[src*="pgdas" i]').length>0;
+    const homeReady=!inApp&&document.readyState==='complete'&&
+      (/^\/ecac\/(?:default\.aspx|principal\.aspx|home\.aspx)?$/i.test(location.pathname)||
+      /servicos (?:mais acessados|em destaque)|meus servicos|pagina inicial|acesso rapido|servicos disponiveis|legislacao e processo|certidoes e situacao fiscal/.test(body));
+    if(phase==='home'&&!homeReady)return null;
+    if(ids.length>1)return block('identity');
+    if(phase==='restart'||(phase==='start'&&inApp&&(ids.length!==1||ids[0]!==j.cnpj))){
+      if(!homeReady){
+        const home=one(list('a,button,input[type=button],[role=button]').filter(e=>{
+          const img=e.querySelector?.('img');
+          return (!e.href||new URL(e.href,location.href).origin===location.origin)&&
+            ([e.title,e.innerText,e.getAttribute('aria-label'),img?.alt,img?.title,e.id].some(t=>
+              /^(?:ir para (?:a )?|voltar a )?(?:inicio|home|pagina inicial|btnhome)(?: (?:do )?e-?cac)?$/.test(norm(t)))||
+              /\/ecac\/(?:default|principal|home)\.aspx$/i.test(e.pathname||''));
+        }));
+        return click(home,'home','profile');
+      }
+    }
     if(ids.length===1&&ids[0]===j.cnpj){
       if(phase==='guard')return {ok:true};
       return {next:'period',stage:'profile',navigate:true};
@@ -385,7 +403,7 @@ function portalStep(j, phase, execute=false, expected=null) {
     if(phase==='verify')return null;
     const re=/procurador de pessoa juridica\s*-\s*cnpj/;
     const field=one(fields.filter(e=>re.test(label(e))||container(e,re)));
-    if(!field)return phase==='start'?click(controls(/^(alterar|trocar) perfil( de acesso)?$/)[0],'switch','profile'):null;
+    if(!field)return ['start','home','restart'].includes(phase)?click(one(controls(/^(alterar|trocar) perfil( de acesso)?$/)),'switch','profile'):null;
     const box=container(field,re);
     if(!box)return null;
     for(let p=box;p&&fields.filter(e=>p.contains(e)).length===1;p=p.parentElement){
@@ -396,7 +414,7 @@ function portalStep(j, phase, execute=false, expected=null) {
   }
   // The human verification belongs to the user. Observe only the portal's
   // own Proceed button. Never inspect the challenge frame or its response.
-  if(phase==='period' && /entrada\s*[-–—]\s*captcha/.test(body) &&
+  if(/entrada\s*[-–—]\s*captcha/.test(body) &&
      /pgdas-?d/.test(body) && body.includes('clique abaixo para prosseguir')){
     const proceed=one(Array.from(document.querySelectorAll('a,button,input[type=submit],input[type=button],[role=button]'))
       .filter(e=>e.getClientRects().length && getComputedStyle(e).visibility==='visible' &&
@@ -415,6 +433,7 @@ function portalStep(j, phase, execute=false, expected=null) {
   if(guideResult && (ids.length>1 || ids.some(id=>id!==j.cnpj)))return {error:'identity',reason:'matrix'};
   // The identity header may be a horizontal table or a stack of labels.
   const header={};
+  let company;
   for(const table of list('table')){
     const rows=Array.from(table.rows).filter(visible).map(r=>Array.from(r.cells,c=>norm(c.innerText)));
     for(let i=0;i<rows.length-1;i++){
@@ -422,6 +441,8 @@ function portalStep(j, phase, execute=false, expected=null) {
       if(!labels.includes('cnpj da matriz'))continue;
       if(header['cnpj da matriz'])return block('identity');
       labels.forEach((key,k)=>header[key]=rows[i+1][k]);
+      const column=labels.findIndex(t=>['nome empresarial','razao social'].includes(t));
+      if(column>=0)company=Array.from(table.rows).filter(visible)[i+1].cells[column]?.innerText?.trim();
     }
   }
   const matrices=[...body.matchAll(/cnpj da matriz\s*:?\s*([\d./-]{14,18})/g)].map(m=>m[1]);
@@ -539,8 +560,20 @@ function portalStep(j, phase, execute=false, expected=null) {
     return result&&amended&&!result.error?{...result,rectifying:true}:result;
   }
   if(j.noMovement && ['activities','expand','selected','allocation'].includes(phase))return block();
+  const commerce=j.manualSN===true&&j.annex==='I'&&!j.noMovement;
+  if(j.annex==='I'&&!j.noMovement&&!commerce)return block();
+  const category=commerce?/^revenda de mercadorias,? exceto para o exterior$/:/^prestacao de servicos,? exceto para o exterior$/;
+  const resale=/revenda de mercadorias,? exceto para o exterior\s*[>:\-–—]?\s*/;
+  const normalResale=/^sem substituicao tributaria(?:\s*[/,]\s*tributacao monofasica\s*[/,]\s*antecipacao com encerramento de tributacao)?(?:\s*\(.*?\))?$/;
+  function domestic(s){
+    if(!resale.test(body)||/isencao|reducao|imunidade|exportacao/.test(s)||!normalResale.test(s.split(resale).pop()))return false;
+    if(resale.test(s)&&s.search(resale)!==0)return false;
+    const before=body.split(s)[0];
+    const sections=before.match(/(?:revenda de mercadorias|venda de mercadorias industrializadas pelo contribuinte|prestacao de servicos),? (?:exceto )?para o exterior/g);
+    return resale.test(s)||category.test(sections?.at(-1)||'');
+  }
   const activity=/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
-  const matchesActivity=s=>activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
+  const matchesActivity=s=>commerce?domestic(s):activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
   if(['activities','expand','selected'].includes(phase)){
     // PGDAS renders activity checkboxes as hidden inputs or icon links.
     const rows=list('a,label,[role=checkbox],tr,li,div,span').filter(e=>{
@@ -549,7 +582,10 @@ function portalStep(j, phase, execute=false, expected=null) {
     });
     // Bootstrap can render the same activity as a DIV > A > SPAN and a
     // hidden checkbox. Collapse nested candidates, not distinct activities.
-    const target=one(rows.filter(e=>!rows.some(child=>child!==e&&e.contains?.(child))));
+    const candidates=rows.filter(e=>!rows.some(child=>child!==e&&e.contains?.(child)));
+    if(commerce&&candidates.length>1)return block();
+    const target=one(candidates);
+    if(commerce&&target&&!target.querySelector)return block();
     if(target){
       let row=target;
       for(let p=target.parentElement;p&&p!==document.body;p=p.parentElement){
@@ -585,18 +621,20 @@ function portalStep(j, phase, execute=false, expected=null) {
       return click(action,'selected','activity');
     }
     const boxes=list('input[type=checkbox]');
-    const field=one(boxes.filter(e=>matchesActivity(label(e))||matchesActivity(norm(container(e,/fator r/,boxes)?.innerText))));
+    const field=one(boxes.filter(e=>matchesActivity(label(e))||matchesActivity(norm(container(e,commerce?/sem substituicao tributaria/:/fator r/,boxes)?.innerText))));
     if(field){
       if(boxes.some(e=>e!==field&&e.checked))return block();
       if(!field.checked)return phase==='selected'?null:click(field,'selected','activity');
       return click(one(controls(/^salvar$/)),'allocation','activity');
     }
     if(phase!=='activities')return null;
-    return click(one(controls(/^prestacao de servicos,? exceto para o exterior$/)),'expand','activity');
+    return click(one(controls(category)),'expand','activity');
   }
   if(phase==='allocation'){
     const f=one(fields);
-    const desc=body.split(/prestacao de servicos,? exceto para o exterior\s*[>:-]?\s*/).pop();
+    const desc=commerce?body.split(resale).pop().split(/\s*receita\s*\(r\$\)/)[0].trim():
+      body.split(/prestacao de servicos,? exceto para o exterior\s*[>:-]?\s*/).pop();
+    if(commerce&&body.split(resale).length!==2)return block();
     if(!f||!matchesActivity(desc)||!canFill(f)||!/\breceita\s*\(r\$\)/.test(body))return null;
     if(list('select').some(e=>e.value&&e.value!=='0')||list('input:checked').length)return block();
     return click(one(controls(/^(salvar|calcular)$/)),'summary','allocation',()=>putRevenue(f));
@@ -621,17 +659,23 @@ function portalStep(j, phase, execute=false, expected=null) {
     }
     return click(button(/^calcular$/),'calculated','allocation',()=>fields.every(e=>e.value===''));
   }
+  const invalidSalary=e=>e.value.trim()&&!/^\d{1,15}\.\d{2}$/.test(cash(e.value)||'');
   const zero=e=>put(e,'0,00',v=>cash(v)==='0.00');
   if(phase==='salary'&&/folha de salarios/.test(body)&&
      /um ou mais campos foram preenchidos com valor 0,00\. deseja continuar/.test(body)){
-    if(fields.some(e=>!empty(e)))return block('payroll');
+    if(fields.length>13||fields.some(invalidSalary))return block('payroll');
     const modal=one(list('.modal,.alert,[role=dialog]').filter(e=>/um ou mais campos foram preenchidos com valor 0,00/.test(norm(e.innerText))));
     const yes=modal?one(controls(/^sim$/,modal)):one(controls(/^sim$/));
     return click(yes,'accepted','allocation');
   }
   if(phase==='summary'&&/folha de salarios,? incluidos encargos/.test(body)){
-    if(!fields.length||fields.length>13||fields.some(e=>!empty(e)))return block('payroll');
-    return click(button(/^calcular$/),'salary','allocation',()=>fields.every(zero)&&fields.every(empty));
+    if(!fields.length||fields.length>13||fields.some(invalidSalary))return block('payroll');
+    const payroll=fields.map(e=>cash(e.value));
+    if(execute&&j.payroll&&JSON.stringify(payroll)!==JSON.stringify(j.payroll))return block('payroll');
+    const result=click(button(/^calcular$/),'salary','allocation',()=>fields.every((e,i)=>
+      payroll[i]===null?!e.value.trim()&&zero(e):cash(e.value)===payroll[i])&&
+      fields.every((e,i)=>cash(e.value)===(payroll[i]??'0.00')));
+    return result&&{...result,payroll};
   }
   if(!/resumo da declaracao no simples nacional/.test(body)||/geracao de das|saldo devedor/.test(body))return null;
   const totals=[],revenues=[];
@@ -650,6 +694,11 @@ function portalStep(j, phase, execute=false, expected=null) {
           title.test(norm(table.caption?.innerText))||title.test(content)||
           title.test(norm(table.previousElementSibling?.innerText));
         if(!rowLabel&&!section)return block('identity');
+        if(commerce){
+          const icms=header.indexOf('icms'),iss=header.indexOf('iss');
+          if(icms<0||header.lastIndexOf('icms')!==icms||values.length!==header.length||
+             cash(values[icms])!==j.icms||cash(values[iss])!=='0.00')return block('identity');
+        }
         if(j.noMovement && values.slice(0,-1).some(v=>v && !title.test(v) && cash(v)!=='0.00'))return block('identity');
         totals.push(cash(values.at(-1)));
       }
@@ -664,7 +713,8 @@ function portalStep(j, phase, execute=false, expected=null) {
   if(totals[0]!==j.das)return {error:'divergent',total:totals[0]};
   const send=one(controls(/^transmitir$/));
   if(!send)return null;
-  return {...click(send,'success','submitting'),total:totals[0]};
+  const sent=Date.now();
+  return {...click(send,'success','submitting'),total:totals[0],company,sent};
 }
 
 const hostName='br.com.ccp.fiscal_bridge';
@@ -695,7 +745,7 @@ function pdfChannel(){
     close(){if(!closed)port.disconnect();}
   };
 }
-const stopped=new Set(['blocked','cancelled','divergent','identity','unknown','complete','existing','payroll']);
+const stopped=new Set(['skipped','blocked','cancelled','divergent','identity','unknown','complete','existing','payroll']);
 async function openMonitor(){
   const url=chrome.runtime.getURL('monitor.html');
   const [existing]=await chrome.tabs.query({url});
@@ -748,17 +798,20 @@ async function runJob(){
   const j=initial.job;
   if(j===null){await chrome.storage.local.remove('pilot');return false;}
   if(!j?.id)throw Error('Resposta local incompleta');
+  if(j.desktopRequired&&initial.runLedger!==true)throw Error('Atualize o Desktop para usar o Bridge 0.15.');
   const emptyPeriod=j.noMovement===true;
   const validAmounts=emptyPeriod
     ? ['Não aplicável','III','I'].includes(j.annex)&&j.revenue==='0.00'&&j.das==='0.00'
-    : j.annex==='III'&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
+    : (j.annex==='III'&&!j.manualSN||j.annex==='I'&&j.manualSN===true&&/^\d+\.\d{2}$/.test(j.icms))&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
   if(!['pgdas-v2','documents-only'].includes(j.mode)||j.regime!=='competencia'||j.factor!==false||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
      !validAmounts)return true;
   const {pilot}=await chrome.storage.local.get('pilot');
   let state=pilot?.id===j.id?pilot:{...j,phase:j.mode==='documents-only'?'success':'start',rectifying:j.mode==='documents-only',tabId:null};
   const report=async(stage,extra={})=>{
-    const proposed={...state,...extra,stage};
+    const {payroll,...rest}=extra;
+    const proposed={...state,...rest,stage};
+    if(stage==='submitting')proposed.reserved=true;
     if(extra.reason){
       const reasons={receipt:'Recibo validado não localizado',period:'Competência do portal incompatível',
         matrix:'CNPJ da matriz incompatível',principal:'Principal da guia ausente ou divergente',
@@ -767,8 +820,8 @@ async function runJob(){
     }
     delete proposed.pendingReport;
     // Persist the intent, but expose a terminal stage only after native acknowledgement.
-    await chrome.storage.local.set({pilot:{...state,pendingReport:proposed}});
-    const result=await native({action:'job-progress',id:j.id,stage,total:proposed.total});
+    await chrome.storage.local.set({pilot:{...state,pendingReport:{...proposed,payroll}}});
+    const result=await native({action:'job-progress',id:j.id,stage,total:proposed.total,payroll,company:extra.company,sent:extra.sent,detail:proposed.detail});
     if(!result?.ok)throw Error('Confirmação pendente. Confira o Desktop.');
     state=proposed;
     await chrome.storage.local.set({pilot:state});
@@ -791,8 +844,14 @@ async function runJob(){
     await openMonitor();
   }
   const allowed=async()=>{
-    const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','enabled']);
+    const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','pilotSkip','enabled']);
     if(v.pilotCancelled===j.id){await report('cancelled');return false;}
+    if(v.pilotSkip===j.id&&j.mode==='pgdas-v2'){
+      // A request can race with reserve(). Stop before clicking even when
+      // the reservation already won. Never release the guard on uncertainty.
+      if(!state.reserved){await report('skipped');return false;}
+      if(state.stage==='submitting'){await report('unknown');return false;}
+    }
     if(v.enabled===false||v.pilotPaused===j.id){
       if(state.stage==='submitting'){await report('unknown');return false;}
       if(state.stage!=='paused')await report('paused');
@@ -805,8 +864,14 @@ async function runJob(){
     await report(['files','downloadGuide'].includes(state.phase)?'documents':'received');
   }
   let receiptVerified=false;
-  const inject=(target,phase,execute=false,expected=null)=>chrome.scripting.executeScript({target,func:portalStep,args:[{...j,receiptVerified,rectifying:state.rectifying===true},phase,execute,expected]});
-  const guard=async()=> (await inject({tabId:state.tabId},'guard'))[0]?.result?.ok;
+  const inject=(target,phase,execute=false,expected=null,payroll)=>chrome.scripting.executeScript({target,func:portalStep,args:[{...j,payroll,receiptVerified,rectifying:state.rectifying===true},phase,execute,expected]});
+  const guard=async()=> (await inject({tabId:state.tabId},'guard').catch(()=>[]))[0]?.result?.ok;
+  const restart=async()=>{
+    if(j.mode!=='pgdas-v2'||state.reserved||state.retried||['success','files','guide','guideSummary','downloadGuide'].includes(state.phase))
+      return report(state.reserved?'unknown':'blocked');
+    if(!await allowed())return true;
+    return report('retry',{phase:'restart',retried:true,rectifying:false,total:null,tabId:null});
+  };
   for(let tries=0;tries<45;tries++){
     if(!await allowed())return true;
     const current=await native({action:'job-poll'});
@@ -837,12 +902,13 @@ async function runJob(){
       await chrome.storage.local.set({pilot:state});
     }
     const tab=await chrome.tabs.get(state.tabId).catch(()=>null);
-    if(!tab||!tab.url?.startsWith('https://cav.receita.fazenda.gov.br/'))return report('identity');
+    if(!tab)return restart();
+    if(!tab.url?.startsWith('https://cav.receita.fazenda.gov.br/'))return report('identity');
     if(j.mode==='documents-only'&&!['success','guide','guideSummary'].includes(state.phase))return report('blocked');
-    const profile=['start','switch','verify'].includes(state.phase);
+    const profile=['start','home','restart','switch','verify'].includes(state.phase);
     if(tab.status==='complete'){
       if(!profile&&!await guard())return report('identity');
-      const results=await inject({tabId:tab.id,allFrames:!profile},state.phase);
+      const results=await inject({tabId:tab.id,allFrames:!profile},state.phase).catch(()=>[]);
       const found=results.filter(x=>x.result);
       if(found.length>1)return report('blocked');
       if(found.length){
@@ -854,7 +920,7 @@ async function runJob(){
           if(r.locked && state.captchaDoc!==documentId){
             await report('captcha',{captchaDoc:documentId});
           }else if(state.stage!=='captcha')await report('captcha');
-          if(r.ready && state.captchaDoc===documentId && state.proceededDoc!==documentId){
+          if(state.phase==='period' && r.ready && state.captchaDoc===documentId && state.proceededDoc!==documentId){
             if(!await allowed()||!await guard())return true;
             const latest=await native({action:'job-poll'});
             if(latest.job?.id!==j.id||stopped.has(latest.status?.stage)||!await allowed())return true;
@@ -899,12 +965,14 @@ async function runJob(){
           await report(r.stage,{phase:r.next,actionTime:Date.now()});
         }else if(r.navigate){
           if(!await allowed())return true;
+          const active=await native({action:'job-poll'});
+          if(active.job?.id!==j.id||stopped.has(active.status?.stage)||!await allowed())return true;
           await chrome.tabs.update(tab.id,{url:'https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx?id=10009&origem=menu'});
           await report(r.stage,{phase:r.next});
         }else{
           const phase=state.phase;
           if(r.stage==='submitting'){
-            await report('summary',{total:r.total});
+            await report('summary',{total:r.total,company:r.company});
             if(!await allowed())return true;
             if(!await guard())return report('identity');
             if(!await allowed())return true;
@@ -914,7 +982,7 @@ async function runJob(){
           const capturing=['files','downloadGuide'].includes(r.next);
           const next={phase:r.next,actionTime:Date.now(),rectifying:state.rectifying===true||r.rectifying===true||r.next==='amending'};
           // After reservation always observe the result. Never automatically submit again.
-          await report(r.stage,reserved?next:{rectifying:next.rectifying});
+          await report(r.stage,reserved?next:{rectifying:next.rectifying,payroll:r.payroll});
           if(!await allowed())return true;
           if(!profile&&!await guard())return report('identity');
           const check=await native({action:'job-poll'});
@@ -925,10 +993,12 @@ async function runJob(){
             state={...state,...next,actionTime:Date.now()};
             await chrome.storage.local.set({pilot:state});
           }
-          const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next).catch(()=>[]);
+          const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next,r.payroll).catch(()=>[]);
           if(done?.result?.error)return report(done.result.error,{reason:done.result.reason,total:done.result.total});
           if(!done&&capturing)return report('unknown');
+          if(done&&!done.result&&!reserved&&!capturing)return restart();
           if(done&&done.result?.next!==r.next)return report(reserved?'unknown':'blocked');
+          if(reserved&&done?.result?.sent)await report('sent',{sent:done.result.sent});
           if(!reserved&&!capturing){
             // Lost execution response may mean navigation. Observe the next screen only.
             state={...state,...next};
@@ -941,7 +1011,7 @@ async function runJob(){
     await new Promise(resolve=>setTimeout(resolve,850));
   }
   if(['downloadGuide','files'].includes(state.phase))return report('documents');
-  return report(state.phase==='success'?'unknown':'blocked');
+  return restart();
 }
 
 // Some portal buttons open a PDF viewer instead of starting a download.

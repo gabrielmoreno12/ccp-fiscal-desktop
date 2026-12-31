@@ -1,3 +1,11 @@
+# Em desenvolvimento · Bridge 0.15.0
+
+- Comércio com faturamento manual no Domínio por opção no cadastro e aprovação por competência. Consulta ausente exige confirmação de que não houve notas.
+
+- PGDAS-D com aviso sonoro opcional, salto seguro antes da reserva, navegação pela página inicial e retomada limitada. Folha preexistente preservada e auditada.
+- Histórico de operações e limpeza compartilhada com o Desktop. Exportação local em JSON e conferência dos PDFs na superpasta ao concluir o lote ou sob demanda.
+- Leitura de recibos tolera espaços extras no título extraído do PDF.
+
 # v0.99-beta.13
 
 - Bridge 0.14.2 · Geração de DAS após recibo validado quando a tela omite o período. Confere perfil, resumo, saldo e principal. Somente baixar PDFs pode recuperar a guia diretamente da tela de geração sem retransmitir. O pop-up formata o valor em reais e detalha divergências.

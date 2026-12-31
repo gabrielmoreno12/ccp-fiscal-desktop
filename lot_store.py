@@ -104,3 +104,14 @@ def discard():
     # Never remove attempts, shipment locks, audit records or files.
     with transaction() as db:
         db.execute('DELETE FROM pending_lot')
+
+
+def skip(job, *, max_wait=None):
+    with transaction(max_wait=max_wait) as db:
+        row=db.execute("""DELETE FROM pending_lot WHERE job=? AND cnpj=? AND period=?
+                          AND fingerprint=? AND phase='review'""",
+                       (job['id'],job['cnpj'],job['period'],job['fingerprint']))
+        if row.rowcount!=1:
+            raise ValueError('O pacote não corresponde à fila salva.')
+        if not db.execute("SELECT 1 FROM pending_lot WHERE phase!='done'").fetchone():
+            db.execute('DELETE FROM pending_lot')

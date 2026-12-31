@@ -36,12 +36,16 @@ function fixture(){
   const context={document,Event,HTMLInputElement:Input,getComputedStyle:()=>({visibility:'visible'}),
     location:new URL('https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx'),window:1,top:1};
   const step=vm.runInNewContext('('+code.slice(code.indexOf('function portalStep'),code.indexOf('const hostName'))+')',context);
-  return {page,step,clicks,tax,revenue,Input,element,table,document};
+  return {page,step,clicks,tax,revenue,Input,element,table,document,location:context.location};
 }
 test('Procurador, competência, receita nacional sem ISS retido, transmissão e documentos',()=>{
-  const {page,step,clicks,Input,element}=fixture();
+  const {page,step,clicks,Input,element,location,document}=fixture();
   const run=(phase,next)=>assert.equal(step(job,phase,true)?.next,next,phase);
-  page('Titular',['Alterar perfil de acesso']);run('start','switch');
+  page('Titular',['Página inicial','Alterar perfil de acesso']);run('start','home');
+  page('Titular',['Alterar perfil de acesso']);assert.equal(step(job,'home'),null);
+  location.pathname='/ecac/Default.aspx';
+  document.readyState='complete';
+  run('home','switch');
   const cnpj=new Input('Procurador de pessoa jurídica - CNPJ');
   cnpj.parentElement=element(cnpj.title,{contains:()=>true,querySelectorAll:()=>[element('Alterar')]});
   page('Titular',[],[cnpj]);run('switch','verify');assert.equal(cnpj.value,job.cnpj);
@@ -95,11 +99,11 @@ test('Retificação explícita, receita anterior, folha opcional e valores fixos
   const months=Array.from({length:13},()=>new Input(''));
   page(h+'Folha de Salários, incluídos encargos',['Calcular'],months);
   months[5].value='500,00';
-  assert.equal(step(j,'summary',true).error,'payroll');
+  assert.equal(step(j,'summary').payroll[5],'500.00');
   assert.equal(months[5].value,'500,00');
-  months[5].value='';
+
   assert.equal(step(j,'summary',true).next,'salary');
-  assert.ok(months.every(x=>x.value==='0,00'));
+  assert.ok(months.every((x,i)=>x.value===(i===5?'500,00':'0,00')));
   page(h+'Valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[new Input('')]);
   assert.equal(step(j,'salary',true).next,'calculated');
   page(h+'Resumo da declaração no simples nacional',['Transmitir']);
@@ -176,7 +180,7 @@ test('Mudança da página entre leitura e ação não dispensa a reserva',()=>{
   assert.deepEqual(clicks,[]);
 });
 
-function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
+function runtimeFixture({divergent=false,recover=false,noMovement=false,commerce=false}={}){
   const j={...job,allowRectification:true};
   const f=fixture(),{page,step,Input,element}=f;
   if(noMovement){
@@ -184,6 +188,10 @@ function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
     f.tax.rows[1].cells.forEach(cell=>cell.innerText='0,00');
     f.revenue.rows[1].cells[1].innerText='0,00';
   }
+  const category=commerce?'Revenda de mercadorias, exceto para o exterior':'Prestação de Serviços, exceto para o exterior';
+  const selection=commerce?'Sem substituição tributária':activity;
+  if(commerce)Object.assign(j,{annex:'I',manualSN:true,icms:'13.60',das:'40.00'});
+  if(commerce)f.tax.rows[1].cells[2].innerText='40,00';
   const h=header.replace('Original','Retificadora');
   const stored={enabled:true,pilot:{...j,phase:'rpa',stage:'period',tabId:1}};
   const docs=[],events=[],downloads=[],listeners={};
@@ -195,13 +203,17 @@ function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
     a.value='900,00';b.value='0,00';
     switch(phase){
       case 'rpa':page(h+'Receita Bruta Total do Período de Apuração',['Salvar'],[a,b]);break;
-      case 'activities':{const box=new Input(activity);box.checked=true;page(h+activity,['Salvar'],[],[box]);break;}
-      case 'allocation':page(h+'Prestação de Serviços, exceto para o exterior > '+activity+' Receita (R$)',['Salvar'],[new Input('')]);break;
+      case 'activities':{const box=new Input(selection);box.checked=true;page(h+category+' > '+selection,['Salvar'],[],[box]);break;}
+      case 'allocation':page(h+category+' > '+selection+' Receita (R$)',['Salvar'],[new Input('')]);break;
       case 'summary':
         if(divergent)f.tax.rows[1].cells[2].innerText='60,01';
-        page(h+'Resumo da declaração no Simples Nacional',['Transmitir']);break;
+        if(commerce){
+          const table=f.table('Total geral da empresa (R$)',['IRPJ','ICMS','ISS','TOTAL'],['2,20','13,60','0,00','40,00']);
+          page(h+'Resumo da declaração no Simples Nacional',['Transmitir'],[],[],[table,f.revenue]);
+        }else page(h+'Resumo da declaração no Simples Nacional',['Transmitir']);
+        break;
       case 'success':case 'guide':page(h+'Declaração transmitida com sucesso!',['Gerar DAS','Imprimir Recibo']);break;
-      case 'guideSummary':page(h+'Geração de DAS Principal: 60,00',['Gerar DAS']);break;
+      case 'guideSummary':page(h+'Geração de DAS Principal: '+j.das.replace('.',','),['Gerar DAS']);break;
       case 'downloadGuide':page(h+'Declaração transmitida com sucesso!',['Imprimir Recibo']);break;
     }
   }
@@ -252,7 +264,7 @@ function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
 test('Orquestração completa: retificação direta, reserva única, guia, recibo e conclusão',async()=>{
   const x=runtimeFixture();
   await vm.runInContext('runJob()',x.context);
-  assert.deepEqual(x.events,['revenue','activity','allocation','summary','reserve','submitting','confirmed','documents','documents','documents','complete']);
+  assert.deepEqual(x.events,['revenue','activity','allocation','summary','reserve','submitting','sent','confirmed','documents','documents','documents','complete']);
   assert.deepEqual(x.docs,['receipt','guide']);
   assert.ok(x.clicks.indexOf('Imprimir Recibo')<x.clicks.indexOf('Gerar DAS'));
   assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
@@ -302,6 +314,8 @@ test('Confirmação de folha e ICMS vazio antes do cálculo',()=>{
   page(header+'Folha de Salários, incluídos encargos. Um ou mais campos foram preenchidos com valor 0,00. Deseja continuar?',['Não','Sim'],fields);
   assert.equal(step(job,'salary',true).next,'accepted');
   fields[0].value='1,00';
+  assert.equal(step(job,'salary').next,'accepted');
+  fields[0].value='inválido';
   assert.equal(step(job,'salary',true).error,'payroll');
   const icms=new Input('ICMS (estado)');icms.value='0,00';
   page(header+'Valores Fixos Caso seu Estado ou Município tenha estabelecido valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[icms]);
@@ -521,4 +535,92 @@ test('Somente PDFs recupera a guia na tela já aberta sem retransmitir nem repet
  assert.deepEqual(x.docs,['receipt','guide']);
  assert.equal(x.events.at(-1),'complete');
  assert.ok(!x.events.includes('reserve'));
+});
+
+test('Pular com pausa, antes da reserva, não executa ação nem contamina o próximo pacote',async()=>{
+ const x=runtimeFixture();
+ x.stored.pilotSkip=x.stored.pilotPaused=x.j.id;
+ await vm.runInContext('runJob()',x.context);
+ assert.deepEqual(x.events,['skipped']);
+ assert.deepEqual(x.clicks,[]);
+ const y=runtimeFixture();
+ y.stored.pilotSkip='anterior';
+ await vm.runInContext('runJob()',y.context);
+ assert.equal(y.events.at(-1),'complete');
+});
+
+test('Perda de tela admite uma retomada antes da reserva e nenhuma depois',async()=>{
+ const x=runtimeFixture(),chrome=x.context.chrome;
+ chrome.tabs.query=async()=>[{id:1}];
+ chrome.scripting.executeScript=async({args})=>args[1]==='guard'?[{result:{ok:true}}]:[];
+ await vm.runInContext('runJob()',x.context);
+ assert.equal(x.stored.pilot.phase,'restart');
+ await vm.runInContext('runJob()',x.context);
+ assert.deepEqual(x.events,['retry','blocked']);
+ const y=runtimeFixture();
+ Object.assign(y.stored.pilot,{phase:'success',stage:'sent',reserved:true});
+ y.context.chrome.scripting.executeScript=chrome.scripting.executeScript;
+ await vm.runInContext('runJob()',y.context);
+ assert.deepEqual(y.events,['unknown']);
+});
+
+test('Preserva folha preenchida e recusa alteração concorrente antes de calcular',()=>{
+ const f=fixture(),a=new f.Input(''),b=new f.Input('');
+ a.value='1.234,56';
+ f.page(header+'Folha de Salários, incluídos encargos',['Calcular'],[a,b]);
+ const payroll=f.step(job,'summary').payroll;
+ assert.equal(payroll[0],'1234.56');
+ a.value='1.235,56';
+ assert.equal(f.step({...job,payroll},'summary',true,'salary').error,'payroll');
+ assert.deepEqual(f.clicks,[]);
+ assert.equal(b.value,'');
+});
+
+test('Pedido de salto simultâneo à reserva impede o clique sem liberar reenvio',async()=>{
+ const x=runtimeFixture(),runtime=x.context.chrome.runtime,send=runtime.sendNativeMessage;
+ runtime.sendNativeMessage=async(name,msg,cb)=>{
+   const response=await send(name,msg,cb);
+   if(msg.action==='reserve')x.stored.pilotSkip=x.j.id;
+   return response;
+ };
+ await vm.runInContext('runJob()',x.context);
+ assert.equal(x.events.at(-1),'unknown');
+ assert.equal(x.events.filter(e=>e==='reserve').length,1);
+ assert.ok(!x.clicks.includes('Transmitir'));
+ await vm.runInContext('runJob()',x.context);
+ assert.ok(!x.clicks.includes('Transmitir'));
+});
+
+test('Comércio manual seleciona revenda interna comum e confere ICMS e ISS',()=>{
+ const f=fixture(),j={...job,annex:'I',manualSN:true,icms:'13.60',das:'40.00'};
+ const title='Revenda de mercadorias, exceto para o exterior';
+ const normal='Sem substituição tributária/tributação monofásica/antecipação com encerramento de tributação';
+ const box=new f.Input(normal);
+ f.page(header+'Atividades',[title]);
+ assert.equal(f.step(j,'activities',true).next,'expand');
+ f.page(header+title+' '+normal,['Salvar'],[],[box]);
+ assert.equal(f.step(j,'expand',true).next,'selected');
+ assert.equal(f.step(j,'selected',true).next,'allocation');
+ const value=new f.Input('');
+ f.page(header+title+' > '+normal+' Receita (R$)',['Salvar'],[value]);
+ assert.equal(f.step(j,'allocation',true).next,'summary');
+ assert.equal(value.value,'1000,00');
+ const tax=f.table('Total geral da empresa (R$)',['IRPJ','ICMS','ISS','TOTAL'],['2,20','13,60','0,00','40,00']);
+ f.page(summary,['Transmitir'],[],[],[tax,f.revenue]);
+ assert.equal(f.step({...j,manualSN:false},'summary',true).error,'blocked');
+ assert.equal(f.step({...j,icms:'13.61'},'summary',true).error,'identity');
+ assert.equal(f.step(j,'summary',true).next,'success');
+ assert.equal(f.clicks.filter(t=>t==='Transmitir').length,1);
+ for(const label of ['Com substituição tributária','Sem substituição tributária com redução',activity]){
+    f.page(header+title+' > '+label+' Receita (R$)',['Salvar'],[new f.Input('')]);
+    assert.equal(f.step(j,'allocation',true),null);
+ }
+});
+
+test('Lote de comércio manual usa a receita SN, transmite uma vez e exige os dois PDFs',async()=>{
+ const x=runtimeFixture({commerce:true});
+ await vm.runInContext('runJob()',x.context);
+ assert.equal(x.events.at(-1),'complete');
+ assert.equal(x.clicks.filter(v=>v==='Transmitir').length,1);
+ assert.deepEqual(x.docs,['receipt','guide']);
 });

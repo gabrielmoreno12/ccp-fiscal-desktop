@@ -55,7 +55,9 @@ def guide(text,c):
 
 def receipt(text,c):
     identity(text,c)
-    if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' not in text or 'Informações da Recepção da Apuração' not in text:
+    # PDF layout extraction may insert extra spaces inside the headings.
+    headings=re.sub(r'[ \t]+',' ',text)
+    if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' not in headings or 'Informações da Recepção da Apuração' not in headings:
         raise ValueError('Recibo PGDAS não reconhecido')
     if not re.search(r'CNPJ das filiais presentes nesta declaração\s+Nenhuma\.',text):raise ValueError('Filiais ou layout não suportado')
     rows=re.findall(r'^\s*(\d{2}/\d{4})\s+(\d{17})\s+R\$\s*('+M+r')\s+R\$\s*('+M+r')\s+R\$\s*('+M+r')\s+R\$\s*('+M+r')\s*$',text,re.M)
