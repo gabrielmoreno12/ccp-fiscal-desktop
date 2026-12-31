@@ -22,7 +22,8 @@ from reinf_api.engine import (
     ProductionBlocked, ReinfError, recover_pending, resolve_environment, send_lote, send_r2099_sem_movimento,
 )
 from reinf_api.events import build_r2099_sem_movimento, build_r4010, wrap_lote
-from reinf_api.identity import normalize_inscricao
+from reinf_api.identity import event_id, normalize_inscricao
+from reinf_api.retorno import parse_retorno
 from reinf_api.schema import SchemaError, validate_event, validate_lote_envio
 from reinf_api.sign import load_a1, sign_event, verify_event
 from reinf_api.simulator import LocalSimulator, _retorno
@@ -36,6 +37,37 @@ PASSWORD = 'test-password'
 CNPJ_NUM = '00000000000191'
 CNPJ_ALFA = '12ABC3450001Z9'
 COMP = '2026-11'
+# Homologação Produção Restrita, protocolo 2.202612.34424884.
+# Os Ids abaixo correspondem ao CNPJ 51845383000130 (raiz 51845383).
+# O pedido cita 15184538000130 como equivalente de regra, não desses Ids.
+HOMOLOG_CNPJ = '51845383000130'
+HOMOLOG_WHEN = datetime(2026, 12, 30, 20, 56, 6, tzinfo=sao_paulo_tz())
+HOMOLOG_EVENT_ID = 'ID1518453830000002026123020560600001'
+NAMED_CNPJ = '15184538000130'
+NAMED_EVENT_ID = 'ID1151845380000002026123020560600001'
+CPF_NUM = '39053344705'
+
+
+def _retorno_ocorrencias(event_ident, protocolo, nr_insc, ocorrencias):
+    regs = []
+    for item in ocorrencias:
+        regs.append(
+            '<regOcorrs><tpOcorr>1</tpOcorr>'
+            f'<codResp>{item["cod"]}</codResp>'
+            f'<dscResp>{item["desc"]}</dscResp></regOcorrs>'
+        )
+    inner = (
+        '<Reinf><retornoEvento><ideStatus>'
+        '<cdRetorno>1</cdRetorno><descRetorno>ERRO</descRetorno>'
+        + ''.join(regs) +
+        '</ideStatus>'
+        f'<infoRecEv><idEv>{event_ident}</idEv></infoRecEv>'
+        '</retornoEvento></Reinf>'
+    )
+    return _retorno(
+        3, 'Lote processado com ocorrencias', protocolo,
+        [{'id': event_ident, 'xml': inner}], nr_insc=nr_insc,
+    )
 
 
 def synthetic_pfx(path, password=PASSWORD):
@@ -98,6 +130,76 @@ class ReinfApiTests(unittest.TestCase):
     def test_normalize_keeps_alphanumeric_cnpj(self):
         self.assertEqual(normalize_inscricao('12.ABC.345/0001-Z9'), CNPJ_ALFA)
         self.assertNotEqual(normalize_inscricao(CNPJ_ALFA), '1234500019')
+
+    def test_event_id_cnpj_uses_eight_digit_root(self):
+        self.assertEqual(
+            event_id(1, HOMOLOG_CNPJ, when=HOMOLOG_WHEN, seq=1),
+            HOMOLOG_EVENT_ID,
+        )
+        self.assertEqual(
+            event_id(1, NAMED_CNPJ, when=HOMOLOG_WHEN, seq=1),
+            NAMED_EVENT_ID,
+        )
+        self.assertNotIn(HOMOLOG_CNPJ, HOMOLOG_EVENT_ID)
+        self.assertEqual(
+            event_id(2, CPF_NUM, when=HOMOLOG_WHEN, seq=1),
+            'ID2' + CPF_NUM.ljust(14, '0') + '2026123020560600001',
+        )
+
+    def test_r2099_event_id_uses_cnpj_root(self):
+        event = build_r2099_sem_movimento(
+            HOMOLOG_CNPJ, '2026-12', tp_amb=2, when=HOMOLOG_WHEN, seq=1)
+        self.assertEqual(event['id'], HOMOLOG_EVENT_ID)
+        self.assertIn(HOMOLOG_EVENT_ID.encode(), event['xml'])
+        self.assertNotIn(HOMOLOG_CNPJ.encode(), event['id'].encode())
+        named = build_r2099_sem_movimento(
+            NAMED_CNPJ, '2026-12', tp_amb=2, when=HOMOLOG_WHEN, seq=1)
+        self.assertEqual(named['id'], NAMED_EVENT_ID)
+        cpf_event = build_r2099_sem_movimento(
+            CPF_NUM, '2026-12', tp_amb=2, tp_insc=2, when=HOMOLOG_WHEN, seq=1)
+        self.assertEqual(
+            cpf_event['id'],
+            'ID2' + CPF_NUM.ljust(14, '0') + '2026123020560600001',
+        )
+        self.assertIn(CPF_NUM.encode(), cpf_event['xml'])
+
+    def test_retorno_persists_occurrence_code_and_description(self):
+        ocorrencias = [
+            {'cod': 'MS1010', 'desc': 'ID inválido'},
+            {'cod': 'MS1007', 'desc': 'CNPJ deve ter 8 dígitos'},
+        ]
+
+        class RejectMs1010(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                stored = inner.lotes.get(protocolo) or {'ids': [HOMOLOG_EVENT_ID]}
+                event_ident = stored['ids'][0]
+                body = _retorno_ocorrencias(
+                    event_ident, protocolo, CNPJ_NUM[:8], ocorrencias)
+                return HttpResult(200, body, {})
+
+        sim = RejectMs1010('success', nr_insc=CNPJ_NUM[:8])
+        result = send_r2099_sem_movimento(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'rejected')
+        row = store.latest_attempt(CNPJ_NUM[:8], COMP, self.base)
+        stored = store.event_results(row['id'], self.base)
+        self.assertEqual(len(stored), 1)
+        blob = (row.get('error') or '') + ' ' + (stored[0].get('error') or '')
+        self.assertIn('MS1010', blob)
+        self.assertIn('ID inválido', blob)
+        self.assertIn('MS1007', blob)
+        self.assertIn('CNPJ deve ter 8 dígitos', blob)
+        self.assertNotEqual((stored[0].get('error') or '').strip(), 'ERRO')
+        parsed = parse_retorno(
+            _retorno_ocorrencias(
+                stored[0]['event_id'], '2.202612.1', CNPJ_NUM[:8], ocorrencias),
+            validate=True,
+        )
+        self.assertIn('MS1010', parsed['eventos'][0]['error'])
+        logs = '\n'.join(self.logs)
+        self.assertNotIn('<Reinf', logs)
+        self.assertNotIn('evtFechaEvPer', logs)
+        self.assertNotIn('regOcorrs', logs)
 
     def test_xsd_accepts_alphanumeric_cnpj_after_signature(self):
         _data, key, cert = load_a1(self.pfx, PASSWORD)

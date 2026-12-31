@@ -26,6 +26,8 @@ Produção só é aceita com `allow_production=True` explícito. mTLS usa o A1 j
 - R-2099 sem movimento: todos os indicadores de `infoFech` = `N`
 - CNPJ alfanumérico: pontuação é removida; letras permanecem
 - `nrInsc` de pessoa jurídica no evento e no lote usa a raiz de 8 caracteres
+- O `Id` do evento (36 posições) usa a mesma inscrição de `ideContri/nrInsc`: CNPJ com raiz de 8 completada com zeros à direita até 14; CPF com 11 dígitos completados à direita. O XSD só confere o formato `ID[0-9]{1}[0-9A-Z]{14}[0-9]{19}`; a Receita rejeita Id com CNPJ completo (MS1010)
+- Rejeição de evento persiste código e descrição de cada ocorrência (`codResp`/`dscResp` ou `codigo`/`descricao`) no campo `error`; o XML fiscal não vai para o banco nem para o log
 - Assinatura XMLDSig enveloped, RSA-SHA256, digest SHA-256, C14N 1.0, certificado EndCertOnly
 - A assinatura é verificada imediatamente depois de assinar
 - O XSD oficial exige `ds:Signature`; a validação ocorre no XML já assinado
