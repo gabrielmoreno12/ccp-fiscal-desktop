@@ -33,15 +33,20 @@ def parse_retorno(xml_bytes, validate=True):
         event_status = 'processing'
         if inner is not None and len(inner):
             payload = inner[0]
-            receipt = _find_local(payload, 'nrRecibo')
+            # R-9001/evtTotal e R-9011: o recibo oficial é infoRecEv/nrRecArqBase.
+            # O XSD do evento admite cdRetorno 0|1|2. Homologação e o fluxo de
+            # sucesso usam 0 = sucesso e 1 = erro. Não há fallback para nrRecibo.
+            receipt = _find_local(payload, 'nrRecArqBase')
             cd_evt = _find_local(payload, 'cdRetorno') or _find_local(payload, 'cdResposta')
             desc_evt = _find_local(payload, 'descRetorno') or _find_local(payload, 'descResposta')
             ocorrencias = _format_ocorrencias(_ocorrencias(payload))
-            if receipt:
+            if cd_evt == '0':
                 event_status = 'accepted'
-            elif cd_evt and cd_evt not in ('0', '1', '2'):
+            elif receipt and cd_evt not in ('1', '2'):
+                event_status = 'accepted'
+            elif cd_evt == '1' or (cd_evt and cd_evt not in ('0', '1', '2')):
                 event_status = 'rejected'
-                error = ocorrencias or desc_evt or ('ocorrencia ' + cd_evt)
+                error = ocorrencias or desc_evt or ('ocorrencia ' + (cd_evt or ''))
             elif cd in (3, 7, 8, 9):
                 event_status = 'rejected'
                 error = ocorrencias or desc_evt or desc

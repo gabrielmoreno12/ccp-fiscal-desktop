@@ -30,6 +30,7 @@ Produção só é aceita com `allow_production=True` explícito. mTLS usa o A1 j
 - CNPJ alfanumérico: pontuação é removida; letras permanecem
 - `nrInsc` de pessoa jurídica no evento e no lote usa a raiz de 8 caracteres
 - O `Id` do evento (36 posições) usa a mesma inscrição de `ideContri/nrInsc`: CNPJ com raiz de 8 completada com zeros à direita até 14; CPF com 11 dígitos completados à direita. O XSD só confere o formato `ID[0-9]{1}[0-9A-Z]{14}[0-9]{19}`; a Receita rejeita Id com CNPJ completo (MS1010)
+- Retorno do lote: `status/cdResposta` (manual v2.8: 1 em processamento, 2 processado com sucesso, 3 processado com ocorrências). No evento, o retorno R-9001/`evtTotal` (e R-9011 no fechamento) traz `ideRecRetorno/ideStatus/cdRetorno` (`0` sucesso, `1` erro; o XSD também admite `2`) e o recibo em `infoRecEv/nrRecArqBase`. O parser lê só `nrRecArqBase`, sem fallback para `nrRecibo`
 - Rejeição de evento persiste código e descrição de cada ocorrência (`codResp`/`dscResp` ou `codigo`/`descricao`) no campo `error`. Cada descrição é limitada a 500 caracteres e perde `<` e `>` antes de gravar. MS1009 permanece rejeição, com a descrição preservada. O XML fiscal não vai para o banco nem para o log
 - Assinatura XMLDSig enveloped, RSA-SHA256, digest SHA-256, C14N 1.0, certificado EndCertOnly
 - A assinatura é verificada imediatamente depois de assinar

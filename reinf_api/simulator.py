@@ -33,19 +33,34 @@ def _retorno(cd, desc, protocolo='', eventos=None, tp_insc='1', nr_insc='0000000
 
 def _recibo(event_id, recibo):
     return (
-        '<Reinf><retornoEvento><ideStatus><cdRetorno>0</cdRetorno>'
-        '<descRetorno>Sucesso</descRetorno></ideStatus>'
-        f'<infoRecEv><nrRecibo>{recibo}</nrRecibo><idEv>{event_id}</idEv></infoRecEv>'
-        '</retornoEvento></Reinf>'
+        '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/evtTotal/v2_01_02">'
+        '<evtTotal>'
+        '<ideRecRetorno><ideStatus><cdRetorno>0</cdRetorno>'
+        '<descRetorno>SUCESSO</descRetorno></ideStatus></ideRecRetorno>'
+        '<infoRecEv>'
+        f'<nrRecArqBase>{recibo}</nrRecArqBase>'
+        '<dhRecepcao>2026-12-31T00:00:00</dhRecepcao>'
+        '<dhProcess>2026-12-31T00:00:01</dhProcess>'
+        '<tpEv>R-1000</tpEv>'
+        f'<idEv>{event_id}</idEv>'
+        '<hash>abc123sintetico</hash>'
+        '</infoRecEv></evtTotal></Reinf>'
     )
 
 
 def _rejeicao(event_id, motivo):
     return (
-        '<Reinf><retornoEvento><ideStatus><cdRetorno>1</cdRetorno>'
-        f'<descRetorno>{motivo}</descRetorno></ideStatus>'
-        f'<infoRecEv><idEv>{event_id}</idEv></infoRecEv>'
-        '</retornoEvento></Reinf>'
+        '<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/evtTotal/v2_01_02">'
+        '<evtTotal>'
+        '<ideRecRetorno><ideStatus><cdRetorno>1</cdRetorno>'
+        f'<descRetorno>{motivo}</descRetorno></ideStatus></ideRecRetorno>'
+        '<infoRecEv>'
+        '<dhRecepcao>2026-12-31T00:00:00</dhRecepcao>'
+        '<dhProcess>2026-12-31T00:00:01</dhProcess>'
+        '<tpEv>R-1000</tpEv>'
+        f'<idEv>{event_id}</idEv>'
+        '<hash>abc123sintetico</hash>'
+        '</infoRecEv></evtTotal></Reinf>'
     )
 
 

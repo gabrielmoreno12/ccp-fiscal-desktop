@@ -16,8 +16,10 @@ Arquivos versionados neste diretório para validação local. Nenhum XSD foi ree
 | `R-2099-evtFechamento-v2_01_02.xsd` | `af9c331eeecf2ed33c582233e89cfc7903c4335dc7761b9a3fcc033415c1843f` |
 | `R-4010-evt4010PagtoBeneficiarioPF-v2_01_02.xsd` | `1117909497a6bcd93b0ce633aa51d793f075944bc1f85fcacafc9b28262fd357` |
 | `R-4020-evt4020PagtoBeneficiarioPJ-v2_01_02.xsd` | `39da69e212d97dcb8f75e6c9fc8b41924eb461c4b2fcac18b14088d9f269793f` |
+| `R-9001-evtTotal-v2_01_02.xsd` | `e09bb0e88f787cb07de2db8ed77b438f2abca678bbd3c2b1d180656eaafe3f21` |
+| `R-9011-evtTotalContrib-v2_01_02.xsd` | `e9e008cecead4d796bc5f04a9a02cae1f69f65c7428535fe1bc155678cfbd2d2` |
 
-O XSD do R-1000 veio do mesmo pacote oficial de 23/09/2026. Os XSDs de R-4010 e R-4020 ficam versionados para a entrega seguinte. Esta versão do Desktop não monta nem transmite esses eventos. Alteração e exclusão do R-1000 também ficam para depois.
+O XSD do R-1000 veio do mesmo pacote oficial de 23/09/2026. Os XSDs de retorno R-9001 (`evtTotal`) e R-9011 (`evtTotalContrib`) também vêm desse pacote: o recibo do evento processado está em `infoRecEv/nrRecArqBase`, e `ideStatus/cdRetorno` admite `0|1|2`. Os XSDs de R-4010 e R-4020 ficam versionados para a entrega seguinte. Esta versão do Desktop não monta nem transmite esses eventos. Alteração e exclusão do R-1000 também ficam para depois.
 
 ## Lote assíncrono (comunicação v1_00_00, CNPJ alfanumérico)
 

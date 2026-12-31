@@ -51,6 +51,42 @@ MS1009_DESC = (
     'Não existem Informações do Contribuinte vigentes na data do evento. Verifique o evento R-1000'
 )
 NS_RECIBO = 'http://www.reinf.esocial.gov.br/schemas/retornoRecibosChaveEvento/v1_05_01'
+# Fixture sintética no formato oficial R-9001/evtTotal. Sem dados pessoais.
+FIXTURE_RETORNO_R1000 = '''<?xml version="1.0" encoding="UTF-8"?>
+<Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/retornoLoteEventosAssincrono/v1_00_00">
+  <retornoLoteEventosAssincrono>
+    <ideContribuinte><tpInsc>1</tpInsc><nrInsc>00000000</nrInsc></ideContribuinte>
+    <status><cdResposta>2</cdResposta><descResposta>Lote processado</descResposta></status>
+    <dadosRecepcaoLote>
+      <dhRecepcao>2026-12-31T00:00:00</dhRecepcao>
+      <versaoAplicativoRecepcao>sim</versaoAplicativoRecepcao>
+      <protocoloEnvio>2.202612.0000000000000000001</protocoloEnvio>
+    </dadosRecepcaoLote>
+    <retornoEventos>
+      <evento Id="ID1000000000000002026123100000000001">
+        <retornoEvento>
+          <Reinf xmlns="http://www.reinf.esocial.gov.br/schemas/evtTotal/v2_01_02">
+            <evtTotal id="ID1000000000000002026123100000000001">
+              <ideRecRetorno>
+                <ideStatus><cdRetorno>0</cdRetorno><descRetorno>SUCESSO</descRetorno></ideStatus>
+              </ideRecRetorno>
+              <infoRecEv>
+                <nrRecArqBase>10000-03-1000-2612-10000</nrRecArqBase>
+                <nrProtEntr>2.202612.0000000000000000001</nrProtEntr>
+                <dhRecepcao>2026-12-31T00:00:00</dhRecepcao>
+                <dhProcess>2026-12-31T00:00:01</dhProcess>
+                <tpEv>R-1000</tpEv>
+                <idEv>ID1000000000000002026123100000000001</idEv>
+                <hash>abc123sintetico</hash>
+              </infoRecEv>
+            </evtTotal>
+          </Reinf>
+        </retornoEvento>
+      </evento>
+    </retornoEventos>
+  </retornoLoteEventosAssincrono>
+</Reinf>
+'''
 
 
 def contribuinte_sintetico(**extra):
@@ -465,7 +501,7 @@ class ReinfApiTests(unittest.TestCase):
                 eventos = [{'id': 'ID-B', 'xml': (
                     '<Reinf><retornoEvento><ideStatus><cdRetorno>0</cdRetorno>'
                     '<descRetorno>Sucesso</descRetorno></ideStatus>'
-                    '<infoRecEv><nrRecibo>1.2.RECIBO</nrRecibo><idEv>ID-B</idEv></infoRecEv>'
+                    '<infoRecEv><nrRecArqBase>10000-03-2099-2612-10000</nrRecArqBase><idEv>ID-B</idEv></infoRecEv>'
                     '</retornoEvento></Reinf>')}]
                 return HttpResult(200, _retorno(2, 'Lote processado', protocolo, eventos, nr_insc=CNPJ_NUM[:8]), {})
 
@@ -884,6 +920,81 @@ class ReinfApiTests(unittest.TestCase):
             send_r2099_sem_movimento(self.cfg(sim2), log=self.log, base=self.base)
         self.assertEqual(sim2.posts, 0)
         self.assertIsNone(store.r1000_vigente(CNPJ_NUM[:8], COMP, self.base))
+
+    def fixture_retorno_oficial(self):
+        return FIXTURE_RETORNO_R1000.encode('utf-8')
+
+    def test_retorno_oficial_r9001_le_nrrecarqbase_e_cdretorno_zero(self):
+        parsed = parse_retorno(self.fixture_retorno_oficial(), validate=True)
+        self.assertEqual(parsed['cd'], 2)
+        self.assertEqual(parsed['protocolo'], '2.202612.0000000000000000001')
+        self.assertEqual(len(parsed['eventos']), 1)
+        self.assertEqual(parsed['eventos'][0]['status'], 'accepted')
+        self.assertEqual(parsed['eventos'][0]['receipt'], '10000-03-1000-2612-10000')
+        self.assertNotIn('nrRecibo', self.fixture_retorno_oficial().decode('utf-8'))
+
+    def test_r1000_envio_com_retorno_oficial_grava_recibo_e_vigencia(self):
+        from reinf_api.engine import send_r1000_inclusao
+
+        class Oficial(LocalSimulator):
+            def get_lote(inner, protocolo):
+                inner.gets += 1
+                stored = inner.lotes.get(protocolo)
+                event_id = stored['ids'][0]
+                body = self.fixture_retorno_oficial().decode('utf-8')
+                body = body.replace('ID1000000000000002026123100000000001', event_id)
+                body = body.replace('2.202612.0000000000000000001', protocolo)
+                return HttpResult(200, body.encode('utf-8'), {})
+
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+        sim = Oficial('success', nr_insc=CNPJ_NUM[:8])
+        result = send_r1000_inclusao(
+            self.cfg_r1000(sim, contribuinte=contribuinte_sintetico(fimValid='2026-06')),
+            log=self.log, base=self.base)
+        self.assertEqual(result['status'], 'accepted')
+        self.assertEqual(sim.posts, 1)
+        row = store.latest_attempt(CNPJ_NUM[:8], INI_VALID, self.base)
+        self.assertEqual(row['status'], 'accepted')
+        self.assertEqual(row['receipt'], '10000-03-1000-2612-10000')
+        periodos = store.r1000_periodos(CNPJ_NUM[:8], self.base)
+        self.assertEqual(len(periodos), 1)
+        self.assertEqual(periodos[0]['receipt'], '10000-03-1000-2612-10000')
+        self.assertEqual(periodos[0]['ini_valid'], INI_VALID)
+        self.assertEqual(periodos[0]['fim_valid'], '2026-06')
+        self.assertEqual(periodos[0]['status'], 'accepted')
+
+    def test_recuperacao_processing_consulta_oficial_promove_sem_novo_post(self):
+        protocolo = '2.202612.0000000000000000001'
+        event_id = 'ID1000000000000002026123100000000001'
+        attempt, *_ = store.insert_attempt(
+            CNPJ_NUM[:8], INI_VALID, event_id, 'R-1000', b'lote-r1000', 'restrita',
+            status='prepared', base=self.base, ini_valid=INI_VALID, fim_valid='2026-06')
+        store.mark_posting(attempt, self.base)
+        store.update_attempt(attempt, status='processing', protocol=protocolo, base=self.base)
+        with store.connect(self.base) as db:
+            db.execute('DELETE FROM r1000_periodos')
+            db.commit()
+
+        class ConsultaOficial(LocalSimulator):
+            def get_lote(inner, asked):
+                inner.gets += 1
+                self.assertEqual(asked, protocolo)
+                return HttpResult(200, self.fixture_retorno_oficial(), {})
+
+        sim = ConsultaOficial('success', nr_insc=CNPJ_NUM[:8])
+        recovered = recover_pending(self.cfg(sim), log=self.log, base=self.base)
+        self.assertEqual(sim.posts, 0)
+        self.assertGreaterEqual(sim.gets, 1)
+        row = store.latest_attempt(CNPJ_NUM[:8], INI_VALID, self.base)
+        self.assertEqual(row['status'], 'accepted')
+        self.assertEqual(row['receipt'], '10000-03-1000-2612-10000')
+        periodos = store.r1000_periodos(CNPJ_NUM[:8], self.base)
+        self.assertEqual(len(periodos), 1)
+        self.assertEqual(periodos[0]['fim_valid'], '2026-06')
+        self.assertEqual(periodos[0]['receipt'], '10000-03-1000-2612-10000')
+        self.assertTrue(recovered)
 
     def test_consult_404_cd9_preserves_description_without_changing_status(self):
         attempt, *_ = store.insert_attempt(
