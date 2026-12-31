@@ -9,7 +9,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 | Desktop (código) | v0.99-beta.14 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
-| Desktop (última release com assets) | v0.99-beta.13 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.025.228 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
+| Desktop (última release com assets) | v0.99-beta.14 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (81.258.616 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
 | Bridge | 0.15.0 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
@@ -17,7 +17,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 O histórico PGDAS-D separa o clique local, a confirmação e a conclusão. Inclui limpeza compartilhada e exportação pelo Desktop. O sino é configurável no Desktop. O Bridge preserva valores válidos da folha e permite pular antes da reserva. A conferência automática da superpasta lê o lote executado ou o trecho retomado. A conferência manual usa as empresas com dados fiscais válidos da competência carregada. Ambas usam o padrão de nomes do arquivo oficial e verificam o conteúdo, sem importar nem enviar. Sem movimento confirmado dispensa a guia.
 
-Validação offline com dados sintéticos. Pendentes de homologação no e-CAC a navegação pelo início, a incidência de CAPTCHA e o fluxo completo de produção. A beta.14 aguarda publicação do instalador. A PR #23 passou no build Windows e no teste de instalação e reinício.
+Validação offline com dados sintéticos. Pendentes de homologação no e-CAC a navegação pelo início, a incidência de CAPTCHA e o fluxo completo de produção. A beta.14 foi publicada com os dois assets verificados. A PR #23 e o workflow de publicação passaram nos testes Windows, incluindo instalação e reinício.
 
 ### Receita manual de comércio
 
@@ -25,9 +25,9 @@ Em Cadastro de Empresas, habilitar o faturamento manual do Domínio por CNPJ ant
 
 Somente revenda interna comum do Anexo I, com receita e DAS positivos. Consulta SAT-SC incompleta, venda ou pendência impedem a exceção. A presença de NFS-e normal ou pendência nos resultados carregados bloqueia a aprovação. O Bridge exige o perfil correto, revenda comum, receita, ICMS, ISS zerado no resumo e DAS compatíveis. O envio personalizado requer recibo e guia. A identificação da atividade comercial no e-CAC aguarda homologação real.
 
-## Último commit aprovado (fonte da beta.13)
+## Último commit aprovado (fonte da beta.14)
 
-`01b34af5d4c70a87eab24a8ecd59cae4af8c599a`  
+`f367efcb32dc972020396ee3f1b093bc21854c84`  
 (branch `develop/bridge-estabilidade-012`)
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
