@@ -4,9 +4,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 import credentials
@@ -118,7 +118,7 @@ def build(window):
     hint = QLabel(
         'Fecha a competência sem movimento (R-2099) de todas as empresas cadastradas, '
         'com o certificado do procurador do perfil selecionado. O ideContri de cada evento '
-        'é o da empresa cliente. Produção permanece bloqueada.')
+        'é o da empresa cliente. Produção permanece bloqueada até liberação explícita nesta sessão.')
     hint.setWordWrap(True)
     layout.addWidget(hint)
 
@@ -165,8 +165,9 @@ def build(window):
     window.reinf_cancel.setEnabled(False)
     window.reinf_mark = QPushButton('Marcar R-1000 já vigente na Receita')
     window.reinf_refresh = QPushButton('Atualizar lista')
+    window.reinf_unlock_prod = QPushButton('Habilitar Produção')
     for widget in (window.reinf_go, window.reinf_resume, window.reinf_resume_pdf, window.reinf_cancel,
-                   window.reinf_mark, window.reinf_refresh):
+                   window.reinf_mark, window.reinf_refresh, window.reinf_unlock_prod):
         buttons.addWidget(widget)
     buttons.addStretch()
     layout.addLayout(buttons)
@@ -183,6 +184,7 @@ def build(window):
     window.reinf_control = None
     window.reinf_busy = False
     window.reinf_rows = []
+    window.reinf_allow_production = False
 
     window.reinf_go.clicked.connect(lambda: start_batch(window, False))
     window.reinf_resume.clicked.connect(lambda: start_batch(window, True))
@@ -190,6 +192,7 @@ def build(window):
     window.reinf_cancel.clicked.connect(lambda: cancel_batch(window))
     window.reinf_mark.clicked.connect(lambda: mark_r1000(window))
     window.reinf_refresh.clicked.connect(lambda: refresh_table(window))
+    window.reinf_unlock_prod.clicked.connect(lambda: unlock_production(window))
     window.reinf_month.currentIndexChanged.connect(lambda *_: refresh_table(window))
     window.reinf_year.valueChanged.connect(lambda *_: refresh_table(window))
     window.reinf_search.textChanged.connect(lambda *_: apply_filter(window))
@@ -201,15 +204,95 @@ def competencia_atual(window):
     return competencia_ok(f'{window.reinf_year.value():04d}-{window.reinf_month.currentText()}')
 
 
+def mask_cnpj(cnpj):
+    digits = ''.join(ch for ch in str(cnpj or '') if ch.isdigit())
+    if len(digits) != 14:
+        return '**.***.***/****-**'
+    return digits[:2] + '.***.***/****-' + digits[-2:]
+
+
+def current_env(window):
+    if getattr(window, 'reinf_allow_production', False):
+        return 'producao'
+    return 'restrita'
+
+
 def refresh_banner(window):
-    env, tp_amb = resolve_environment({'reinf_env': 'restrita'})
-    text = (
-        f'Ambiente: Produção Restrita (tpAmb={tp_amb}). '
-        'Produção bloqueada por padrão; só allow_production is True libera. '
-        'A Produção Restrita não aceita certificado de procurador (manual v2.8, item 8.1).'
-    )
+    env_name = current_env(window)
+    env, tp_amb = resolve_environment({
+        'reinf_env': env_name,
+        'allow_production': True if env_name == 'producao' else False,
+    })
+    if env == 'producao':
+        text = (
+            f'Ambiente: PRODUÇÃO (tpAmb={tp_amb}). '
+            'Liberação válida só nesta sessão e neste lote. '
+            'Somente as empresas marcadas serão enviadas.'
+        )
+        window.reinf_env_banner.setStyleSheet(
+            'background:#7a1f1f;color:#fff;padding:8px;font-weight:700;')
+    else:
+        text = (
+            f'Ambiente: Produção Restrita (tpAmb={tp_amb}). '
+            'Produção bloqueada por padrão; só allow_production is True libera. '
+            'A Produção Restrita não aceita certificado de procurador (manual v2.8, item 8.1).'
+        )
+        window.reinf_env_banner.setStyleSheet(
+            'background:#1f3a5f;color:#fff;padding:8px;font-weight:600;')
     if window.reinf_env_banner.text() != text:
         window.reinf_env_banner.setText(text)
+
+
+def confirm_production(window, competencia, selected_rows):
+    dialog = QDialog(window)
+    dialog.setWindowTitle('Confirmar PRODUÇÃO')
+    layout = QVBoxLayout(dialog)
+    title = QLabel('PRODUÇÃO')
+    title.setStyleSheet('background:#7a1f1f;color:#fff;padding:10px;font-size:20px;font-weight:800;')
+    layout.addWidget(title)
+    layout.addWidget(QLabel('Competência: ' + competencia))
+    layout.addWidget(QLabel('Empresas selecionadas: ' + str(len(selected_rows))))
+    listing = QLabel('\n'.join(
+        (row.get('code') or '') + '  ' + mask_cnpj(row.get('cnpj'))
+        for row in selected_rows
+    ) or '(nenhuma)')
+    listing.setWordWrap(True)
+    layout.addWidget(listing)
+    layout.addWidget(QLabel('Digite PRODUCAO para confirmar o envio em PRODUÇÃO.'))
+    typed = QLineEdit()
+    typed.setObjectName('reinfProdConfirm')
+    layout.addWidget(typed)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+    typed.textChanged.connect(
+        lambda text: buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(text.strip() == 'PRODUCAO'))
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return dialog.exec() == QDialog.DialogCode.Accepted and typed.text().strip() == 'PRODUCAO'
+
+
+def unlock_production(window):
+    if window.reinf_busy or window.busy or window.update_busy:
+        return
+    competencia = competencia_atual(window)
+    selected = set(selected_cnpjs(window))
+    rows = [item for item in window.reinf_rows if item['cnpj'] in selected]
+    if not rows:
+        QMessageBox.warning(window, 'EFD-Reinf', 'Selecione ao menos uma empresa antes de habilitar Produção.')
+        return
+    if not confirm_production(window, competencia, rows):
+        window.reinf_allow_production = False
+        refresh_banner(window)
+        return
+    window.reinf_allow_production = True
+    refresh_banner(window)
+    window.reinf_status.setText('Produção liberada só nesta sessão. O próximo lote usa PRODUÇÃO.')
+
+
+def lock_production(window):
+    window.reinf_allow_production = False
+    refresh_banner(window)
 
 
 def _header(cnpj):
@@ -220,7 +303,10 @@ def _header(cnpj):
 def refresh_table(window):
     if window.reinf_busy:
         return
-    env, _tp = resolve_environment({'reinf_env': 'restrita'})
+    env, _tp = resolve_environment({
+        'reinf_env': current_env(window),
+        'allow_production': bool(getattr(window, 'reinf_allow_production', False)),
+    })
     competencia = competencia_atual(window)
     companies = registered_companies(window.registry_path)
     window.reinf_rows = companies
@@ -292,19 +378,25 @@ def start_batch(window, resume):
     if window.reinf_busy or window.busy or window.update_busy:
         return
     try:
-        resolve_environment({'reinf_env': 'restrita'})
+        env_name = current_env(window)
+        allow = bool(getattr(window, 'reinf_allow_production', False))
+        resolve_environment({'reinf_env': env_name, 'allow_production': allow})
         competencia = competencia_atual(window)
         companies = registered_companies(window.registry_path)
         if not companies:
             raise ValueError('Cadastre empresas com CNPJ antes do lote.')
         selected = selected_cnpjs(window)
         if resume:
-            env, _tp = resolve_environment({'reinf_env': 'restrita'})
+            env, _tp = resolve_environment({'reinf_env': env_name, 'allow_production': allow})
             pending = pending_companies(companies, competencia, env, window.base)
             pending_cnpjs = {item['cnpj'] for item in pending}
             selected = [cnpj for cnpj in selected if cnpj in pending_cnpjs]
         if not selected:
             raise ValueError('Nenhuma empresa selecionada para envio.')
+        if env_name == 'producao':
+            rows = [item for item in companies if item['cnpj'] in set(selected)]
+            if not confirm_production(window, competencia, rows):
+                return
         profile = window.reinf_profile.currentText()
         cert = (window.profiles.get(profile) or {}).get('cert') or ''
         password = _password_for(window, profile)
@@ -320,13 +412,15 @@ def start_batch(window, resume):
     window.reinf_cancel.setEnabled(True)
     window.reinf_progress.setRange(0, max(len(selected), 1))
     window.reinf_progress.setValue(0)
-    window.reinf_status.setText('Processando lote na Produção Restrita…')
+    env_label = 'PRODUÇÃO' if current_env(window) == 'producao' else 'Produção Restrita'
+    window.reinf_status.setText('Processando lote na ' + env_label + '…')
     cfg = {
         'cert': cert,
         'password': password,
         'profile': profile,
         'competencia': competencia,
-        'reinf_env': 'restrita',
+        'reinf_env': current_env(window),
+        'allow_production': bool(getattr(window, 'reinf_allow_production', False)),
         'control': window.reinf_control,
         'settings': {},
         'log': window.record,
@@ -372,8 +466,15 @@ def on_done(window, result):
     window.reinf_busy = False
     window.reinf_go.setEnabled(True)
     window.reinf_resume.setEnabled(True)
+    window.reinf_resume_pdf.setEnabled(True)
     window.reinf_cancel.setEnabled(False)
-    window.reinf_status.setText('Lote encerrado. Confira recibos e pendências por empresa.')
+    lock_production(window)
+    notice = ''
+    cfg = getattr(window.reinf_worker, 'cfg', None) or {}
+    if cfg.get('bridge_update_required'):
+        notice = 'Atualize a Bridge para 0.13.0 para baixar os PDFs'
+        QMessageBox.warning(window, 'EFD-Reinf', notice)
+    window.reinf_status.setText(notice or 'Lote encerrado. Confira recibos e pendências por empresa.')
     refresh_table(window)
     window.reinf_worker = None
 
@@ -382,7 +483,9 @@ def on_fail(window, message):
     window.reinf_busy = False
     window.reinf_go.setEnabled(True)
     window.reinf_resume.setEnabled(True)
+    window.reinf_resume_pdf.setEnabled(True)
     window.reinf_cancel.setEnabled(False)
+    lock_production(window)
     window.reinf_status.setText('Lote interrompido: ' + message)
     refresh_table(window)
     window.reinf_worker = None
@@ -397,7 +500,8 @@ def resume_pdfs(window):
         selected = selected_cnpjs(window)
         cfg = {
             'competencia': competencia,
-            'reinf_env': 'restrita',
+            'reinf_env': current_env(window),
+            'allow_production': bool(getattr(window, 'reinf_allow_production', False)),
             'out': window.fields['out'].text() if window.fields.get('out') else '',
             'folders': registry.folder_map(registry.load(window.registry_path)),
             'reinf_pdf_bridge': True,

@@ -21,7 +21,7 @@ Nenhuma chamada real à Receita faz parte desta entrega. Os testes usam um simul
 
 A consulta de recibo do R-1000 está no item 6.1 do manual v2.8. O retorno segue `retornoRecibosChaveEvento-v1_05_01.xsd` e informa os períodos `iniValid`/`fimValid`. Essa consulta **não** devolve o número do recibo; o recibo vem da consulta do lote.
 
-Produção só é aceita com `allow_production=True` explícito. mTLS usa o A1 já carregado por `certificate.checked_pfx` e `requests-pkcs12`, no mesmo padrão de `core.py`. A senha vem do cofre (`credentials.py` / keyring). O lote tem no máximo 50 eventos.
+Produção só é aceita com `allow_production=True` explícito. Na aba EFD-Reinf a liberação é só por ação do usuário, com confirmação digitada `PRODUCAO`, e não persiste ao reabrir o app nem após o lote. mTLS usa o A1 já carregado por `certificate.checked_pfx` e `requests-pkcs12`, no mesmo padrão de `core.py`. A senha vem do cofre (`credentials.py` / keyring). O lote tem no máximo 50 eventos.
 
 ## XML, XSD e assinatura
 
@@ -119,9 +119,9 @@ Procuração: o certificado do procurador habilitado no e-CAC (EFD-REINF-Geral) 
 
 R-1000: o lote consulta `GET /consulta/reciboevento/R1000/{tpInsc}/{nrInsc}` por empresa. Só HTTP 200 + `cdRetorno=1` confirma vigência; o cache local grava `synced_at` em America/Sao_Paulo. O cache de consulta vale **30 minutos** (TTL curto): cada lote reconsulta se o cache passou desse prazo. A marcação manual **R-1000 já vigente na Receita** continua válida sem TTL. Sem confirmação, a empresa fica **Pendente R-1000** e o lote segue. O lote **não** envia R-1000.
 
-Fase 1 envia o R-2099 de todas as empresas selecionadas. Fase 2 só começa depois disso. A Bridge percorre e-CAC → EFD-Reinf → Fechamento R-2099 → período → Totalizador → Relatório de fechamento (PDF), confere o recibo com igualdade exata a `nrRecArqBase` e grava o PDF oficial com o nome configurável padrão `RELATORIO REINF {nome} {mm-aa}.pdf`. Recibo divergente = `pdf_erro` sem salvar. Relatório ausente = `pdf_erro` com motivo `relatório indisponível`. Timeout padrão da fase 2: **150 s** por empresa (configurável em `FileBridge(timeout=...)`). Falha de PDF não reverte `accepted` nem reenvia o evento. Bridge 0.12.0 / protocolo 12 permanecem; Bridge antiga deixa `pdf_pendente`.
+Fase 1 envia o R-2099 de todas as empresas selecionadas. Fase 2 só começa depois disso. A Bridge percorre e-CAC → EFD-Reinf → Fechamento R-2099 → período → Totalizador → Relatório de fechamento (PDF), confere o recibo com igualdade exata a `nrRecArqBase` e grava o PDF oficial com o nome configurável padrão `RELATORIO REINF {nome} {mm-aa}.pdf`. Recibo divergente = `pdf_erro` sem salvar. Relatório ausente = `pdf_erro` com motivo `relatório indisponível`. Timeout padrão da fase 2: **150 s** por empresa (configurável em `FileBridge(timeout=...)`). Falha de PDF não reverte `accepted` nem reenvia o evento. Bridge **0.13.0** / protocolo **12**. Bridge anterior ou sem capability deixa `pdf_pendente` e a UI pede atualização; isso não vira `pdf_erro`.
 
-RISK-011: a trava por competência é renovada a cada empresa (heartbeat com o token do lote). Imediatamente antes de cada POST o motor reconferе, na mesma transação, se a trava ainda é deste lote e se já existe `accepted`/`uncertain`/`processing`. Se a trava se perdeu, o lote aborta limpo e as empresas restantes ficam pendentes.
+RISK-011: a trava por competência é renovada a cada empresa (heartbeat com o token do lote). A reconferência pré-POST ocorre em `BEGIN IMMEDIATE`: recusa `accepted`/`uncertain`/`processing`, reserva o item com o token do lote e só então o POST confere de novo se o token ainda é o dono do item e da trava. Se a trava se perdeu, o lote aborta e só rebaixa itens do próprio token que não estejam `accepted`/`uncertain`. Cache R-1000 com data futura além de 2 minutos é tratado como expirado.
 
 `r2099_send_mode`: `api` (padrão) ou `web` (reservado). O modo `web` devolve `não implementado` e é o plano B se o PDF oficial não aparecer para R-2099 enviado por API.
 

@@ -89,6 +89,16 @@ chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cleanup-archived')serializeTr
 let polling=false;
 const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'];
 try{importScripts('reinf_pdf.js');}catch{}
+async function runReinfPdfCapability(){
+  const polled=await native({action:'reinf-pdf-capability-poll'});
+  const req=polled&&polled.request;
+  if(!req||!req.id||req.done)return false;
+  await native({action:'reinf-pdf-capability-result',result:{
+    id:req.id,ok:true,protocol:12,reinfPdf:true,
+    version:chrome.runtime.getManifest().version
+  }});
+  return true;
+}
 async function runReinfPdf(){
   const polled=await native({action:'reinf-pdf-poll'});
   const job=polled&&polled.job;
@@ -169,6 +179,7 @@ async function pollControl(){
     const {enabled=true}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
     if(await runJob())return;
+    if(await runReinfPdfCapability())return;
     if(await runReinfPdf())return;
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
     if(!commands.includes(p?.command)||!/^[a-f0-9]{32}$/.test(p.id))return;

@@ -3,9 +3,10 @@
 - FEAT-007: tela EFD-Reinf para lote de R-2099 sem movimento de todas as empresas cadastradas, com um certificado de procurador do perfil, `ideContri` da empresa cliente, progresso, recibo, erro por empresa e retomada de pendentes.
 - R-1000 no lote: consulta oficial por empresa com cache `synced_at`; sem vigência confirmada a empresa fica Pendente R-1000, sem POST e sem envio automático de R-1000. Marcação explícita disponível.
 - Fase 2: depois do envio de todas as empresas, a Bridge busca o PDF oficial no Totalizador do R-2099, confere o recibo e grava o arquivo com nome configurável. `pdf_ok` só com arquivo salvo e recibo conferido.
-- RISK-011: heartbeat da trava do lote a cada empresa, reconferência pré-POST de `accepted`/`uncertain`/`processing` e aborto limpo se a trava for perdida. Cache de consulta R-1000 expira em 30 minutos; marcação manual permanece. Fase 2 usa timeout de 150 s, polling e `pdf_erro` com `relatório indisponível`. Retomar PDFs roda em worker. `r2099_send_mode=web` fica reservado e responde `não implementado`.
+- RISK-011: heartbeat da trava do lote a cada empresa, reconferência pré-POST de `accepted`/`uncertain`/`processing` e aborto limpo se a trava for perdida. A reconferência reserva o item em `BEGIN IMMEDIATE` com o token do lote; o POST só ocorre se o token ainda for o dono. Lote zumbi não rebaixa `accepted`. Cache de consulta R-1000 expira em 30 minutos e rejeita timestamp futuro além de 2 minutos; marcação manual permanece. Fase 2 usa timeout de 150 s, polling e `pdf_erro` com `relatório indisponível`. Retomar PDFs roda em worker. `r2099_send_mode=web` fica reservado e responde `não implementado`.
 - Etapas `send`/`pdf`/`dctfweb` por empresa e competência; DCTFWeb não entra nesta entrega.
-- Produção permanece bloqueada por padrão. Protocolo da Bridge 12 e versão 0.12.0 preservados.
+- Produção permanece bloqueada por padrão. A aba EFD-Reinf só libera Produção por ação explícita, com confirmação digitada; a liberação não persiste ao reabrir o app.
+- Bridge 0.13.0: a extensão passa a capturar o PDF oficial da EFD-Reinf. O protocolo permanece 12 porque as ações `reinf-pdf-*` são aditivas e o Desktop antigo as ignora. Bridge anterior a 0.13.0 deixa a fase 2 em `pdf_pendente` e a UI pede a atualização.
 
 # v0.99-beta.9
 

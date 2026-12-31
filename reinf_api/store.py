@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS batch_items (
     pdf_path TEXT,
     pdf_error TEXT,
     pdf_receipt TEXT,
+    claim_token TEXT,
     PRIMARY KEY (competencia, env, company)
 );
 CREATE TABLE IF NOT EXISTS batch_stages (
@@ -116,7 +117,7 @@ CREATE TABLE IF NOT EXISTS batch_stages (
 UNCERTAIN = ('sent', 'posting', 'uncertain', 'processing', 'incomplete')
 FINAL = ('accepted', 'rejected', 'partial', 'already_exists', 'superseded')
 POST_REACHED = ('sent', 'posting', 'uncertain', 'processing', 'incomplete', 'accepted', 'partial', 'already_exists')
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 STAGES = ('send', 'pdf', 'dctfweb')
 BATCH_BUSY = 'Já existe um lote EFD-Reinf nesta competência'
 
@@ -134,6 +135,16 @@ class LeaseLost(StoreError):
 
 
 R1000_CACHE_TTL_SECONDS = 30 * 60
+R1000_CACHE_SKEW_SECONDS = 120
+CLAIMABLE = (
+    'pending', 'failed', 'rejected', 'cancelled', 'Pendente R-1000',
+    'incomplete', 'desmarcada',
+)
+PROTECTED_ABORT = (
+    'accepted', 'already_exists', 'uncertain', 'rejected', 'processing',
+    'posting', 'sent',
+)
+GUARD_HOOK = None
 
 
 def base_dir(base=None):
@@ -160,7 +171,7 @@ def initialize(db):
     if 'fim_valid' not in cols:
         db.execute('ALTER TABLE attempts ADD COLUMN fim_valid TEXT')
     item_cols = {row[1] for row in db.execute('PRAGMA table_info(batch_items)')}
-    for column in ('pdf_status', 'pdf_path', 'pdf_error', 'pdf_receipt'):
+    for column in ('pdf_status', 'pdf_path', 'pdf_error', 'pdf_receipt', 'claim_token'):
         if item_cols and column not in item_cols:
             db.execute('ALTER TABLE batch_items ADD COLUMN %s TEXT' % column)
     db.execute(
@@ -459,7 +470,7 @@ def batch_lease_held(competencia, env, owner, now=None, base=None):
 
 
 def guard_pre_post(company, competencia, env, owner, now=None, base=None):
-    """In one transaction: refuse POST if send is already conclusive/in-flight or lease lost."""
+    """In one BEGIN IMMEDIATE transaction: recheck, then atomically claim the item."""
     import time
     now = time.time() if now is None else now
     with transaction(base) as db:
@@ -481,11 +492,79 @@ def guard_pre_post(company, competencia, env, owner, now=None, base=None):
                 return 'accepted'
             if row['status'] in ('uncertain', 'processing', 'posting', 'sent', 'incomplete', 'prepared'):
                 return row['status']
+        current = db.execute(
+            '''SELECT status, claim_token FROM batch_items
+               WHERE competencia=? AND env=? AND company=?''',
+            (competencia, env, company),
+        ).fetchone()
+        if current is None:
+            db.execute(
+                '''INSERT INTO batch_items(
+                       competencia,env,company,selected,status,synced_at,claim_token)
+                   VALUES (?,?,?,?,?,?,?)''',
+                (competencia, env, company, 1, 'pending', synced_at(), None),
+            )
+        if GUARD_HOOK:
+            GUARD_HOOK()
+        placeholders = ','.join('?' for _ in CLAIMABLE)
+        claimed = db.execute(
+            f'''UPDATE batch_items
+                SET status='processing', claim_token=?, synced_at=?
+                WHERE competencia=? AND env=? AND company=?
+                  AND status IN ({placeholders})
+                  AND (claim_token IS NULL OR claim_token=?)''',
+            (owner, synced_at(), competencia, env, company, *CLAIMABLE, owner),
+        )
+        if claimed.rowcount != 1:
+            current = db.execute(
+                '''SELECT status, claim_token FROM batch_items
+                   WHERE competencia=? AND env=? AND company=?''',
+                (competencia, env, company),
+            ).fetchone()
+            if current and current['status'] in ('accepted', 'already_exists'):
+                return 'accepted'
+            return (current['status'] if current else None) or 'claimed'
         db.execute(
             'UPDATE batch_leases SET expires_at=? WHERE competencia=? AND env=? AND owner=?',
             (now + LEASE_SECONDS, competencia, env, owner),
         )
         return 'ok'
+
+
+def assert_claim_owner(company, competencia, env, owner, now=None, base=None):
+    """Immediately before POST: item token and batch lease must still belong to this lote."""
+    import time
+    now = time.time() if now is None else now
+    with transaction(base) as db:
+        lease = db.execute(
+            'SELECT owner, expires_at FROM batch_leases WHERE competencia=? AND env=?',
+            (competencia, env),
+        ).fetchone()
+        if not lease or lease['owner'] != owner or lease['expires_at'] <= now:
+            raise LeaseLost('A trava do lote EFD-Reinf não pertence mais a este envio')
+        item = db.execute(
+            '''SELECT status, claim_token FROM batch_items
+               WHERE competencia=? AND env=? AND company=?''',
+            (competencia, env, company),
+        ).fetchone()
+        if not item or item['claim_token'] != owner:
+            raise LeaseLost('O item do lote EFD-Reinf não pertence mais a este envio')
+        return True
+
+
+def abort_owned_pending(competencia, env, company, owner, base=None):
+    """Downgrade only this lote's non-terminal claim. Never overwrite accepted."""
+    stamp = synced_at()
+    protected = ','.join('?' for _ in PROTECTED_ABORT)
+    with transaction(base) as db:
+        db.execute(
+            f'''UPDATE batch_items
+                SET status='pending', error=NULL, synced_at=?
+                WHERE competencia=? AND env=? AND company=?
+                  AND claim_token=?
+                  AND status NOT IN ({protected})''',
+            (stamp, competencia, env, company, owner, *PROTECTED_ABORT),
+        )
 
 
 def release_batch_lease(competencia, env, owner, base=None):
@@ -504,15 +583,16 @@ def save_batch_item(competencia, env, company, *, selected, status, receipt=_KEE
     stamp = synced_at()
     with transaction(base) as db:
         current = db.execute(
-            '''SELECT receipt, protocol, error, attempt_id, pdf_status, pdf_path, pdf_error, pdf_receipt
+            '''SELECT receipt, protocol, error, attempt_id, pdf_status, pdf_path, pdf_error, pdf_receipt,
+                      claim_token
                FROM batch_items WHERE competencia=? AND env=? AND company=?''',
             (competencia, env, company),
         ).fetchone()
         db.execute(
             '''INSERT OR REPLACE INTO batch_items(
                    competencia,env,company,selected,status,receipt,protocol,error,attempt_id,synced_at,
-                   pdf_status,pdf_path,pdf_error,pdf_receipt)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                   pdf_status,pdf_path,pdf_error,pdf_receipt,claim_token)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (competencia, env, company, 1 if selected else 0, status,
              (current['receipt'] if current else None) if receipt is _KEEP else receipt,
              (current['protocol'] if current else None) if protocol is _KEEP else protocol,
@@ -522,7 +602,8 @@ def save_batch_item(competencia, env, company, *, selected, status, receipt=_KEE
              current['pdf_status'] if current else None,
              current['pdf_path'] if current else None,
              current['pdf_error'] if current else None,
-             current['pdf_receipt'] if current else None),
+             current['pdf_receipt'] if current else None,
+             current['claim_token'] if current else None),
         )
     save_stage(
         competencia, env, company, 'send', status=status,
@@ -643,7 +724,8 @@ def r1000_consulta_vigente(company, competencia, base=None, now=None, ttl=None):
             continue
         if cached.tzinfo is None:
             cached = cached.replace(tzinfo=sao_paulo_tz())
-        if (current - cached).total_seconds() > ttl:
+        age = (current - cached).total_seconds()
+        if age < -R1000_CACHE_SKEW_SECONDS or age > ttl:
             continue
         return row
     return None

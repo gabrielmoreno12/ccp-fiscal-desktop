@@ -107,6 +107,8 @@ class FakeBridge:
         self.support = support
         self.calls = 0
 
+    version = '0.13.0'
+
     def supports_reinf_pdf(self):
         return self.support
 
@@ -355,7 +357,7 @@ class ReinfLoteTests(unittest.TestCase):
         updated = download_company_pdf(self.companies[0], cfg, COMP, 'restrita', CNPJ_NUM[:8], self.base)
         self.assertEqual(updated['status'], 'accepted')
         self.assertEqual(updated['pdf_status'], 'pdf_pendente')
-        self.assertIn('Bridge antiga', updated['pdf_error'])
+        self.assertIn('Atualize a Bridge para 0.13.0', updated['pdf_error'])
 
     def test_nome_pdf_configuravel(self):
         name = pdf_filename('RELATORIO REINF {nome} {mm-aa}.pdf',

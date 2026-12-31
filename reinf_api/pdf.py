@@ -15,10 +15,7 @@ PDF_DISABLED_MSG = (
     'pdf_pendente: Bridge indisponível para baixar o PDF oficial do Totalizador. '
     'Retome a fase 2 depois. O envio accepted permanece.'
 )
-OLD_BRIDGE_MSG = (
-    'pdf_pendente: Bridge antiga não captura o PDF oficial da EFD-Reinf. '
-    'Atualize a Bridge ou retome depois. O envio accepted permanece.'
-)
+OLD_BRIDGE_MSG = 'Atualize a Bridge para 0.13.0 para baixar os PDFs'
 DEFAULT_NAME = 'RELATORIO REINF {nome} {mm-aa}.pdf'
 NAME_TOKENS = ('{nome}', '{cnpj}', '{mm-aa}', '{aaaa-mm}', '{codigo}')
 PORTAL_RECEIPT = re.compile(r'^\d+-\d+-2099-\d+-\d+$')
@@ -109,10 +106,23 @@ def save_official_pdf(path, payload):
 def bridge_supports_pdf(bridge):
     if bridge is None:
         return False
-    probe = getattr(bridge, 'supports_reinf_pdf', None)
+    probe = getattr(bridge, 'probe_reinf_pdf', None)
     if callable(probe):
-        return bool(probe())
-    return bool(getattr(bridge, 'supports_reinf_pdf', False))
+        from reinf_api.bridge_pdf import capability_ok
+        try:
+            return capability_ok(probe())
+        except Exception:
+            return False
+    support = getattr(bridge, 'supports_reinf_pdf', None)
+    if callable(support):
+        if not support():
+            return False
+        version = getattr(bridge, 'version', None) or getattr(bridge, 'bridge_version', None)
+        if version:
+            from reinf_api.bridge_pdf import BRIDGE_PDF_MIN_VERSION, version_tuple
+            return version_tuple(version) >= version_tuple(BRIDGE_PDF_MIN_VERSION)
+        return True
+    return bool(support)
 
 
 def download_company_pdf(company_row, cfg, competencia, env, header, base=None):

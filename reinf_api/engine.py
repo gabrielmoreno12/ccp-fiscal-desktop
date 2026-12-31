@@ -353,6 +353,12 @@ def send_lote(events, cfg, log=None, base=None):
             now=(cfg.get('clock')() if cfg.get('clock') else None), base=base)
         if decision != 'ok':
             raise ReinfError('Reconferência pré-POST bloqueou reenvio: ' + decision)
+        hook = (cfg or {}).get('before_post')
+        if hook:
+            hook()
+        store.assert_claim_owner(
+            header, competencia, env, batch_owner,
+            now=(cfg.get('clock')() if cfg.get('clock') else None), base=base)
     owner = store.acquire_lease(header, competencia, base=base)
     transport = None
     owned = None

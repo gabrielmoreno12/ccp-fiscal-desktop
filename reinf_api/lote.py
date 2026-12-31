@@ -104,8 +104,13 @@ def process_company(company, cfg, log=None, base=None):
     competencia = competencia_ok(cfg['competencia'])
     header = company_header(company)
     control = _control(cfg)
-    store.save_batch_item(
-        competencia, env, header, selected=True, status='processing', base=base)
+    previous = store.batch_item(competencia, env, header, base)
+    if not previous:
+        store.save_batch_item(
+            competencia, env, header, selected=True, status='pending', base=base)
+    elif previous.get('status') == 'processing' and not store.latest_attempt(header, competencia, base):
+        store.save_batch_item(
+            competencia, env, header, selected=True, status='pending', base=base)
     accepted = store.r2099_accepted(header, competencia, base)
     if accepted:
         store.save_batch_item(
@@ -259,6 +264,7 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
 
     clock = _clock(cfg)
     owner = store.acquire_batch_lease(competencia, env, now=clock(), base=base)
+    original_cfg = cfg
     cfg = dict(cfg, batch_owner=owner, clock=clock)
     results = []
     try:
@@ -269,9 +275,8 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
                 for rest_cnpj, rest_header, rest_meta in headers[index:]:
                     rest_chosen = selected_set is None or rest_header in selected_set
                     if rest_chosen:
-                        store.save_batch_item(
-                            competencia, env, rest_header, selected=True, status='pending',
-                            error=None, base=base)
+                        store.abort_owned_pending(
+                            competencia, env, rest_header, owner, base=base)
                 raise LeaseAbort('Trava do lote perdida; empresas restantes ficam pendentes')
             chosen = selected_set is None or header in selected_set
             previous = store.batch_item(competencia, env, header, base)
@@ -321,15 +326,12 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
             except ProductionBlocked:
                 raise
             except store.LeaseLost:
-                store.save_batch_item(
-                    competencia, env, header, selected=True, status='pending',
-                    error=None, base=base)
+                store.abort_owned_pending(competencia, env, header, owner, base=base)
                 for rest_cnpj, rest_header, rest_meta in headers[index + 1:]:
                     rest_chosen = selected_set is None or rest_header in selected_set
                     if rest_chosen:
-                        store.save_batch_item(
-                            competencia, env, rest_header, selected=True, status='pending',
-                            error=None, base=base)
+                        store.abort_owned_pending(
+                            competencia, env, rest_header, owner, base=base)
                 raise LeaseAbort('Trava do lote perdida; empresas restantes ficam pendentes')
             except Exception as exc:
                 store.save_batch_item(
@@ -343,8 +345,12 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
                 'error': item.get('error'), 'company': header,
             })
         # Fase 2 só começa depois que a fase 1 terminou o envio de todas as empresas.
-        from reinf_api.pdf import download_company_pdf
+        from reinf_api.pdf import OLD_BRIDGE_MSG, bridge_supports_pdf, download_company_pdf, pdf_enabled
         pdf_results = []
+        bridge_ready = (not pdf_enabled(cfg)) or bridge_supports_pdf((cfg or {}).get('bridge'))
+        if pdf_enabled(cfg) and not bridge_ready:
+            cfg['bridge_update_required'] = True
+            original_cfg['bridge_update_required'] = True
         for cnpj, header, meta in headers:
             if selected_set is not None and header not in selected_set:
                 continue
@@ -355,6 +361,12 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
             item = store.batch_item(competencia, env, header, base)
             if not item or item.get('status') != 'accepted' or not item.get('receipt'):
                 pdf_results.append(item)
+                continue
+            if pdf_enabled(cfg) and not bridge_ready:
+                store.save_pdf_state(
+                    competencia, env, header, pdf_status='pdf_pendente',
+                    pdf_error=OLD_BRIDGE_MSG, pdf_receipt=item.get('receipt'), base=base)
+                pdf_results.append(store.batch_item(competencia, env, header, base))
                 continue
             meta_row = meta if isinstance(meta, dict) else {'cnpj': cnpj}
             if 'cnpj' not in meta_row:
@@ -382,13 +394,16 @@ def pending_companies(companies, competencia, env, base=None):
 
 def resume_pdf_only(companies, cfg, selected=None, base=None):
     """Retry PDF capture without sending R-2099 again."""
-    from reinf_api.pdf import download_company_pdf
+    from reinf_api.pdf import OLD_BRIDGE_MSG, bridge_supports_pdf, download_company_pdf, pdf_enabled
     env, _tp = resolve_environment(cfg)
     competencia = competencia_ok(cfg['competencia'])
     clock = _clock(cfg)
     owner = store.acquire_batch_lease(competencia, env, now=clock(), base=base)
     selected_set = None if selected is None else {company_header(item) for item in selected}
     results = []
+    bridge_ready = (not pdf_enabled(cfg)) or bridge_supports_pdf((cfg or {}).get('bridge'))
+    if pdf_enabled(cfg) and not bridge_ready:
+        cfg['bridge_update_required'] = True
     try:
         for item in companies:
             control = _control(cfg)
@@ -403,6 +418,12 @@ def resume_pdf_only(companies, cfg, selected=None, base=None):
                 continue
             if row.get('pdf_status') == 'pdf_ok':
                 results.append(row)
+                continue
+            if pdf_enabled(cfg) and not bridge_ready:
+                store.save_pdf_state(
+                    competencia, env, header, pdf_status='pdf_pendente',
+                    pdf_error=OLD_BRIDGE_MSG, pdf_receipt=row.get('receipt'), base=base)
+                results.append(store.batch_item(competencia, env, header, base))
                 continue
             meta = item if isinstance(item, dict) else {'cnpj': cnpj}
             results.append(download_company_pdf(meta, cfg, competencia, env, header, base))

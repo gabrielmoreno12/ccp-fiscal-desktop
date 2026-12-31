@@ -64,3 +64,49 @@ class ReinfUiTests(unittest.TestCase):
         source = inspect.getsource(resume_pdfs)
         self.assertIn('PdfWorker', source)
         self.assertNotIn('resume_pdf_only(', source)
+
+    def test_producao_padrao_travada_e_banner_restrita(self):
+        w = self.w
+        w.navigate(16)
+        self.qt.processEvents()
+        self.assertFalse(w.reinf_allow_production)
+        self.assertIn('Produção Restrita', w.reinf_env_banner.text())
+        self.assertEqual(w.reinf_unlock_prod.text(), 'Habilitar Produção')
+
+    def test_cancelar_dialogo_producao_nao_envia(self):
+        from reinf_ui import start_batch
+        w = self.w
+        w.navigate(16)
+        self.qt.processEvents()
+        w.reinf_allow_production = True
+        with patch('reinf_ui.confirm_production', return_value=False), \
+                patch('reinf_ui.BatchWorker') as worker:
+            start_batch(w, False)
+        worker.assert_not_called()
+        self.assertFalse(w.reinf_busy)
+
+    def test_liberacao_producao_nao_persiste(self):
+        from app import Window
+        from reinf_ui import unlock_production
+        w = self.w
+        w.navigate(16)
+        self.qt.processEvents()
+        with patch('reinf_ui.confirm_production', return_value=True):
+            unlock_production(w)
+        self.assertTrue(w.reinf_allow_production)
+        w.close()
+        other = Window()
+        self.addCleanup(other.close)
+        self.assertFalse(getattr(other, 'reinf_allow_production', False))
+        self.assertIn('Produção Restrita', other.reinf_env_banner.text())
+        settings = Path(os.environ['LOCALAPPDATA']) / 'CCP-NFSe' / 'reinf-producao.flag'
+        self.assertFalse(settings.exists())
+
+    def test_confirmacao_producao_nao_faz_io_em_textchanged(self):
+        import inspect
+        from reinf_ui import confirm_production
+        source = inspect.getsource(confirm_production)
+        self.assertIn('textChanged', source)
+        self.assertNotIn('execute_batch', source)
+        self.assertNotIn('post_lote', source)
+        self.assertIn('PRODUCAO', source)
