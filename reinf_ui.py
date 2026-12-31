@@ -145,9 +145,10 @@ def build(window):
     window.reinf_search.setPlaceholderText('Filtrar por código ou apelido')
     layout.addWidget(window.reinf_search)
 
-    window.reinf_table = QTableWidget(0, 8)
+    window.reinf_table = QTableWidget(0, 11)
     window.reinf_table.setHorizontalHeaderLabels(
-        ['Enviar', 'Código', 'Apelido', 'CNPJ', 'R-1000', 'Situação', 'Recibo / erro', 'PDF oficial'])
+        ['Enviar', 'Código', 'Apelido', 'CNPJ', 'R-1000', 'Envio', 'Recibo', 'Protocolo',
+         'PDF', 'Caminho do PDF', 'Motivo'])
     window.reinf_table.verticalHeader().hide()
     window.reinf_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     window.reinf_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -166,8 +167,10 @@ def build(window):
     window.reinf_mark = QPushButton('Marcar R-1000 já vigente na Receita')
     window.reinf_refresh = QPushButton('Atualizar lista')
     window.reinf_unlock_prod = QPushButton('Habilitar Produção')
+    window.reinf_open_pdf = QPushButton('Abrir pasta dos PDFs')
+    window.reinf_open_pdf.setEnabled(False)
     for widget in (window.reinf_go, window.reinf_resume, window.reinf_resume_pdf, window.reinf_cancel,
-                   window.reinf_mark, window.reinf_refresh, window.reinf_unlock_prod):
+                   window.reinf_mark, window.reinf_refresh, window.reinf_unlock_prod, window.reinf_open_pdf):
         buttons.addWidget(widget)
     buttons.addStretch()
     layout.addLayout(buttons)
@@ -193,6 +196,8 @@ def build(window):
     window.reinf_mark.clicked.connect(lambda: mark_r1000(window))
     window.reinf_refresh.clicked.connect(lambda: refresh_table(window))
     window.reinf_unlock_prod.clicked.connect(lambda: unlock_production(window))
+    window.reinf_open_pdf.clicked.connect(lambda: open_pdf_folder(window))
+    window.reinf_table.itemSelectionChanged.connect(lambda: refresh_open_pdf(window))
     window.reinf_month.currentIndexChanged.connect(lambda *_: refresh_table(window))
     window.reinf_year.valueChanged.connect(lambda *_: refresh_table(window))
     window.reinf_search.textChanged.connect(lambda *_: apply_filter(window))
@@ -330,15 +335,43 @@ def refresh_table(window):
         table.setItem(row, 4, QTableWidgetItem('Vigente' if vigente else 'Não confirmado'))
         status = (saved or {}).get('status') or 'pending'
         table.setItem(row, 5, QTableWidgetItem(STATUS_LABEL.get(status, status)))
-        detail = (saved or {}).get('receipt') or display_error((saved or {}).get('error')) or ''
-        table.setItem(row, 6, QTableWidgetItem(detail))
+        table.setItem(row, 6, QTableWidgetItem((saved or {}).get('receipt') or ''))
+        table.setItem(row, 7, QTableWidgetItem((saved or {}).get('protocol') or ''))
         pdf_status = (saved or {}).get('pdf_status') or ''
-        pdf_detail = pdf_status
-        if (saved or {}).get('pdf_error'):
-            pdf_detail = (pdf_status + ' — ' if pdf_status else '') + saved['pdf_error']
-        table.setItem(row, 7, QTableWidgetItem(pdf_detail))
+        table.setItem(row, 8, QTableWidgetItem(pdf_status))
+        table.setItem(row, 9, QTableWidgetItem((saved or {}).get('pdf_path') or ''))
+        reason = display_error((saved or {}).get('error') or (saved or {}).get('pdf_error')) or ''
+        table.setItem(row, 10, QTableWidgetItem(reason))
     apply_filter(window)
     refresh_banner(window)
+    refresh_open_pdf(window)
+
+
+def pdf_folder_for_row(window):
+    row = window.reinf_table.currentRow()
+    if row < 0 or row >= len(window.reinf_rows):
+        return None
+    item = window.reinf_rows[row]
+    dest = window.fields['out'].text() if window.fields.get('out') else ''
+    if not dest:
+        return None
+    folder = registry.target(dest, item['cnpj'], registry.folder_map(registry.load(window.registry_path)))
+    month = folder / competencia_atual(window)
+    return month if month.is_dir() else None
+
+
+def refresh_open_pdf(window):
+    folder = pdf_folder_for_row(window)
+    window.reinf_open_pdf.setEnabled(bool(folder))
+
+
+def open_pdf_folder(window):
+    folder = pdf_folder_for_row(window)
+    if not folder:
+        return
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
 
 def apply_filter(window):
@@ -376,6 +409,7 @@ def _password_for(window, profile):
 
 def start_batch(window, resume):
     if window.reinf_busy or window.busy or window.update_busy:
+        lock_production(window)
         return
     try:
         env_name = current_env(window)
@@ -396,6 +430,7 @@ def start_batch(window, resume):
         if env_name == 'producao':
             rows = [item for item in companies if item['cnpj'] in set(selected)]
             if not confirm_production(window, competencia, rows):
+                lock_production(window)
                 return
         profile = window.reinf_profile.currentText()
         cert = (window.profiles.get(profile) or {}).get('cert') or ''
@@ -403,6 +438,7 @@ def start_batch(window, resume):
         if not cert or not Path(cert).is_file() or not password:
             raise ValueError('Configure o certificado A1 e a senha do perfil de procurador.')
     except Exception as exc:
+        lock_production(window)
         QMessageBox.warning(window, 'EFD-Reinf', str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
         return
     window.reinf_busy = True

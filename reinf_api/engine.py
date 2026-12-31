@@ -248,6 +248,31 @@ def _guard_legacy_ids(company, competencia, tp_insc, nr_insc, base):
         store.retire_prepared_legacy(row['id'], base)
 
 
+def consult_fechamento(cfg, log=None):
+    """Official closing consult (R-9011 / lote) before any resend after a dead claim."""
+    env, _tp = resolve_environment(cfg)
+    transport, owned = _transport(cfg, env, log)
+    try:
+        company = cfg.get('company') or cfg.get('cnpj')
+        competencia = cfg.get('competencia')
+        probe = getattr(transport, 'consult_fechamento', None)
+        if callable(probe):
+            parsed = probe(company, competencia)
+            emit(log, 'Consulta fechamento R-9011')
+            return parsed or {'found': False}
+        protocolo = cfg.get('protocol')
+        if protocolo:
+            parsed = consult_lote(protocolo, cfg, log=log)
+            eventos = parsed.get('eventos') or []
+            receipt = eventos[0].get('receipt') if eventos else None
+            found = bool(receipt) or parsed.get('cd') in (0, 2)
+            return {'found': found, 'protocolo': protocolo, 'receipt': receipt, 'parsed': parsed}
+        return {'found': False}
+    finally:
+        if owned:
+            owned.close()
+
+
 def consult_r1000(cfg, log=None):
     env, _tp = resolve_environment(cfg)
     tp_insc, nr_insc = classify_inscricao(cfg.get('nr_insc') or cfg.get('cnpj') or cfg.get('company'),

@@ -98,6 +98,60 @@ def _mark_inflight_uncertain(company, competencia, base, error):
     return latest
 
 
+def _recover_dead_claim(company, cfg, previous, log, base):
+    """Dead processing claim: uncertain, clear token, consult, never fail permanently."""
+    if not previous or previous.get('status') != 'processing':
+        return None
+    env, _tp = resolve_environment(cfg)
+    competencia = competencia_ok(cfg['competencia'])
+    header = company_header(company)
+    token = previous.get('claim_token')
+    current_owner = (cfg or {}).get('batch_owner')
+    if token and current_owner and token == current_owner and not store.claim_lote_morto(
+            competencia, env, token, now=(_clock(cfg)()), base=base):
+        return None
+    if token and not store.claim_lote_morto(competencia, env, token, now=_clock(cfg)(), base=base):
+        return None
+    store.mark_dead_claim_uncertain(competencia, env, header, base=base)
+    latest = store.latest_attempt(header, competencia, base)
+    if latest and latest['status'] in ('prepared', 'sent', 'posting', 'processing', 'incomplete'):
+        store.update_attempt(
+            latest['id'], status='uncertain',
+            error='lote anterior morreu; consulta oficial obrigatória', base=base)
+    from reinf_api.engine import consult_fechamento
+    from reinf_api.retorno import recibo_valido
+    try:
+        parsed = consult_fechamento(
+            dict(cfg, company=header, cnpj=company, competencia=competencia,
+                 protocol=(latest or {}).get('protocol') or previous.get('protocol')),
+            log=log)
+    except Exception:
+        store.save_batch_item(
+            competencia, env, header, selected=True, status='uncertain',
+            error='queda na consulta do fechamento; não reenviar', base=base)
+        return store.batch_item(competencia, env, header, base)
+    receipt = (parsed or {}).get('receipt')
+    if parsed and parsed.get('found') and receipt and recibo_valido(receipt):
+        if latest:
+            store.update_attempt(
+                latest['id'], status='accepted', receipt=receipt,
+                protocol=(parsed.get('protocolo') or latest.get('protocol')), base=base)
+        store.save_batch_item(
+            competencia, env, header, selected=True, status='accepted',
+            receipt=receipt, protocol=(parsed.get('protocolo') or (latest or {}).get('protocol')),
+            error=None, attempt_id=(latest or {}).get('id'), base=base)
+        return store.batch_item(competencia, env, header, base)
+    if parsed and parsed.get('found'):
+        store.save_batch_item(
+            competencia, env, header, selected=True, status='uncertain',
+            error='consulta encontrou fechamento sem recibo válido; não reenviar', base=base)
+        return store.batch_item(competencia, env, header, base)
+    store.save_batch_item(
+        competencia, env, header, selected=True, status='pending',
+        error=None, base=base)
+    return None
+
+
 def process_company(company, cfg, log=None, base=None):
     """Send or recover one company's R-2099. Never raises to stop the batch."""
     env, _tp = resolve_environment(cfg)
@@ -108,9 +162,10 @@ def process_company(company, cfg, log=None, base=None):
     if not previous:
         store.save_batch_item(
             competencia, env, header, selected=True, status='pending', base=base)
-    elif previous.get('status') == 'processing' and not store.latest_attempt(header, competencia, base):
-        store.save_batch_item(
-            competencia, env, header, selected=True, status='pending', base=base)
+        previous = store.batch_item(competencia, env, header, base)
+    recovered = _recover_dead_claim(company, cfg, previous, log, base)
+    if recovered is not None:
+        return recovered
     accepted = store.r2099_accepted(header, competencia, base)
     if accepted:
         store.save_batch_item(

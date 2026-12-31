@@ -84,6 +84,33 @@ class ReinfUiTests(unittest.TestCase):
             start_batch(w, False)
         worker.assert_not_called()
         self.assertFalse(w.reinf_busy)
+        self.assertFalse(w.reinf_allow_production)
+        self.assertIn('Produção Restrita', w.reinf_env_banner.text())
+
+    def test_falta_certificado_trava_producao(self):
+        from reinf_ui import start_batch
+        w = self.w
+        w.navigate(16)
+        self.qt.processEvents()
+        w.reinf_allow_production = True
+        with patch('reinf_ui.confirm_production', return_value=True), \
+                patch('reinf_ui.BatchWorker') as worker, \
+                patch('PySide6.QtWidgets.QMessageBox.warning'):
+            start_batch(w, False)
+        worker.assert_not_called()
+        self.assertFalse(w.reinf_allow_production)
+
+    def test_on_done_chama_lock_production(self):
+        import inspect
+        from reinf_ui import on_done
+        self.assertIn('lock_production', inspect.getsource(on_done))
+
+    def test_abrir_pasta_pdfs_desabilitado_sem_pasta(self):
+        w = self.w
+        w.navigate(16)
+        self.qt.processEvents()
+        self.assertTrue(hasattr(w, 'reinf_open_pdf'))
+        self.assertFalse(w.reinf_open_pdf.isEnabled())
 
     def test_liberacao_producao_nao_persiste(self):
         from app import Window

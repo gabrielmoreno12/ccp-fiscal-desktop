@@ -552,6 +552,30 @@ def assert_claim_owner(company, competencia, env, owner, now=None, base=None):
         return True
 
 
+def claim_lote_morto(competencia, env, token, now=None, base=None):
+    import time
+    if not token:
+        return True
+    now = time.time() if now is None else now
+    with connect(base) as db:
+        row = db.execute(
+            'SELECT owner, expires_at FROM batch_leases WHERE competencia=? AND env=?',
+            (competencia, env),
+        ).fetchone()
+        return (not row) or row['owner'] != token or row['expires_at'] <= now
+
+
+def mark_dead_claim_uncertain(competencia, env, company, base=None):
+    stamp = synced_at()
+    with transaction(base) as db:
+        db.execute(
+            '''UPDATE batch_items
+               SET status='uncertain', claim_token=NULL, error=?, synced_at=?
+               WHERE competencia=? AND env=? AND company=?''',
+            ('lote anterior morreu; consulta oficial obrigatória', stamp, competencia, env, company),
+        )
+
+
 def abort_owned_pending(competencia, env, company, owner, base=None):
     """Downgrade only this lote's non-terminal claim. Never overwrite accepted."""
     stamp = synced_at()

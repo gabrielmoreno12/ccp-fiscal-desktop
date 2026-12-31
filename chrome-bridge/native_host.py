@@ -11,6 +11,34 @@ def send(response):
     sys.stdout.buffer.write(struct.pack('<I',len(data))+data)
     sys.stdout.buffer.flush()
 
+def _safe_staging_pdf(raw, staging):
+    text=str(raw or '')
+    if not text or '..' in Path(text).parts:
+        raise ValueError('Caminho de PDF inválido')
+    staging_real=Path(os.path.realpath(staging))
+    candidate=Path(text)
+    if not candidate.is_absolute():
+        candidate=staging/candidate
+    current=Path(candidate.anchor) if candidate.anchor else Path('.')
+    for part in candidate.parts[1:] if candidate.anchor else candidate.parts:
+        current=current/part
+        if current.exists() and current.is_symlink():
+            raise ValueError('PDF em link não é aceito')
+    resolved=Path(os.path.realpath(candidate))
+    try:
+        resolved.relative_to(staging_real)
+    except ValueError:
+        raise ValueError('PDF fora da pasta de staging')
+    if resolved.suffix.lower()!='.pdf' or not resolved.is_file():
+        raise ValueError('PDF inválido')
+    if resolved.is_symlink():
+        raise ValueError('PDF em link não é aceito')
+    with resolved.open('rb') as stream:
+        if stream.read(5)!=b'%PDF-':
+            raise ValueError('PDF inválido')
+    return resolved
+
+
 def handle(msg):
     if isinstance(msg,dict) and msg.get("action")=="installed-version":
         folder=Path(sys.executable).parent/"extension-update"
@@ -65,15 +93,18 @@ def handle(msg):
             raise ValueError('Resultado de PDF inválido')
         result=dict(msg['result'])
         token=result.get('id','')
-        part=bridge_control.root()/('reinf-pdf-'+str(token)+'.part')
+        staging=bridge_control.root()
+        part=staging/('reinf-pdf-'+str(token)+'.part')
         if result.get('ok') and part.is_file():
             raw=part.read_bytes()
             if not raw.startswith(b'%PDF-'):
                 raise ValueError('PDF inválido')
-            final=bridge_control.root()/('reinf-pdf-'+str(token)+'.pdf')
+            final=staging/('reinf-pdf-'+str(token)+'.pdf')
             part.replace(final)
             result['pdf_path']=str(final)
-        bridge_control.write(bridge_control.root()/'reinf-pdf-result.json', result)
+        if result.get('pdf_path'):
+            result['pdf_path']=str(_safe_staging_pdf(result['pdf_path'], staging))
+        bridge_control.write(staging/'reinf-pdf-result.json', result)
         return {'ok':True}
     if isinstance(msg,dict) and msg.get('action') in ('pdf-chunk','pdf-finish','pdf-abort'):
         import base64, re

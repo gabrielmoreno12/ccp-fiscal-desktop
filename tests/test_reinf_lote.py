@@ -40,6 +40,7 @@ class FarmSimulator:
         self.posts = 0
         self.gets = 0
         self.consultas = 0
+        self.consultas_fechamento = 0
         self.fail_roots = set()
         self.reject_roots = {}
         self.missing_r1000 = set()
@@ -88,6 +89,20 @@ class FarmSimulator:
                     return HttpResult(200, body, {})
                 return sim.get_lote(protocolo)
         return HttpResult(404, _retorno(9, 'Lote nao encontrado'), {})
+
+    def consult_fechamento(self, nr_insc, competencia):
+        self.consultas_fechamento += 1
+        root = str(nr_insc)[:8]
+        sim = self.by_root.get(root)
+        if not sim or not sim.lotes:
+            return {'found': False}
+        protocolo = next(iter(sim.lotes))
+        parsed = sim.get_lote(protocolo)
+        from reinf_api.retorno import parse_retorno
+        body = parse_retorno(parsed.content, validate=False)
+        eventos = body.get('eventos') or []
+        receipt = eventos[0].get('receipt') if eventos else None
+        return {'found': True, 'protocolo': protocolo, 'receipt': receipt, 'parsed': body}
 
     def get_recibo_r1000(self, tp_insc, nr_insc):
         self.consultas += 1

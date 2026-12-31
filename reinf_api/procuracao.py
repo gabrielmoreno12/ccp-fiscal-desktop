@@ -50,7 +50,7 @@ def classify_rejection(error):
     upper = text.upper()
     for code, desc in PROCURACAO_CODES.items():
         if code in upper:
-            return code + ' — falta de procuração/autorização: ' + desc
+            return code + ' — sem procuração: ' + desc
     for code, desc in CERTIFICADO_CODES.items():
         if code in upper:
             return code + ' — certificado/assinatura: ' + desc
