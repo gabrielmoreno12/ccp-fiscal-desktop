@@ -280,6 +280,8 @@ class QtClockTests(unittest.TestCase):
         kind, _, target = archive(path,c,self.base,folders)
         self.assertEqual(kind,'receipt')
         self.assertTrue(target.parent.samefile(folder))
+        from bridge_archive import scan_period
+        self.assertEqual(next(scan_period([c],self.base,folders))[4:],['Válido','Dispensada','Documentação completa'])
         self.assertTrue(recover_documents(c,self.base,folders))
         package = library.load()
         self.assertTrue(package[0].complete)
@@ -352,7 +354,13 @@ class QtClockTests(unittest.TestCase):
         self.assertFalse(self.w.pgdas_clock.timer.running)
         self.assertEqual(self.w.pgdas_clock_label.text(), '00:04')
 
+    def test_skip_first_then_finish(self):
+        self._batch(skip=True)
+
     def test_batch_stops_only_after_last_company_pdfs(self):
+        self._batch(skip=False)
+
+    def _batch(self,skip):
         import bridge_job as jobs
         import lot_store
         from PySide6.QtWidgets import QMessageBox, QPushButton
@@ -372,7 +380,11 @@ class QtClockTests(unittest.TestCase):
             self.assertTrue(self.w.pgdas_clock.timer.running)
             first = jobs.active()
             self.assertEqual(first['cnpj'], ids[0])
-            self._complete_job(first)
+            ring=self.enterContext(patch('pgdas_ui.ring'))
+            self.enterContext(patch.object(self.w.pgdas_bell,'isChecked',return_value=True))
+            if skip:
+                self.assertTrue(jobs.progress(first['id'],'skipped'))
+            else:self._complete_job(first)
             self.clock.advance(6)
             self.w.pilot_timer.timeout.emit()
             self.assertTrue(self.w.pgdas_clock.timer.running)
@@ -381,6 +393,8 @@ class QtClockTests(unittest.TestCase):
             second = jobs.active()
             self.assertIsNotNone(second)
             self.assertEqual(second['cnpj'], ids[1])
+            self.assertEqual(ring.call_count,0 if skip else 1)
+            self.assertFalse(jobs.progress(first['id'],'received'))
             self.assertTrue(self.w.pgdas_clock.timer.running)
             receipt = self.base / f'receipt-{second["id"]}.pdf'
             receipt.write_bytes(b'%PDF-1.4 receipt')
@@ -388,11 +402,14 @@ class QtClockTests(unittest.TestCase):
             journal.record_document(second, 'receipt', receipt)
             self.w.pilot_timer.timeout.emit()
             self.assertTrue(self.w.pgdas_clock.timer.running)
+            self.assertEqual(ring.call_count,0 if skip else 1)
             self._complete_job(second)
             self.clock.advance(4)
             self.w.pilot_timer.timeout.emit()
         self.assertFalse(self.w.pgdas_clock.timer.running)
         self.assertFalse(self.w.pgdas_clock_timer.isActive())
+        self.assertEqual(ring.call_count,1 if skip else 2)
+        self.assertTrue(self.w.pgdas_scan.isVisible())
         self.assertEqual(self.w.pgdas_clock_label.text(), '00:10')
         self.assertFalse(lot_store.snapshot())
 

@@ -5,8 +5,9 @@ from exercises import approved_period
 from bridge_control import root, write
 from pgdas_assisted import tax_shares
 from bridge_monitor import safe_event
+import pgdas_history as ledger
 
-TERMINAL={'blocked','cancelled','divergent','identity','unknown','complete','existing','payroll'}
+TERMINAL={'skipped','blocked','cancelled','divergent','identity','unknown','complete','existing','payroll'}
 
 def heartbeat(job):
     path=root()/('live-'+job['id'])
@@ -22,11 +23,9 @@ def desktop_ready(job):
 
 def publish(job):
     # Serialize the final check and publication, including competing Desktop processes.
-    import sqlite3
-    from contextlib import closing
-    with closing(sqlite3.connect(root()/'publisher.sqlite3',timeout=3)) as db, db:
-        db.execute('BEGIN IMMEDIATE')
+    with ledger.serialized():
         if active():raise ValueError('Já existe um envio em andamento')
+        ledger.record(job,'started')
         write(root()/'job.json',job)
 
 def create(c,regime):
@@ -52,7 +51,13 @@ def active():
     except (OSError,ValueError,KeyError,TypeError):return None
 
 def cancel():
+    with ledger.serialized():
+        _cancel()
+
+def _cancel():
     j=active()
+    if j and (status(j['id']) or {}).get('stage') not in TERMINAL:
+        ledger.record(j,'cancelled')
     (root()/'job.json').unlink(missing_ok=True)
     if j:
         (root()/('live-'+j['id'])).unlink(missing_ok=True)
@@ -61,14 +66,11 @@ def cancel():
             except OSError:pass
     if j:safe_event('Pacote encerrado','Encerrado no Desktop',j['id'])
 
-def progress(token,stage,total=None):
-    import sqlite3
-    from contextlib import closing
-    with closing(sqlite3.connect(root()/'publisher.sqlite3',timeout=3)) as db, db:
-        db.execute('BEGIN IMMEDIATE')
-        return _progress(token,stage,total)
+def progress(token,stage,total=None,**metadata):
+    with ledger.serialized():
+        return _progress(token,stage,total,**metadata)
 
-def _progress(token,stage,total):
+def _progress(token,stage,total,**metadata):
     j=active()
     if not j or token!=j['id']:return False
     if j['mode'] in ('pgdas-v2','documents-only'):
@@ -81,6 +83,9 @@ def _progress(token,stage,total):
     previous=status(token)
     if previous and previous.get('stage') in TERMINAL:
         return previous['stage']==stage
+    if stage in ('skipped','retry') and (j['mode']!='pgdas-v2' or lock_path(j).exists()):return False
+    if stage=='sent' and (not previous or previous['stage'] not in ('submitting','sent') or not lock_path(j).exists()):return False
+    ledger.record(j,stage,**metadata)
     if stage=='complete' and j.get('originalId'):
         from bridge_monitor import reconcile_recovery
         reconcile_recovery(j)
@@ -120,7 +125,7 @@ def automatic_review(c):
     return True
 
 AVAILABLE = 'Disponível para envio de DAS'
-STAGES = {'received','profile','period','revenue','activity','allocation','summary',
+STAGES = {'skipped','retry','sent','received','profile','period','revenue','activity','allocation','summary',
           'divergent','submitting','confirmed','documents','complete','unknown',
           'blocked','paused','cancelled','waiting','captcha','existing','payroll','identity'}
 
@@ -174,6 +179,10 @@ def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, 
     return job
 
 def reserve(token, total):
+    with ledger.serialized():
+        return _reserve(token,total)
+
+def _reserve(token, total):
     """One durable attempt per CNPJ/period, even after a crash or an expired job."""
     job=active()
     if not job or not desktop_ready(job) or job['mode']!='pgdas-v2' or token!=job['id'] or total!=job['das']:
@@ -186,7 +195,7 @@ def reserve(token, total):
             json.dump({'id':token,'das':total,'time':time.time(),'fingerprint':job['fingerprint']},f)
     except FileExistsError:
         return False
-    return progress(token,'submitting')
+    return _progress(token,'submitting',total)
 
 def documents_only(c,name,*,desktop_required=False,receipt_folder=None):
     if active():raise ValueError('Existe um pacote ativo')

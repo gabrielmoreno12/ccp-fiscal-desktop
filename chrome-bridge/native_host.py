@@ -4,6 +4,7 @@ from pathlib import Path
 import bridge_control
 import bridge_job
 import bridge_monitor
+import pgdas_history as ledger
 
 def send(response):
     data=json.dumps(response).encode('utf-8')
@@ -46,7 +47,7 @@ def handle(msg):
         return dict(version=version,folder=str(folder),active=bool(bridge_job.active()))
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-capability':
         # Protocol 12 stays. Old Desktop ignores this action.
-        version='0.14.2'
+        version='0.15.0'
         try:
             folder=Path(sys.executable).parent/"extension-update"
             version=json.loads((folder/"manifest.json").read_text(encoding="utf-8")).get("version") or version
@@ -165,20 +166,24 @@ def handle(msg):
     if isinstance(msg,dict) and msg.get('action')=='reserve':
         if msg.get('protocol')!=12:return {'ok':False}
         return {'ok':bridge_job.reserve(msg.get('id'),msg.get('total'))}
+    if isinstance(msg,dict) and msg.get('action')=='clear-pgdas' and msg.get('confirm') is True:
+        try:ledger.clear(msg.get('scope'))
+        except ValueError as exc:return {'error':str(exc)}
+        return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='monitor':
         j=bridge_job.active()
         docs=bridge_monitor.documents(header=True)
         audits=bridge_monitor.audits()
         keys={k for d in docs+audits+([j] if j else []) for k in (d['id'],d['cnpj']+'|'+d['period'])}
         notes=bridge_monitor.annotations(keys)
-        return {'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':docs,'annotations':notes,'audits':audits}
+        return {'runs':ledger.snapshot(400),'job':j,'status':bridge_job.status(j['id']) if j else None,'events':bridge_monitor.events()[:200],'pending':bridge_monitor.pending()[:200],'documents':docs,'annotations':notes,'audits':audits}
     if isinstance(msg,dict) and msg.get('action')=='job-poll':
         j=bridge_job.active()
         if j and j.get('desktopRequired') and (msg.get('protocol')!=12 or not bridge_job.desktop_ready(j)):
-            return {'error':'Abra o Desktop e atualize o Bridge para 0.14.2.'}
+            return {'error':'Abra o Desktop e atualize o Bridge para 0.15.0.'}
         docs=sorted(bridge_monitor.archived_kinds(j)) if j else []
-        return {'job':j,'docs':docs,'status':bridge_job.status(j['id']) if j else None}
-    if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'),msg.get('total'))}
+        return {'runLedger':True,'job':j,'docs':docs,'status':bridge_job.status(j['id']) if j else None}
+    if isinstance(msg,dict) and msg.get('action')=='job-progress':return {'ok':bridge_job.progress(msg.get('id'),msg.get('stage'),msg.get('total'),payroll=msg.get('payroll'),company=msg.get('company'),sent=msg.get('sent'),detail=msg.get('detail'))}
     if isinstance(msg,dict) and msg.get("action")=="poll":return bridge_control.poll()
     if isinstance(msg,dict) and msg.get("action")=="ack":return {"ok":bridge_control.acknowledge(msg.get("id"),msg.get("screen"),msg.get("values"))}
     if not isinstance(msg,dict) or msg.get("action")!="download":

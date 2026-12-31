@@ -55,6 +55,7 @@
     <section id="process" class="panel">
       <div class="panel-hdr"><h2>Processo ativo no PGDAS-D</h2><div class="actions"><button class="btn" id="pause" disabled>Pausar</button>
   <button class="btn" id="resume" disabled>Continuar</button>
+  <button class="btn" id="skip" disabled>Pular empresa</button>
   <button class="btn btn-danger" id="stop" disabled>Encerrar</button></div></div>
       <div class="grid grid-3">
         <div class="panel-alt"><small>Empresa e CNPJ</small><strong id="identity"></strong></div>
@@ -78,7 +79,16 @@
     </section>
     <section id="diagnostic" class="panel" hidden><h2>Diagnóstico do PGDAS-D</h2><p>Abra uma única aba do e-CAC. Durante a gravação, a automação fica desligada. Navegue manualmente e mantenha esta janela aberta.</p>
 <div class="actions"><button class="btn btn-primary" id="diagStart">Iniciar diagnóstico</button><button class="btn" id="diagStop" disabled>Parar</button><button class="btn" id="diagExport" disabled>Exportar JSON</button><button class="btn" id="diagClear" disabled>Limpar</button></div><p id="diagStatus" role="status">Pronto para observar. Nenhum dado será enviado.</p><details><summary>Ver relatório antes de exportar</summary><pre id="diagPreview"></pre></details></section>
-<section id="historyPanel" class="panel" hidden><h2 id="historyTitle">Histórico</h2><div class="table-scroll"><table><thead><tr><th>Horário</th><th>Etapa</th><th>Detalhes</th><th>Pacote</th></tr></thead><tbody id="history"></tbody></table></div></section>
+<section id="runPanel" class="panel" hidden>
+<h2>Histórico PGDAS-D · últimas 400 operações</h2>
+<p id="runCounts"></p>
+<div class="table-scroll"><table><thead><tr><th>Razão social / cadastro</th><th>CNPJ</th><th>PA</th><th>Início</th><th>Envio local</th><th>Confirmação do portal</th><th>Conclusão</th><th>Situação</th><th>Tentativas</th><th>Detalhes</th><th>Folha original</th></tr></thead><tbody id="runs"></tbody></table></div>
+<p>Envio local indica o clique em Transmitir. A confirmação e o arquivamento são etapas separadas. Exporte o histórico completo pelo Desktop.</p>
+<div class="actions"><select id="scope" class="select" aria-label="Dados a limpar">
+<option value="events">Eventos de execução</option><option value="results">Resultados e referências de PDFs</option><option value="all">Eventos e resultados</option></select>
+<button id="erase" class="btn btn-danger" disabled>Limpar histórico</button></div>
+<p role="status" id="eraseStatus"></p></section>
+<section id="historyPanel"  class="panel" hidden><h2 id="historyTitle">Histórico</h2><div class="table-scroll"><table><thead><tr><th>Horário</th><th>Etapa</th><th>Detalhes</th><th>Pacote</th></tr></thead><tbody id="history"></tbody></table></div></section>
 <section id="queuePanel" class="panel" hidden><h2 id="queueTitle">Fila de PDFs</h2><div class="table-scroll"><table><thead><tr><th>Recebido</th><th>Documento</th><th>Origem</th><th>Situação</th></tr></thead><tbody id="queue"></tbody></table></div></section>
 
     <section id="settings" class="panel" hidden>

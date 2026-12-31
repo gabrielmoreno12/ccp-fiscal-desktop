@@ -164,6 +164,8 @@ def build(w):
     search.textChanged.connect(lambda text,g=w.history:filter_grid(g,text))
     w.history.search_box=search
     actions.addWidget(search,1)
+    import pgdas_ui
+    actions.addWidget(tool(w,'Histórico PGDAS-D',lambda:pgdas_ui.history(w)))
     xp_ui.page_header(history,history.itemAt(0).widget(),tool(w,'Atualizar',lambda:refresh(w)))
     history.insertLayout(2,actions)
     updates=page(w,'Atualizações')
@@ -203,7 +205,7 @@ def build(w):
     w.results_timer=QTimer(w)
     w.results_timer.timeout.connect(lambda:consume(w))
     w.refresh_timer=QTimer(w)
-    w.refresh_timer.timeout.connect(lambda:refresh(w) if w.stack.currentIndex()==8 else None)
+    w.refresh_timer.timeout.connect(lambda:refresh(w) if w.stack.currentIndex() in (8,9) else None)
     w.refresh_timer.start(10000)
 
 def jump(w,i,name):

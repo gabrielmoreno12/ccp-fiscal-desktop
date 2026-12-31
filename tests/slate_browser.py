@@ -12,7 +12,7 @@ with sync_playwright() as p:
     errors=[]
     page.on("pageerror",lambda e: errors.append(str(e)))
     page.add_init_script("""window.chrome=window.chrome||{};
-    const job={id:'active',cnpj:'11111111111111',companyName:'Horizonte Serviços',period:'11/2026',das:'300.00',stage:'revenue'};
+    const job={mode:'pgdas-v2',id:'active',cnpj:'11111111111111',companyName:'Horizonte Serviços',period:'11/2026',das:'300.00',stage:'revenue'};
     window.prefs={pilot:{...job,expires:Date.now()/1000+3600}};
     window.calls=[];
     chrome.storage={local:{get:async()=>prefs,set:async v=>Object.assign(prefs,v),remove:async k=>delete prefs[k]},onChanged:{addListener(){}}};
@@ -21,7 +21,7 @@ with sync_playwright() as p:
         calls.push(msg.action);
         if(msg.action!=='monitor')return {ok:true};
         if(window.offline)throw Error('Teste offline');
-        return {job,status:{stage:'revenue',time:1795000000},events:[],pending:[],
+        return {job:window.idle?null:job,runs:[['Exemplo','11111111111111','11/2026','—','—','—','—','Pulado',1,'','']],status:{stage:'revenue',time:1795000000},events:[],pending:[],
          documents:[{id:'test',cnpj:'00000000000000',companyName:'Exemplo Comercial',period:'11/2026',
            files:{receipt:{available:true},guide:{available:true}},das:'100.00'}],
          audits:[{id:'22222222222222|11/2026',cnpj:'22222222222222',companyName:'Oficina Modelo',period:'11/2026',status:'Divergência',das:'200.00'}]};
@@ -76,6 +76,19 @@ with sync_playwright() as p:
             page.click('#clear')
             page.locator('.doc').first.click()
             assert 'open-document' in page.evaluate('calls')
+            page.click('nav button[aria-label="Processamento"]')
+            expect(page.locator('#runs')).to_contain_text('Pulado')
+            page.click('#skip')
+            assert page.evaluate('prefs.pilotSkip')=='active'
+            expect(page.locator('#erase')).to_be_disabled()
+            page.evaluate('window.idle=true')
+            page.click('#refresh')
+            page.once('dialog',lambda d:d.dismiss())
+            page.click('#erase')
+            assert 'clear-pgdas' not in page.evaluate('calls')
+            page.once('dialog',lambda d:d.accept())
+            page.click('#erase')
+            assert 'clear-pgdas' in page.evaluate('calls')
             page.evaluate('window.offline=true')
             page.click('#refresh')
             expect(page.locator('#connection')).to_contain_text('Falha')
@@ -83,6 +96,8 @@ with sync_playwright() as p:
         else:
             page.click('#pause')
             assert page.evaluate('prefs.pilotPaused')=='active'
+            page.click('#skip')
+            assert page.evaluate('prefs.pilotSkip')=='active'
             page.uncheck('#enabled')
             assert not page.evaluate('prefs.enabled')
         assert not errors,errors
@@ -114,4 +129,16 @@ with sync_playwright() as p:
     guide.evaluate("document.querySelectorAll('table')[1].rows[2].cells[3].innerText='2.650,35'")
     assert guide.evaluate("j=>step(j,'guideSummary',true).error",args)=='identity'
     assert guide.evaluate("clicked")==['$ Gerar DAS']
+    # Home must actually load before the profile dialog can be opened.
+    guide.goto('https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx?id=10009')
+    guide.set_content('<div>Procurador de: 11.111.111/1111-11</div><a href="/ecac/Default.aspx"><img alt="Início"></a><button>Alterar perfil de acesso</button>')
+    guide.evaluate('window.step='+step+';void 0')
+    assert guide.evaluate("j=>step(j,'start').next",args)=='home'
+    assert guide.evaluate("j=>step(j,'home')",args) is None
+    with guide.expect_navigation():
+        guide.evaluate("j=>step(j,'start',true,'home')",args)
+    guide.set_content('<button onclick="window.switched=true">Alterar perfil de acesso</button>')
+    guide.evaluate('window.step='+step+';void 0')
+    assert guide.evaluate("j=>step(j,'home',true,'switch').next",args)=='switch'
+    assert guide.evaluate('window.switched')
     browser.close()

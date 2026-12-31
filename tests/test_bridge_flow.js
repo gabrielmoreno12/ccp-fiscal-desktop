@@ -36,12 +36,16 @@ function fixture(){
   const context={document,Event,HTMLInputElement:Input,getComputedStyle:()=>({visibility:'visible'}),
     location:new URL('https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx'),window:1,top:1};
   const step=vm.runInNewContext('('+code.slice(code.indexOf('function portalStep'),code.indexOf('const hostName'))+')',context);
-  return {page,step,clicks,tax,revenue,Input,element,table,document};
+  return {page,step,clicks,tax,revenue,Input,element,table,document,location:context.location};
 }
 test('Procurador, competência, receita nacional sem ISS retido, transmissão e documentos',()=>{
-  const {page,step,clicks,Input,element}=fixture();
+  const {page,step,clicks,Input,element,location,document}=fixture();
   const run=(phase,next)=>assert.equal(step(job,phase,true)?.next,next,phase);
-  page('Titular',['Alterar perfil de acesso']);run('start','switch');
+  page('Titular',['Página inicial','Alterar perfil de acesso']);run('start','home');
+  page('Titular',['Alterar perfil de acesso']);assert.equal(step(job,'home'),null);
+  location.pathname='/ecac/Default.aspx';
+  document.readyState='complete';
+  run('home','switch');
   const cnpj=new Input('Procurador de pessoa jurídica - CNPJ');
   cnpj.parentElement=element(cnpj.title,{contains:()=>true,querySelectorAll:()=>[element('Alterar')]});
   page('Titular',[],[cnpj]);run('switch','verify');assert.equal(cnpj.value,job.cnpj);
@@ -95,11 +99,11 @@ test('Retificação explícita, receita anterior, folha opcional e valores fixos
   const months=Array.from({length:13},()=>new Input(''));
   page(h+'Folha de Salários, incluídos encargos',['Calcular'],months);
   months[5].value='500,00';
-  assert.equal(step(j,'summary',true).error,'payroll');
+  assert.equal(step(j,'summary').payroll[5],'500.00');
   assert.equal(months[5].value,'500,00');
-  months[5].value='';
+
   assert.equal(step(j,'summary',true).next,'salary');
-  assert.ok(months.every(x=>x.value==='0,00'));
+  assert.ok(months.every((x,i)=>x.value===(i===5?'500,00':'0,00')));
   page(h+'Valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[new Input('')]);
   assert.equal(step(j,'salary',true).next,'calculated');
   page(h+'Resumo da declaração no simples nacional',['Transmitir']);
@@ -252,7 +256,7 @@ function runtimeFixture({divergent=false,recover=false,noMovement=false}={}){
 test('Orquestração completa: retificação direta, reserva única, guia, recibo e conclusão',async()=>{
   const x=runtimeFixture();
   await vm.runInContext('runJob()',x.context);
-  assert.deepEqual(x.events,['revenue','activity','allocation','summary','reserve','submitting','confirmed','documents','documents','documents','complete']);
+  assert.deepEqual(x.events,['revenue','activity','allocation','summary','reserve','submitting','sent','confirmed','documents','documents','documents','complete']);
   assert.deepEqual(x.docs,['receipt','guide']);
   assert.ok(x.clicks.indexOf('Imprimir Recibo')<x.clicks.indexOf('Gerar DAS'));
   assert.equal(x.clicks.filter(c=>c==='Transmitir').length,1);
@@ -302,6 +306,8 @@ test('Confirmação de folha e ICMS vazio antes do cálculo',()=>{
   page(header+'Folha de Salários, incluídos encargos. Um ou mais campos foram preenchidos com valor 0,00. Deseja continuar?',['Não','Sim'],fields);
   assert.equal(step(job,'salary',true).next,'accepted');
   fields[0].value='1,00';
+  assert.equal(step(job,'salary').next,'accepted');
+  fields[0].value='inválido';
   assert.equal(step(job,'salary',true).error,'payroll');
   const icms=new Input('ICMS (estado)');icms.value='0,00';
   page(header+'Valores Fixos Caso seu Estado ou Município tenha estabelecido valores fixos para recolhimento do ICMS ou ISS',['Calcular'],[icms]);
@@ -521,4 +527,43 @@ test('Somente PDFs recupera a guia na tela já aberta sem retransmitir nem repet
  assert.deepEqual(x.docs,['receipt','guide']);
  assert.equal(x.events.at(-1),'complete');
  assert.ok(!x.events.includes('reserve'));
+});
+
+test('Pular com pausa, antes da reserva, não executa ação nem contamina o próximo pacote',async()=>{
+ const x=runtimeFixture();
+ x.stored.pilotSkip=x.stored.pilotPaused=x.j.id;
+ await vm.runInContext('runJob()',x.context);
+ assert.deepEqual(x.events,['skipped']);
+ assert.deepEqual(x.clicks,[]);
+ const y=runtimeFixture();
+ y.stored.pilotSkip='anterior';
+ await vm.runInContext('runJob()',y.context);
+ assert.equal(y.events.at(-1),'complete');
+});
+
+test('Perda de tela admite uma retomada antes da reserva e nenhuma depois',async()=>{
+ const x=runtimeFixture(),chrome=x.context.chrome;
+ chrome.tabs.query=async()=>[{id:1}];
+ chrome.scripting.executeScript=async({args})=>args[1]==='guard'?[{result:{ok:true}}]:[];
+ await vm.runInContext('runJob()',x.context);
+ assert.equal(x.stored.pilot.phase,'restart');
+ await vm.runInContext('runJob()',x.context);
+ assert.deepEqual(x.events,['retry','blocked']);
+ const y=runtimeFixture();
+ Object.assign(y.stored.pilot,{phase:'success',stage:'sent',reserved:true});
+ y.context.chrome.scripting.executeScript=chrome.scripting.executeScript;
+ await vm.runInContext('runJob()',y.context);
+ assert.deepEqual(y.events,['unknown']);
+});
+
+test('Preserva folha preenchida e recusa alteração concorrente antes de calcular',()=>{
+ const f=fixture(),a=new f.Input(''),b=new f.Input('');
+ a.value='1.234,56';
+ f.page(header+'Folha de Salários, incluídos encargos',['Calcular'],[a,b]);
+ const payroll=f.step(job,'summary').payroll;
+ assert.equal(payroll[0],'1234.56');
+ a.value='1.235,56';
+ assert.equal(f.step({...job,payroll},'summary',true,'salary').error,'payroll');
+ assert.deepEqual(f.clicks,[]);
+ assert.equal(b.value,'');
 });

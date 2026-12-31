@@ -12,6 +12,7 @@ from PySide6.QtWidgets import *
 import backup_ui
 import invoice_queue as invoices
 import bridge_monitor as journal
+import pgdas_ui
 import credentials
 import registry
 import certificate
@@ -318,6 +319,8 @@ class Window(QMainWindow):
         self.remcert=QCheckBox('Lembrar certificado'); self.remcert.setChecked(bool(self.saved_cert)); self.rempw=QCheckBox('Lembrar senha'); self.rempw.setChecked(bool(self.profiles[self.active_profile].get('remember_password'))); checks=QHBoxLayout(); checks.addWidget(self.remcert); checks.addWidget(self.rempw); checks.addStretch(); fl.addRow('',checks)
         b=QPushButton('Remover credenciais'); b.clicked.connect(self.remove); fl.addRow('',b)
         fl=section('Configurações fiscais')
+        self.pgdas_bell=pgdas_ui.sound_setting()
+        fl.addRow('',self.pgdas_bell)
         field(fl,'out','Pasta de destino',saved.get('out',str(Path.home()/'Documents'/'CCP-NFSe'))); field(fl,'nsu','NSU inicial — NFS-e','0')
         self.env=QComboBox(); self.env.addItems(list(HOSTS)); self.env.setCurrentText(saved.get('env','Produção')); self.env.currentTextChanged.connect(self.update_status); fl.addRow('Ambiente',self.env)
         fl=section('Aparência')
@@ -473,7 +476,9 @@ class Window(QMainWindow):
             panel.exec()
             panel.deleteLater()
         simulate.clicked.connect(practice)
-        for button in (recover,labels_button,simulate):second.addWidget(button)
+        history=QPushButton('Histórico PGDAS-D')
+        history.clicked.connect(lambda:pgdas_ui.history(self))
+        for button in (history,recover,labels_button,simulate):second.addWidget(button)
         second.insertStretch(0)
         table=QTableWidget(0,6)
         table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
@@ -493,6 +498,27 @@ class Window(QMainWindow):
         bridge_bar.addWidget(bridge_root,1)
         bridge_choose=QPushButton('Selecionar superpasta')
         bridge_bar.addWidget(bridge_choose)
+        check_folder=QPushButton('Conferir PDFs na superpasta')
+        bridge_bar.addWidget(check_folder)
+        lot_scan=[None]
+        def remember_lot(keys):
+            if getattr(self,'pgdas_scan',None):self.pgdas_scan.close()
+            selected_keys={key for key,_ in keys}
+            lot_scan[0]=([c.copy() for c in rows if (c['cnpj'],c['period']) in selected_keys],
+                         bridge_root.text(),dict(self.get_config()['folders']))
+        def scan_after_lot():
+            if lot_scan[0]:
+                pgdas_ui.scan(self,*lot_scan[0])
+                lot_scan[0]=None
+        def scan_now():
+            period=self.das_month.currentText()+'/'+str(self.das_year.value())
+            companies=[c for report,_ in self.das_rows if (c:=candidate(report)) and c['period']==period]
+            folder=bridge_root.text() or getattr(self,'audit_root','')
+            if not companies or not folder:
+                summary.setText('Carregue a conferência da competência e selecione a superpasta.')
+                return
+            pgdas_ui.scan(self,companies,folder,dict(self.get_config()['folders']))
+        check_folder.clicked.connect(scan_now)
         bridge_status=QLabel('')
         bridge_status.setWordWrap(True)
         layout.addWidget(bridge_status)
@@ -565,6 +591,7 @@ class Window(QMainWindow):
                     summary.setText('Falha na comunicação local. Confira o pacote antes de continuar.')
                     return
             ready=self.das_button.isEnabled() and not job and not getattr(self,'update_busy',False)
+            check_folder.setEnabled(not job and not self.lot_pending())
             send.setEnabled(bool(selected() and ready and not queue_ids and batch_current[0] is None))
             idle=ready and not self.lot_pending()
             batch.setEnabled(bool(rows and idle and saved[0]==[]))
@@ -585,6 +612,23 @@ class Window(QMainWindow):
                     return
                 if not stage:summary.setText('Aguardando o Bridge no Chrome. Mantenha a extensão ativada e o e-CAC aberto.')
                 elif stage=='captcha':summary.setText('Verificação no e-CAC. Marque “Sou humano” no Chrome. Se necessário, clique em Prosseguir.')
+                elif stage=='skipped':
+                    advance=batch_current[0]==job['id']
+                    if advance:
+                        try:lot_store.skip(job,max_wait=journal.UI_MAX_WAIT)
+                        except Exception as exc:
+                            summary.setText('Fila pausada. '+str(exc))
+                            return
+                        batch_current[0]=None
+                    jobs.cancel()
+                    summary.setText(job['cnpj']+' — Pulado')
+                    if advance and queue_ids:
+                        self.next_company_timer.start(500)
+                    else:
+                        self.stop_pgdas_clock()
+                        load_checkpoint()
+                        if advance:scan_after_lot()
+                    refresh_rows()
                 elif stage=='complete':
                     try:
                         archived=journal.archived_kinds(job, max_wait=journal.UI_MAX_WAIT)
@@ -604,6 +648,9 @@ class Window(QMainWindow):
                             return
                         batch_current[0]=None
                     jobs.cancel()
+                    if job['mode']=='pgdas-v2' and self.pgdas_bell.isChecked():
+                        try:pgdas_ui.ring()
+                        except Exception:self.record('Áudio indisponível')
                     if not self.lot_pending():load_checkpoint()
                     self.reclassify_das_tests(False)
                     refresh_rows()
@@ -615,6 +662,7 @@ class Window(QMainWindow):
                         if queue_ids:
                             self.next_company_timer.start(500)
                         else:
+                            scan_after_lot()
                             summary.setText('Há tentativas para conferir no e-CAC.' if saved[0] else 'Lote concluído. Documentos arquivados.')
                 elif batch_current[0]==job['id'] and stage in ('blocked','existing','identity','payroll','divergent','unknown','cancelled'):
                     queue_ids.clear();batch_current[0]=None
@@ -727,7 +775,7 @@ class Window(QMainWindow):
                     batch_current[0]=job['id']
                     journal.set_state(c['report'],'Automática', max_wait=journal.UI_MAX_WAIT)
                     self.das_override.pop(c['report'],None)
-                    table.item(index,5).setText('Enviado ao Bridge')
+                    table.item(index,5).setText('Em processamento no Bridge')
                     summary.setText(f'Lote em andamento · {len(queue_ids)} restante(s).')
                     self.start_pgdas_clock()
                     update();return
@@ -756,7 +804,7 @@ class Window(QMainWindow):
             except Exception as exc:
                 load_checkpoint()
                 summary.setText('Fila não iniciada — '+str(exc));return
-            queue_ids.extend(keys);run_next()
+            remember_lot(keys);queue_ids.extend(keys);run_next()
 
         def resume_lot():
             if jobs.active() or self.lot_pending() or not self.das_button.isEnabled():return
@@ -773,7 +821,7 @@ class Window(QMainWindow):
                 if QMessageBox.question(self,'Retomar lote',
                     f'Transmitir {len(keys)} empresa(s) ainda não iniciadas em {keys[0][0][1]}? É um envio real. Tentativas anteriores ficam fora da fila.',
                     QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
-                queue_ids.extend(keys);run_next()
+                remember_lot(keys);queue_ids.extend(keys);run_next()
             except Exception as exc:summary.setText('Retomada bloqueada — '+str(exc))
 
         def drop_lot():
