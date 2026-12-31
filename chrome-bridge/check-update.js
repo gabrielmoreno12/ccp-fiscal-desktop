@@ -14,9 +14,10 @@ async function checkInstalledBridge(){
   let info=null;
   try{info=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'installed-version'});}catch{}
   const installed=info&&info.version;
+  const folderMismatch=Boolean(installed&&diskVersion&&diskVersion!==installed);
   const stale=Boolean((diskVersion&&diskVersion!==current)||(installed&&installed!==current));
   if(stale){
-    if(installed&&diskVersion&&diskVersion!==installed){
+    if(folderMismatch||(installed&&installed!==current&&diskVersion===current)){
       const hint=document.createElement('p');
       hint.textContent='Bridge '+installed+' disponível. Carregue a pasta do Desktop em chrome://extensions · '+(info.folder||'');
       hint.style.overflowWrap='anywhere';

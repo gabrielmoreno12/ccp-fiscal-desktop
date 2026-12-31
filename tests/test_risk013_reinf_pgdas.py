@@ -219,6 +219,25 @@ class Risk013HostDesktopTests(unittest.TestCase):
         for name in KEEP:
             self.assertTrue((folder / name).exists(), name)
 
+    def test_cleanup_preserves_fresh_reinf_job_during_reload(self):
+        folder = self._write_keep()
+        write(folder / 'reinf-pdf-job.json', {
+            'id': TOKEN, 'done': False, 'created': self.clock.time(),
+            'timeout': 150, 'cnpj': '00000000000191',
+        })
+        write(folder / 'reinf-pdf-capability.json', {
+            'id': OTHER, 'done': False, 'created': self.clock.time() - 200,
+            'timeout': 8,
+        })
+        native.cleanup_reinf_on_startup(folder, now=self.clock.time())
+        self.assertTrue((folder / 'reinf-pdf-job.json').exists())
+        self.assertFalse((folder / 'reinf-pdf-capability.json').exists())
+        from reinf_api.bridge_pdf import cleanup_reinf_orphans
+        cleanup_reinf_orphans(folder, clock=self.clock.time)
+        self.assertTrue((folder / 'reinf-pdf-job.json').exists())
+        for name in KEEP:
+            self.assertTrue((folder / name).exists(), name)
+
     def test_pgdas_command_poll_still_served_with_pending_capability_file(self):
         write(root() / 'reinf-pdf-capability.json', {
             'id': TOKEN, 'done': False, 'created': time.time(),

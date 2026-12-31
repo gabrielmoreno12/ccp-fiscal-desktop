@@ -16,18 +16,48 @@ REINF_ORPHAN_FILES = (
 )
 
 
-def cleanup_reinf_on_startup(folder=None):
-    """Drop leftover Reinf PDF files. Never touches PGDAS request/job files."""
+def _reinf_request_fresh(request, result, now=None):
+    """Keep an in-flight Reinf request across a service-worker reload."""
+    if not isinstance(request, dict) or request.get('done') or not request.get('id'):
+        return False
+    if _reinf_answered(request, result):
+        return False
+    created = request.get('created')
+    if created is None:
+        return False
+    try:
+        created = float(created)
+        now = time.time() if now is None else float(now)
+    except (TypeError, ValueError):
+        return False
+    if created - now > CLOCK_SKEW_SECONDS:
+        return True
+    return now <= created + REINF_JOB_TIMEOUT + CLOCK_SKEW_SECONDS
+
+
+def cleanup_reinf_on_startup(folder=None, now=None):
+    """Drop answered or stale Reinf files. Keep requests younger than 150 s + skew."""
     folder = bridge_control.root() if folder is None else Path(folder)
+    now = time.time() if now is None else float(now)
+    pairs = (
+        ('reinf-pdf-capability.json', 'reinf-pdf-capability-result.json', REINF_CAPABILITY_TIMEOUT),
+        ('reinf-pdf-job.json', 'reinf-pdf-result.json', REINF_JOB_TIMEOUT),
+    )
     removed = 0
-    for name in REINF_ORPHAN_FILES:
-        path = folder / name
-        try:
-            if path.is_file() and not path.is_symlink():
-                path.unlink()
-                removed += 1
-        except OSError:
+    for request_name, result_name, _timeout in pairs:
+        request_path = folder / request_name
+        result_path = folder / result_name
+        request = _read_json(request_path)
+        result = _read_json(result_path)
+        if _reinf_request_fresh(request, result, now):
             continue
+        for path in (request_path, result_path):
+            try:
+                if path.is_file() and not path.is_symlink():
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                continue
     return removed
 
 

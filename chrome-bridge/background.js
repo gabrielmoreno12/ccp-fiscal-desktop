@@ -215,22 +215,22 @@ async function runReinfPdf(){
   return true;
 }
 let reloadScheduled=false;
-function versionAtLeast(value, minimum){
-  const a=String(value||'').split('.').map(n=>parseInt(n,10)||0);
-  const b=String(minimum||'').split('.').map(n=>parseInt(n,10)||0);
-  for(let i=0;i<3;i++){if((a[i]||0)>(b[i]||0))return true;if((a[i]||0)<(b[i]||0))return false;}
-  return true;
-}
+const RELOAD_ATTEMPT_LIMIT=2;
 async function diskManifestVersion(){
   if(typeof fetch!=='function'||!chrome.runtime.getURL)return null;
   const disk=await (await fetch(chrome.runtime.getURL('manifest.json'),{cache:'no-store'})).json();
   return disk&&disk.version||null;
 }
-async function reloadIfSafe(){
+async function warnBridge(message){
+  try{await chrome.storage.local.set({status:message});}catch{}
+}
+async function reloadIfSafe(marker){
   if(reloadScheduled||typeof chrome.runtime.reload!=='function')return false;
   reloadScheduled=true;
   const {pilot}=await chrome.storage.local.get('pilot');
   if(pilot&&['submitting','confirmed'].includes(pilot.stage)){reloadScheduled=false;return false;}
+  // Persist the attempt marker before reload(); the worker dies on reload.
+  if(marker)await chrome.storage.local.set(marker);
   try{await chrome.storage.local.set({status:'Arquivos da Bridge atualizados. Recarregando a extensão.'});}catch{}
   chrome.runtime.reload();
   return true;
@@ -238,40 +238,46 @@ async function reloadIfSafe(){
 async function ensureExtensionFresh(){
   if(!chrome.runtime||typeof chrome.runtime.getManifest!=='function')return false;
   const running=chrome.runtime.getManifest().version;
-  let stale=false;
-  try{
-    const disk=await diskManifestVersion();
-    if(disk&&disk!==running)stale=true;
-  }catch{}
-  try{
-    const info=await native({action:'installed-version'});
-    if(info&&info.version&&info.version!==running)stale=true;
-    if(info&&info.fingerprint){
-      const stored=await chrome.storage.local.get(['bridgeFingerprint','reloadedForFingerprint']);
-      if(stored.bridgeFingerprint&&stored.bridgeFingerprint!==info.fingerprint){
-        if(stored.reloadedForFingerprint!==info.fingerprint)stale=true;
-        else await chrome.storage.local.set({bridgeFingerprint:info.fingerprint});
-      }else if(!stored.bridgeFingerprint){
-        await chrome.storage.local.set({bridgeFingerprint:info.fingerprint});
-      }
-    }
-  }catch{}
-  if(!reinfPdfReady&&versionAtLeast(running,'0.13.0'))stale=true;
-  if(!stale)return false;
-  const reloaded=await reloadIfSafe();
-  if(reloaded){
-    try{
-      const info=await native({action:'installed-version'});
-      if(info&&info.fingerprint)await chrome.storage.local.set({reloadedForFingerprint:info.fingerprint,bridgeFingerprint:info.fingerprint});
-    }catch{}
+  let disk=null,info=null;
+  try{disk=await diskManifestVersion();}catch{}
+  try{info=await native({action:'installed-version'});}catch{}
+  const installed=info&&info.version;
+  const fingerprint=info&&info.fingerprint;
+  // Loaded folder is not the Desktop extension-update copy: reload cannot
+  // pick up the new files. Warn and keep PGDAS running.
+  if(installed&&disk&&installed!==disk){
+    await warnBridge('Bridge '+installed+' disponível. Carregue a pasta do Desktop em chrome://extensions · '+(info.folder||''));
+    return false;
   }
-  return reloaded;
+  if(installed&&installed!==running&&(!disk||disk===running)){
+    await warnBridge('Bridge '+installed+' disponível. Carregue a pasta do Desktop em chrome://extensions · '+(info&&info.folder||''));
+    return false;
+  }
+  const stored=await chrome.storage.local.get(['bridgeFingerprint','reloadAttempts']);
+  if(!stored.bridgeFingerprint&&fingerprint)
+    await chrome.storage.local.set({bridgeFingerprint:fingerprint});
+  const diskChanged=Boolean(disk&&disk!==running);
+  const fingerprintChanged=Boolean(fingerprint&&stored.bridgeFingerprint&&stored.bridgeFingerprint!==fingerprint);
+  if(!diskChanged&&!fingerprintChanged)return false;
+  const target=(fingerprint||'')+'|'+(disk||installed||running);
+  const attempts=Number((stored.reloadAttempts&&stored.reloadAttempts[target])||0);
+  if(attempts>=RELOAD_ATTEMPT_LIMIT){
+    await warnBridge('Atualização da Bridge pendente. Recarregue em chrome://extensions se o PGDAS não iniciar.');
+    return false;
+  }
+  const reloadAttempts=Object.assign({},stored.reloadAttempts||{},{[target]:attempts+1});
+  return reloadIfSafe({
+    bridgeFingerprint:fingerprint||stored.bridgeFingerprint||null,
+    reloadedForFingerprint:fingerprint||stored.bridgeFingerprint||null,
+    reloadAttempts,
+    reloadTarget:target
+  });
 }
 async function pollControl(){
   if(polling)return;
   polling=true;
   try{
-    if(await ensureExtensionFresh())return;
+    try{await ensureExtensionFresh();}catch{}
     const {enabled=true}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
     if(await runJob())return;
@@ -422,7 +428,7 @@ async function pollControl(){
 async function setupAlarm(){if(!await chrome.alarms.get('ccp-control'))await chrome.alarms.create('ccp-control',{periodInMinutes:0.5});}
 chrome.runtime.onInstalled.addListener(()=>{setupAlarm();restoreReinfAnswers();cleanupReinfOrphans();ensureExtensionFresh();});
 chrome.runtime.onStartup.addListener(()=>{setupAlarm();restoreReinfAnswers();cleanupReinfOrphans();ensureExtensionFresh();});
-if(chrome.runtime.onUpdateAvailable)chrome.runtime.onUpdateAvailable.addListener(()=>{reloadIfSafe();});
+if(chrome.runtime.onUpdateAvailable)chrome.runtime.onUpdateAvailable.addListener(()=>{ensureExtensionFresh().catch(()=>{});});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')pollControl();});
 chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&(c.enabled?.newValue||c.pilotCancelled||c.pilotPaused))pollControl();});
 setupAlarm();

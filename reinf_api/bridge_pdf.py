@@ -43,18 +43,53 @@ def capability_ok(payload):
     return version_tuple(payload.get('version')) >= version_tuple(BRIDGE_PDF_MIN_VERSION)
 
 
-def cleanup_reinf_orphans(folder=None):
-    """Remove only leftover Reinf PDF request/result files from bridge-control."""
+def _read_json(path):
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _reinf_request_fresh(request, result, now):
+    if not isinstance(request, dict) or request.get('done') or not request.get('id'):
+        return False
+    if result and result.get('id') == request.get('id'):
+        return False
+    created = request.get('created')
+    if created is None:
+        return False
+    try:
+        created = float(created)
+        now = float(now)
+    except (TypeError, ValueError):
+        return False
+    if created - now > CLOCK_SKEW_SECONDS:
+        return True
+    return now <= created + DEFAULT_PDF_TIMEOUT + CLOCK_SKEW_SECONDS
+
+
+def cleanup_reinf_orphans(folder=None, clock=None):
+    """Remove answered or stale Reinf files. Keep in-flight requests."""
     folder = root() if folder is None else folder
+    now = time.time() if clock is None else float(clock())
+    pairs = (
+        ('reinf-pdf-capability.json', 'reinf-pdf-capability-result.json'),
+        ('reinf-pdf-job.json', 'reinf-pdf-result.json'),
+    )
     removed = 0
-    for name in REINF_REQUEST_FILES + REINF_RESULT_FILES:
-        path = folder / name
-        try:
-            if path.is_file() and not path.is_symlink():
-                path.unlink()
-                removed += 1
-        except OSError:
+    for request_name, result_name in pairs:
+        request_path = folder / request_name
+        result_path = folder / result_name
+        if _reinf_request_fresh(_read_json(request_path), _read_json(result_path), now):
             continue
+        for path in (request_path, result_path):
+            try:
+                if path.is_file() and not path.is_symlink():
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                continue
     return removed
 
 
