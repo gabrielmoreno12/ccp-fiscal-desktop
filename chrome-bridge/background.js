@@ -88,21 +88,60 @@ chrome.alarms.create('cleanup-archived',{periodInMinutes:1});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cleanup-archived')serializeTracking(cleanArchivedDownloads).catch(()=>{});});
 let polling=false;
 const commands=['ping','inspect','controls','open-profile','profile-form','pgdas-menu','open-pgdas','documents-menu','fill-cnpj','verify-profile','open-simples','period-form','fill-period','official-table','monthly-menu','query-menu'];
-try{importScripts('reinf_pdf.js');}catch{}
+let reinfPdfReady=false;
+try{importScripts('reinf_pdf.js');reinfPdfReady=typeof ReinfPdfNav!=='undefined';}catch{reinfPdfReady=false;}
+const reinfAnswered=new Set();
+const REINF_SKEW_SECONDS=2;
+function reinfNow(){return Date.now()/1000;}
+function reinfExpired(req, fallbackTimeout){
+  if(!req||req.created==null||req.created==='')return false;
+  const created=Number(req.created), timeout=Number(req.timeout!=null?req.timeout:fallbackTimeout);
+  if(!Number.isFinite(created)||!Number.isFinite(timeout))return true;
+  const now=reinfNow();
+  if(created-now>REINF_SKEW_SECONDS)return false;
+  return now>created+timeout+REINF_SKEW_SECONDS;
+}
+function reinfPending(req, fallbackTimeout){
+  return !!(req&&req.id&&!req.done&&!reinfAnswered.has(req.id)&&!reinfExpired(req, fallbackTimeout));
+}
+async function rememberReinfAnswer(id){
+  if(!id)return;
+  reinfAnswered.add(id);
+  try{
+    const {reinfAnsweredIds=[]}=await chrome.storage.local.get('reinfAnsweredIds');
+    const next=[id,...reinfAnsweredIds.filter(x=>x!==id)].slice(0,40);
+    await chrome.storage.local.set({reinfAnsweredIds:next});
+  }catch{}
+}
+async function restoreReinfAnswers(){
+  try{
+    const {reinfAnsweredIds=[]}=await chrome.storage.local.get('reinfAnsweredIds');
+    for(const id of reinfAnsweredIds)reinfAnswered.add(id);
+  }catch{}
+}
+async function cleanupReinfOrphans(){
+  try{await native({action:'reinf-pdf-cleanup'});}catch{}
+}
 async function runReinfPdfCapability(){
   const polled=await native({action:'reinf-pdf-capability-poll'});
   const req=polled&&polled.request;
-  if(!req||!req.id||req.done)return false;
+  if(!reinfPending(req, 8))return false;
   await native({action:'reinf-pdf-capability-result',result:{
     id:req.id,ok:true,protocol:12,reinfPdf:true,
     version:chrome.runtime.getManifest().version
   }});
+  await rememberReinfAnswer(req.id);
   return true;
 }
 async function runReinfPdf(){
   const polled=await native({action:'reinf-pdf-poll'});
   const job=polled&&polled.job;
-  if(!job||!job.id||job.done)return false;
+  if(!reinfPending(job, 150))return false;
+  try{
+  if(!reinfPdfReady){
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:'Módulo de PDF Reinf indisponível'}});
+    return true;
+  }
   const tabs=await chrome.tabs.query({});
   const tab=tabs.find(t=>/^https:\/\/(cav|www3\.cav)\.receita\.(fazenda|economia|federal)\.gov\.br\//i.test(t.url||''));
   if(!tab){
@@ -170,17 +209,74 @@ async function runReinfPdf(){
   }catch(e){
     await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:String(e&&e.message||e)}});
   }
+  }finally{
+    await rememberReinfAnswer(job.id);
+  }
   return true;
+}
+let reloadScheduled=false;
+function versionAtLeast(value, minimum){
+  const a=String(value||'').split('.').map(n=>parseInt(n,10)||0);
+  const b=String(minimum||'').split('.').map(n=>parseInt(n,10)||0);
+  for(let i=0;i<3;i++){if((a[i]||0)>(b[i]||0))return true;if((a[i]||0)<(b[i]||0))return false;}
+  return true;
+}
+async function diskManifestVersion(){
+  if(typeof fetch!=='function'||!chrome.runtime.getURL)return null;
+  const disk=await (await fetch(chrome.runtime.getURL('manifest.json'),{cache:'no-store'})).json();
+  return disk&&disk.version||null;
+}
+async function reloadIfSafe(){
+  if(reloadScheduled||typeof chrome.runtime.reload!=='function')return false;
+  reloadScheduled=true;
+  const {pilot}=await chrome.storage.local.get('pilot');
+  if(pilot&&['submitting','confirmed'].includes(pilot.stage)){reloadScheduled=false;return false;}
+  try{await chrome.storage.local.set({status:'Arquivos da Bridge atualizados. Recarregando a extensão.'});}catch{}
+  chrome.runtime.reload();
+  return true;
+}
+async function ensureExtensionFresh(){
+  if(!chrome.runtime||typeof chrome.runtime.getManifest!=='function')return false;
+  const running=chrome.runtime.getManifest().version;
+  let stale=false;
+  try{
+    const disk=await diskManifestVersion();
+    if(disk&&disk!==running)stale=true;
+  }catch{}
+  try{
+    const info=await native({action:'installed-version'});
+    if(info&&info.version&&info.version!==running)stale=true;
+    if(info&&info.fingerprint){
+      const stored=await chrome.storage.local.get(['bridgeFingerprint','reloadedForFingerprint']);
+      if(stored.bridgeFingerprint&&stored.bridgeFingerprint!==info.fingerprint){
+        if(stored.reloadedForFingerprint!==info.fingerprint)stale=true;
+        else await chrome.storage.local.set({bridgeFingerprint:info.fingerprint});
+      }else if(!stored.bridgeFingerprint){
+        await chrome.storage.local.set({bridgeFingerprint:info.fingerprint});
+      }
+    }
+  }catch{}
+  if(!reinfPdfReady&&versionAtLeast(running,'0.13.0'))stale=true;
+  if(!stale)return false;
+  const reloaded=await reloadIfSafe();
+  if(reloaded){
+    try{
+      const info=await native({action:'installed-version'});
+      if(info&&info.fingerprint)await chrome.storage.local.set({reloadedForFingerprint:info.fingerprint,bridgeFingerprint:info.fingerprint});
+    }catch{}
+  }
+  return reloaded;
 }
 async function pollControl(){
   if(polling)return;
   polling=true;
   try{
+    if(await ensureExtensionFresh())return;
     const {enabled=true}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
     if(await runJob())return;
-    if(await runReinfPdfCapability())return;
-    if(await runReinfPdf())return;
+    try{await runReinfPdfCapability();}catch{}
+    try{await runReinfPdf();}catch{}
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
     if(!commands.includes(p?.command)||!/^[a-f0-9]{32}$/.test(p.id))return;
     let screen=null,values=null;
@@ -324,11 +420,14 @@ async function pollControl(){
   finally{polling=false;}
 }
 async function setupAlarm(){if(!await chrome.alarms.get('ccp-control'))await chrome.alarms.create('ccp-control',{periodInMinutes:0.5});}
-chrome.runtime.onInstalled.addListener(setupAlarm);
-chrome.runtime.onStartup.addListener(setupAlarm);
+chrome.runtime.onInstalled.addListener(()=>{setupAlarm();restoreReinfAnswers();cleanupReinfOrphans();ensureExtensionFresh();});
+chrome.runtime.onStartup.addListener(()=>{setupAlarm();restoreReinfAnswers();cleanupReinfOrphans();ensureExtensionFresh();});
+if(chrome.runtime.onUpdateAvailable)chrome.runtime.onUpdateAvailable.addListener(()=>{reloadIfSafe();});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='ccp-control')pollControl();});
 chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&(c.enabled?.newValue||c.pilotCancelled||c.pilotPaused))pollControl();});
 setupAlarm();
+restoreReinfAnswers();
+ensureExtensionFresh().catch(()=>{});
 
 // Runs in an isolated world. Probe first, then re-evaluate inside the same document.
 function portalStep(j, phase, execute=false, expected=null) {

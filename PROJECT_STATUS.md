@@ -10,7 +10,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.10 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (69.017.384 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
-| Bridge | 0.13.0 | Código da extensão nesta branch; protocolo 12 preservado |
+| Bridge | 0.13.1 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
 ## Último commit aprovado (fonte da beta.10)

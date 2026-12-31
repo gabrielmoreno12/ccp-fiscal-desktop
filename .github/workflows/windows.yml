@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/test_bridge_flow.js tests/test_bridge_diagnostic.js
+      - run: node --test tests/test_bridge_flow.js tests/test_bridge_diagnostic.js tests/test_risk013_reinf_pgdas.js tests/test_risk013_sw_pgdas.js tests/test_risk013_update.js
       - run: python -m pip install "playwright>=1.50,<2"
       - run: python tests/slate_browser.py
       - shell: powershell
