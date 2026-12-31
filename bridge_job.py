@@ -56,9 +56,12 @@ def cancel():
 
 def _cancel():
     j=active()
-    if j and (status(j['id']) or {}).get('stage') not in TERMINAL:
-        ledger.record(j,'cancelled')
     (root()/'job.json').unlink(missing_ok=True)
+    if j and (status(j['id']) or {}).get('stage') not in TERMINAL:
+        # A busy monitor must never leave an operator-cancelled job live.
+        import sqlite3
+        try:ledger.record(j,'cancelled')
+        except (sqlite3.Error,OSError):pass
     if j:
         (root()/('live-'+j['id'])).unlink(missing_ok=True)
         for kind in ('receipt','guide'):

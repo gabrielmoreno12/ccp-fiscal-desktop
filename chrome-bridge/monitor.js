@@ -82,7 +82,7 @@ function records(){
    const complete=d.files?.receipt?.available&&(d.das==='0.00'||d.files?.guide?.available);
    const status=state==='skipped'?'Pulado':state==='divergent'?'Divergência':
      state&&['blocked','existing','identity','payroll','unknown','cancelled'].includes(state)?'Pendente':
-     complete?'Concluído':d.id===j?.id?'Em andamento':'Pendente';
+     complete&&(d.id!==j?.id||state==='complete')?'Concluído':d.id===j?.id?'Em andamento':'Pendente';
    const row={...d,status,stage:state,previous:[]};
    if(!prev)groups.set(key,row);
    else if(d.id===j?.id){row.previous=[prev,...prev.previous];groups.set(key,row);}

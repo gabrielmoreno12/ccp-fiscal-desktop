@@ -567,3 +567,18 @@ test('Preserva folha preenchida e recusa alteração concorrente antes de calcul
  assert.deepEqual(f.clicks,[]);
  assert.equal(b.value,'');
 });
+
+test('Pedido de salto simultâneo à reserva impede o clique sem liberar reenvio',async()=>{
+ const x=runtimeFixture(),runtime=x.context.chrome.runtime,send=runtime.sendNativeMessage;
+ runtime.sendNativeMessage=async(name,msg,cb)=>{
+   const response=await send(name,msg,cb);
+   if(msg.action==='reserve')x.stored.pilotSkip=x.j.id;
+   return response;
+ };
+ await vm.runInContext('runJob()',x.context);
+ assert.equal(x.events.at(-1),'unknown');
+ assert.equal(x.events.filter(e=>e==='reserve').length,1);
+ assert.ok(!x.clicks.includes('Transmitir'));
+ await vm.runInContext('runJob()',x.context);
+ assert.ok(!x.clicks.includes('Transmitir'));
+});

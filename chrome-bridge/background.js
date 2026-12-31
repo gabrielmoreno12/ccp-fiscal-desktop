@@ -824,9 +824,11 @@ async function runJob(){
   const allowed=async()=>{
     const v=await chrome.storage.local.get(['pilotPaused','pilotCancelled','pilotSkip','enabled']);
     if(v.pilotCancelled===j.id){await report('cancelled');return false;}
-    if(v.pilotSkip===j.id&&j.mode==='pgdas-v2'&&!state.reserved){
-      await report('skipped');
-      return false;
+    if(v.pilotSkip===j.id&&j.mode==='pgdas-v2'){
+      // A request can race with reserve(). Stop before clicking even when
+      // the reservation already won. Never release the guard on uncertainty.
+      if(!state.reserved){await report('skipped');return false;}
+      if(state.stage==='submitting'){await report('unknown');return false;}
     }
     if(v.enabled===false||v.pilotPaused===j.id){
       if(state.stage==='submitting'){await report('unknown');return false;}
@@ -972,6 +974,7 @@ async function runJob(){
           const [done]=await inject({tabId:tab.id,documentIds:[documentId]},phase,true,r.next,r.payroll).catch(()=>[]);
           if(done?.result?.error)return report(done.result.error,{reason:done.result.reason,total:done.result.total});
           if(!done&&capturing)return report('unknown');
+          if(done&&!done.result&&!reserved&&!capturing)return restart();
           if(done&&done.result?.next!==r.next)return report(reserved?'unknown':'blocked');
           if(reserved&&done?.result?.sent)await report('sent',{sent:done.result.sent});
           if(!reserved&&!capturing){
