@@ -1,3 +1,7 @@
+# Unreleased
+
+- RISK-014: a fase Geração de DAS deixa de bloquear com identidade quando a tela omite o PA e o vencimento cai em janeiro do ano seguinte. O parser confere o CNPJ da matriz (não o do titular/procurador), o período quando ele aparece, um único Principal no bloco Principal/Multa/Juros/Total e os totais das tabelas. Duas tabelas "Total geral" iguais seguem; totais divergentes bloqueiam. Bridge 0.13.1. Se o RISK-013 também publicar 0.13.1, a versão final da Bridge fica a combinar no merge.
+
 # v0.99-beta.10
 
 - FEAT-007: tela EFD-Reinf para lote de R-2099 sem movimento de todas as empresas cadastradas, com um certificado de procurador do perfil, `ideContri` da empresa cliente, progresso, recibo, erro por empresa e retomada de pendentes.
