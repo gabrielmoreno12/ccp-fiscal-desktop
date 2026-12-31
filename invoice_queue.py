@@ -1,4 +1,5 @@
 """One local, restartable NFS-e list. Never persist credentials or invoice payloads."""
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
 from batch import parse_companies
@@ -6,6 +7,15 @@ from bridge_control import write
 from core import HOSTS
 
 FILE='fila-nfse.json'
+
+
+def synced_at():
+    try:
+        from zoneinfo import ZoneInfo
+        tz=ZoneInfo('America/Sao_Paulo')
+    except Exception:
+        tz=timezone(timedelta(hours=-3))
+    return datetime.now(tz).isoformat(timespec='seconds')
 
 
 def plan(cfg, companies, profile):
@@ -28,6 +38,14 @@ def read(base):
             or data['month'] not in [f'{m:02d}' for m in range(1,13)]
             or data['year'] not in map(str,range(2000,2101))):
         raise ValueError('Fila de consultas inválida')
+    results=data.get('results')
+    if results is not None:
+        if not isinstance(results,dict) or not set(results)<=set(ids):
+            raise ValueError('Fila de consultas inválida')
+        for rec in results.values():
+            if (not isinstance(rec,dict) or not isinstance(rec.get('status'),str) or not rec['status']
+                    or rec.get('complete') not in (True,False,None)):
+                raise ValueError('Fila de consultas inválida')
     return data
 
 
@@ -60,3 +78,25 @@ def complete(base,data,cnpj,result):
     updated=dict(data,done=data['done']+[cnpj])
     save(base,updated)
     data.update(updated)
+
+
+def record_outcome(base, data, cnpj, status, result=None, error=''):
+    """Persist the visible lote summary. Incomplete and error stay explicit."""
+    if cnpj not in data['companies'] or not isinstance(status,str) or not status:
+        raise ValueError('Resultado do lote inválido')
+    complete=bool(result and result.get('complete') is True)
+    notes=len(result['rows']) if isinstance(result,dict) and isinstance(result.get('rows'),list) else None
+    imported=result.get('imported') if isinstance(result,dict) else None
+    normal=None
+    if isinstance(result,dict) and isinstance(result.get('totals'),dict) and 'NORMAL' in result['totals']:
+        normal=str(result['totals']['NORMAL'])
+    entry=dict(status=status, complete=complete if result is not None else False,
+               company=(result or {}).get('company','') if isinstance(result,dict) else '',
+               notes=notes, imported=imported if type(imported) is int else None,
+               normal=normal, error=str(error or ''), synced_at=synced_at())
+    results=dict(data.get('results') or {})
+    results[cnpj]=entry
+    updated=dict(data, results=results)
+    save(base, updated)
+    data.update(updated)
+    return entry
