@@ -89,5 +89,7 @@ class SlateRowColors(unittest.TestCase):
                         self.assertEqual(window.table.item(2,3).foreground().color().name(),'#86efac' if dark else '#075521')
                 finally:
                     window.close()
+                    import backup_ui
+                    backup_ui.release(window)
                     window.deleteLater()
                     qt.processEvents()

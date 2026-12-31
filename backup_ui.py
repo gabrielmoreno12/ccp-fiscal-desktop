@@ -1,7 +1,8 @@
 """Backup dialog. Heavy disk access runs outside the GUI thread."""
 from pathlib import Path
 from queue import SimpleQueue
-from threading import Thread
+from threading import Event, Thread
+import time
 
 from PySide6.QtCore import QTimer,QUrl
 from PySide6.QtGui import QDesktopServices
@@ -10,38 +11,105 @@ from PySide6.QtWidgets import (QDialog,QComboBox,QVBoxLayout,QHBoxLayout,QLabel,
 import bridge_job
 import fiscal_backup as backup
 
+CLOSE_WAIT=15.0
+CANCEL_WAIT=8.0
+
 
 def idle(w):
     return (not w.busy and not w.update_busy and w.das_button.isEnabled()
             and not w.archiving() and not w.lot_pending() and not bridge_job.active())
 
 
+def alive(w):
+    thread=getattr(w,'backup_thread',None)
+    return thread is not None and thread.is_alive()
+
+
+def join_backup(w, timeout):
+    thread=getattr(w,'backup_thread',None)
+    if thread is None:
+        return True
+    deadline=time.monotonic()+float(timeout)
+    while thread.is_alive() and time.monotonic()<deadline:
+        QApplication.processEvents()
+        thread.join(0.05)
+    return not thread.is_alive()
+
+
+def request_cancel(w):
+    cancel=getattr(w,'backup_cancel',None)
+    if cancel is not None:
+        cancel.set()
+
+
+def release(w, timeout=8.0):
+    """Join backup and history threads so the profile files can be removed."""
+    if alive(w):
+        request_cancel(w)
+        join_backup(w, timeout)
+    reader=getattr(w,'history_reader',None)
+    if reader is not None and reader.is_alive():
+        reader.join(3.5)
+    if not alive(w):
+        w.backup_running=False
+
+
+def confirm_close(parent):
+    box=QMessageBox(parent)
+    box.setWindowTitle('Backup em andamento')
+    box.setText('Há um backup em andamento. Aguardar a conclusão ou cancelar o backup?')
+    wait=box.addButton('Aguardar',QMessageBox.ButtonRole.AcceptRole)
+    cancel=box.addButton('Cancelar backup',QMessageBox.ButtonRole.DestructiveRole)
+    stay=box.addButton('Continuar no Desktop',QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(wait)
+    box.exec()
+    clicked=box.clickedButton()
+    if clicked is cancel:
+        return 'cancel'
+    if clicked is stay or clicked is None:
+        return 'stay'
+    return 'wait'
+
+
+def unfinished_message(w, joined):
+    leftover=backup.temps_remain(w.base)
+    if joined and not leftover:
+        return 'O backup não foi concluído. Nenhum arquivo parcial ficou na pasta de backups.'
+    return ('O backup não foi concluído e ainda está sendo interrompido. '
+            'Um arquivo temporário pode permanecer e será limpo na próxima inicialização.')
+
+
 def install(w):
     w.backup_running=False
     w.backup_thread=None
+    w.backup_cancel=Event()
+    removed=backup.cleanup_orphans(w.base, backup_running=False)
+    if removed:
+        w.record('Aplicativo: temporários de backup órfãos removidos: '+str(len(removed)))
     timer=QTimer(w)
     w.daily_timer=timer
     verified={}
     def start():
-        if w.backup_running or QApplication.activeModalWidget() or not idle(w):return
+        if w.backup_running or alive(w) or QApplication.activeModalWidget() or not idle(w):return
         w.backup_running=True
+        w.backup_cancel.clear()
         timer.setInterval(3600000)
         base=w.base
         output=w.q
         def task():
             try:
-                backup.daily(base,verified)
+                backup.daily(base,verified,cancel=w.backup_cancel)
                 output.put(('backup_end',True))
             except Exception:output.put(('backup_end',False))
-        worker=Thread(target=task,daemon=True)
-        w.backup_thread=worker
-        worker.start()
+        thread=Thread(target=task,daemon=False)
+        w.backup_thread=thread
+        thread.start()
     timer.timeout.connect(start)
     timer.start(15000)
 
 
 def show(w):
-    if w.backup_running or not idle(w):
+    if w.backup_running or alive(w) or not idle(w):
         QMessageBox.information(w,'Backups','Aguarde o fim das consultas, envios, gravações e atualizações.')
         return
     dialog=Backups(w)
@@ -91,7 +159,8 @@ class Backups(QDialog):
 
     def reload(self,extra=None):
         self.copies.clear()
-        paths=[p.parent for p in backup.folder(self.base).glob('*/manifesto.json') if not p.parent.is_symlink()]
+        paths=[p.parent for p in backup.folder(self.base).glob('*/manifesto.json')
+               if not p.parent.is_symlink() and not p.parent.name.startswith('.')]
         for p in sorted(paths,key=lambda f:f.stat().st_mtime,reverse=True):
             self.copies.addItem(p.name,str(p))
         if extra:
@@ -123,7 +192,9 @@ class Backups(QDialog):
         root=backup.folder(self.base)
         root.mkdir(parents=True,exist_ok=True)
         chosen=QFileDialog.getExistingDirectory(self,'Destino da nova cópia',str(root))
-        if chosen:self.work('create',lambda:backup.snapshot(self.base,destination=Path(chosen)))
+        if chosen:
+            cancel=getattr(self.parent(),'backup_cancel',None)
+            self.work('create',lambda:backup.snapshot(self.base,destination=Path(chosen),cancel=cancel))
 
     def verify(self):
         if self.copies.currentData():
@@ -148,18 +219,30 @@ class Backups(QDialog):
         self.waiting=True
         self.setEnabled(False)
         self.message.setText('Verificando arquivos…')
+        parent=self.parent()
+        if parent is not None:
+            parent.backup_running=True
+            cancel=getattr(parent,'backup_cancel',None)
+            if cancel is not None:
+                cancel.clear()
         def run():
             try:self.results.put((action,fn()))
             except Exception as exc:
-                self.results.put(('error',str(exc) if type(exc) is ValueError else type(exc).__name__))
+                self.results.put(('error',str(exc) if type(exc) in (ValueError,backup.BackupCancelled) else type(exc).__name__))
         self.timer.start(100)
-        Thread(target=run,daemon=True).start()
+        thread=Thread(target=run,daemon=False)
+        if parent is not None:
+            parent.backup_thread=thread
+        thread.start()
 
     def receive(self):
         if self.results.empty():return
         self.timer.stop()
         self.waiting=False
         self.setEnabled(True)
+        parent=self.parent()
+        if parent is not None:
+            parent.backup_running=False
         action,result=self.results.get()
         if action=='error':self.message.setText('Operação interrompida — '+result)
         elif action=='create':

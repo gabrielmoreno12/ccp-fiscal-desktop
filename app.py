@@ -2252,6 +2252,26 @@ class Window(QMainWindow):
                     e.ignore()
                     return
                 jobs.cancel()
+            if backup_ui.alive(self):
+                choice=backup_ui.confirm_close(self)
+                if choice=='stay':
+                    e.ignore()
+                    return
+                if choice=='cancel':
+                    backup_ui.request_cancel(self)
+                    joined=backup_ui.join_backup(self, backup_ui.CANCEL_WAIT)
+                else:
+                    joined=backup_ui.join_backup(self, backup_ui.CLOSE_WAIT)
+                    if not joined:
+                        e.ignore()
+                        return
+                if not joined or backup_ui.alive(self):
+                    QMessageBox.warning(self,'Backup em andamento',
+                        backup_ui.unfinished_message(self, joined and not backup_ui.alive(self)))
+                elif choice=='cancel':
+                    QMessageBox.warning(self,'Backup em andamento',
+                        backup_ui.unfinished_message(self, True))
+            self.backup_running=False
             if hasattr(self,'stop_pgdas_clock'):
                 self.stop_pgdas_clock()
             # close() can leave the window alive until Qt processes deferred deletion.
@@ -2264,9 +2284,6 @@ class Window(QMainWindow):
             # monitor.sqlite3 before Windows releases this profile on exit.
             if self.history_reader is not None and self.history_reader.is_alive():
                 self.history_reader.join(timeout=3.5)
-            backup_thread=getattr(self,'backup_thread',None)
-            if backup_thread is not None and backup_thread.is_alive():
-                backup_thread.join(timeout=30)
             self.homologacao.shutdown()
             e.accept()
 if __name__=='__main__':
