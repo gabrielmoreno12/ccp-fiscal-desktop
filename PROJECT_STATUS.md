@@ -41,7 +41,7 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 - Debounce e cache em memória na leitura de validade do certificado A1 nas Configurações, sem PKCS12/keyring a cada tecla
 - Cronômetro de transmissão na aba PGDAS-D, com parada após o último PDF da última empresa
 - Cliente REST da EFD-Reinf para R-1000 de inclusão, R-2099 sem movimento e consulta de lote.
-- Tela EFD-Reinf com lote de R-2099 sem movimento, consulta/marcação de R-1000 e fase 2 do PDF oficial pela Bridge após o envio de todas as empresas. DCTFWeb permanece fora. A captura autenticada do PDF no e-CAC ainda precisa de homologação real.
+- Tela EFD-Reinf com lote de R-2099 sem movimento, consulta/marcação de R-1000 e fase 2 do PDF oficial pela Bridge após o envio de todas as empresas. A trava do lote é renovada a cada empresa e reconferida antes de cada POST. DCTFWeb permanece fora. A captura autenticada do PDF no e-CAC ainda precisa de homologação real; o fluxo Desktop → host → extensão foi exercitado com simulador, sem e-CAC.
 
 ## Pendências e divergências conhecidas
 

@@ -129,6 +129,13 @@ class LeaseBusy(StoreError):
     pass
 
 
+class LeaseLost(StoreError):
+    pass
+
+
+R1000_CACHE_TTL_SECONDS = 30 * 60
+
+
 def base_dir(base=None):
     if base is not None:
         return Path(base)
@@ -423,6 +430,64 @@ def acquire_batch_lease(competencia, env, owner=None, now=None, base=None):
     return owner
 
 
+def heartbeat_batch_lease(competencia, env, owner, now=None, base=None):
+    import time
+    now = time.time() if now is None else now
+    with transaction(base) as db:
+        row = db.execute(
+            'SELECT owner, expires_at FROM batch_leases WHERE competencia=? AND env=?',
+            (competencia, env),
+        ).fetchone()
+        if not row or row['owner'] != owner:
+            raise LeaseLost('A trava do lote EFD-Reinf não pertence mais a este envio')
+        db.execute(
+            'UPDATE batch_leases SET expires_at=? WHERE competencia=? AND env=? AND owner=?',
+            (now + LEASE_SECONDS, competencia, env, owner),
+        )
+    return owner
+
+
+def batch_lease_held(competencia, env, owner, now=None, base=None):
+    import time
+    now = time.time() if now is None else now
+    with connect(base) as db:
+        row = db.execute(
+            'SELECT owner, expires_at FROM batch_leases WHERE competencia=? AND env=?',
+            (competencia, env),
+        ).fetchone()
+        return bool(row and row['owner'] == owner and row['expires_at'] > now)
+
+
+def guard_pre_post(company, competencia, env, owner, now=None, base=None):
+    """In one transaction: refuse POST if send is already conclusive/in-flight or lease lost."""
+    import time
+    now = time.time() if now is None else now
+    with transaction(base) as db:
+        lease = db.execute(
+            'SELECT owner, expires_at FROM batch_leases WHERE competencia=? AND env=?',
+            (competencia, env),
+        ).fetchone()
+        if not lease or lease['owner'] != owner or lease['expires_at'] <= now:
+            raise LeaseLost('A trava do lote EFD-Reinf não pertence mais a este envio')
+        rows = db.execute(
+            '''SELECT status, receipt, event_type FROM attempts
+               WHERE company=? AND competencia=? ORDER BY id''',
+            (company, competencia),
+        ).fetchall()
+        for row in rows:
+            if row['event_type'] != 'R-2099':
+                continue
+            if row['status'] in ('accepted', 'already_exists') and row['receipt']:
+                return 'accepted'
+            if row['status'] in ('uncertain', 'processing', 'posting', 'sent', 'incomplete', 'prepared'):
+                return row['status']
+        db.execute(
+            'UPDATE batch_leases SET expires_at=? WHERE competencia=? AND env=? AND owner=?',
+            (now + LEASE_SECONDS, competencia, env, owner),
+        )
+        return 'ok'
+
+
 def release_batch_lease(competencia, env, owner, base=None):
     with transaction(base) as db:
         db.execute(
@@ -556,12 +621,31 @@ def r1000_consultas(company, base=None):
         )]
 
 
-def r1000_consulta_vigente(company, competencia, base=None):
+def r1000_consulta_vigente(company, competencia, base=None, now=None, ttl=None):
+    from datetime import datetime
     from reinf_api.contribuinte import periodo_cobre
+    from reinf_api.timeutil import sao_paulo_now, sao_paulo_tz
+    ttl = R1000_CACHE_TTL_SECONDS if ttl is None else ttl
+    current = now or sao_paulo_now()
+    if isinstance(current, (int, float)):
+        current = datetime.fromtimestamp(current, sao_paulo_tz())
     for row in r1000_consultas(company, base):
-        if row['http'] == 200 and row['cd_retorno'] == 1 and periodo_cobre(
-                row['ini_valid'], row['fim_valid'], competencia):
-            return row
+        if row['http'] != 200 or row['cd_retorno'] != 1:
+            continue
+        if not periodo_cobre(row['ini_valid'], row['fim_valid'], competencia):
+            continue
+        stamp = row.get('synced_at')
+        if not stamp:
+            continue
+        try:
+            cached = datetime.fromisoformat(stamp)
+        except ValueError:
+            continue
+        if cached.tzinfo is None:
+            cached = cached.replace(tzinfo=sao_paulo_tz())
+        if (current - cached).total_seconds() > ttl:
+            continue
+        return row
     return None
 
 

@@ -27,10 +27,35 @@ def handle(msg):
         except (OSError,ValueError):
             return {'job':None}
         return {'job':job}
+    if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-chunk':
+        import base64, re
+        token=msg.get('id','')
+        if not re.fullmatch(r'[a-f0-9]{32}', token):
+            raise ValueError('Pacote inválido')
+        folder=bridge_control.root()
+        path=folder/('reinf-pdf-'+token+'.part')
+        chunk=base64.b64decode(msg.get('data') or '', validate=True)
+        offset=int(msg.get('offset') or 0)
+        size=path.stat().st_size if path.exists() else 0
+        if not chunk or len(chunk)>24576 or offset!=size or size+len(chunk)>20*1024*1024:
+            raise ValueError('Bloco inválido')
+        with path.open('ab') as stream:
+            stream.write(chunk)
+        return {'ok':True}
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-result':
         if not isinstance(msg.get('result'),dict):
             raise ValueError('Resultado de PDF inválido')
-        bridge_control.write(bridge_control.root()/'reinf-pdf-result.json', msg['result'])
+        result=dict(msg['result'])
+        token=result.get('id','')
+        part=bridge_control.root()/('reinf-pdf-'+str(token)+'.part')
+        if result.get('ok') and part.is_file():
+            raw=part.read_bytes()
+            if not raw.startswith(b'%PDF-'):
+                raise ValueError('PDF inválido')
+            final=bridge_control.root()/('reinf-pdf-'+str(token)+'.pdf')
+            part.replace(final)
+            result['pdf_path']=str(final)
+        bridge_control.write(bridge_control.root()/'reinf-pdf-result.json', result)
         return {'ok':True}
     if isinstance(msg,dict) and msg.get('action') in ('pdf-chunk','pdf-finish','pdf-abort'):
         import base64, re

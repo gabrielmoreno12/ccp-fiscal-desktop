@@ -52,4 +52,4 @@ Desktop e Bridge podem evoluir de forma semi-independente. Releases do Desktop p
 
 A integração está funcional nas releases recentes. Handshake formal de compatibilidade e documentação detalhada de todos os comandos ainda estão em evolução.
 
-FEAT-007 acrescenta `reinf-pdf-capability`, `reinf-pdf-poll` e `reinf-pdf-result` sem alterar o protocolo 12 nem a versão 0.12.0. Bridge antiga ignora essas ações; o Desktop deixa a fase 2 em `pdf_pendente`.
+FEAT-007 acrescenta `reinf-pdf-capability`, `reinf-pdf-poll`, `reinf-pdf-chunk` e `reinf-pdf-result` sem alterar o protocolo 12 nem a versão 0.12.0. A extensão navega o Totalizador, confere o recibo, captura o PDF oficial e envia os bytes em blocos. O Desktop espera até 150 s por empresa. Bridge antiga ignora essas ações; o Desktop deixa a fase 2 em `pdf_pendente`. Relatório ausente vira `pdf_erro` com `relatório indisponível`.

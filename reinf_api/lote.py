@@ -45,6 +45,18 @@ def _control(cfg):
     return cfg.get('control') or Control()
 
 
+def _clock(cfg):
+    clock = (cfg or {}).get('clock')
+    if clock is not None:
+        return clock
+    import time
+    return time.time
+
+
+class LeaseAbort(RuntimeError):
+    """Lease lost; remaining companies stay pending."""
+
+
 def _emit_progress(emit_fn, payload):
     if emit_fn:
         emit_fn(payload)
@@ -159,7 +171,8 @@ def process_company(company, cfg, log=None, base=None):
     payload = dict(cfg, cnpj=company, nr_insc=company, company=header, competencia=competencia)
     try:
         control.checkpoint()
-        result = send_r2099_sem_movimento(payload, log=log, base=base)
+        from reinf_api.send_mode import send_r2099
+        result = send_r2099(payload, log=log, base=base)
     except Cancelled:
         latest = _mark_inflight_uncertain(
             company, competencia, base, 'cancelado em voo; consulte o protocolo')
@@ -170,6 +183,8 @@ def process_company(company, cfg, log=None, base=None):
             attempt_id=(latest or {}).get('id'), base=base)
         raise
     except ProductionBlocked:
+        raise
+    except store.LeaseLost:
         raise
     except NETWORK_ERRORS:
         latest = _mark_inflight_uncertain(
@@ -242,10 +257,22 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
         # The official cap of 50 events per lote remains enforced by wrap_lote.
         pass
 
-    owner = store.acquire_batch_lease(competencia, env, base=base)
+    clock = _clock(cfg)
+    owner = store.acquire_batch_lease(competencia, env, now=clock(), base=base)
+    cfg = dict(cfg, batch_owner=owner, clock=clock)
     results = []
     try:
         for index, (cnpj, header, meta) in enumerate(headers):
+            try:
+                store.heartbeat_batch_lease(competencia, env, owner, now=clock(), base=base)
+            except store.LeaseLost:
+                for rest_cnpj, rest_header, rest_meta in headers[index:]:
+                    rest_chosen = selected_set is None or rest_header in selected_set
+                    if rest_chosen:
+                        store.save_batch_item(
+                            competencia, env, rest_header, selected=True, status='pending',
+                            error=None, base=base)
+                raise LeaseAbort('Trava do lote perdida; empresas restantes ficam pendentes')
             chosen = selected_set is None or header in selected_set
             previous = store.batch_item(competencia, env, header, base)
             if not chosen:
@@ -262,7 +289,7 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
                     'status': 'desmarcada', 'company': header,
                 })
                 continue
-            if resume and previous and previous.get('status') in ('accepted',) and previous.get('receipt'):
+            if previous and previous.get('status') in ('accepted',) and previous.get('receipt'):
                 results.append(previous)
                 _emit_progress(emit_fn, {
                     'index': index + 1, 'total': len(headers), 'code': meta.get('code'),
@@ -293,6 +320,17 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
                 raise
             except ProductionBlocked:
                 raise
+            except store.LeaseLost:
+                store.save_batch_item(
+                    competencia, env, header, selected=True, status='pending',
+                    error=None, base=base)
+                for rest_cnpj, rest_header, rest_meta in headers[index + 1:]:
+                    rest_chosen = selected_set is None or rest_header in selected_set
+                    if rest_chosen:
+                        store.save_batch_item(
+                            competencia, env, rest_header, selected=True, status='pending',
+                            error=None, base=base)
+                raise LeaseAbort('Trava do lote perdida; empresas restantes ficam pendentes')
             except Exception as exc:
                 store.save_batch_item(
                     competencia, env, header, selected=True, status='failed',
@@ -310,6 +348,10 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
         for cnpj, header, meta in headers:
             if selected_set is not None and header not in selected_set:
                 continue
+            try:
+                store.heartbeat_batch_lease(competencia, env, owner, now=clock(), base=base)
+            except store.LeaseLost:
+                raise LeaseAbort('Trava do lote perdida; PDFs restantes ficam pendentes')
             item = store.batch_item(competencia, env, header, base)
             if not item or item.get('status') != 'accepted' or not item.get('receipt'):
                 pdf_results.append(item)
@@ -319,6 +361,9 @@ def execute_batch(companies, cfg, selected=None, log=None, emit_fn=None, base=No
                 meta_row = dict(meta_row, cnpj=cnpj)
             pdf_results.append(download_company_pdf(meta_row, cfg, competencia, env, header, base) or item)
         return pdf_results
+    except LeaseAbort:
+        return [store.batch_item(competencia, env, header, base) for _c, header, _m in headers
+                if selected_set is None or header in selected_set]
     finally:
         store.release_batch_lease(competencia, env, owner, base)
 
@@ -340,19 +385,27 @@ def resume_pdf_only(companies, cfg, selected=None, base=None):
     from reinf_api.pdf import download_company_pdf
     env, _tp = resolve_environment(cfg)
     competencia = competencia_ok(cfg['competencia'])
+    clock = _clock(cfg)
+    owner = store.acquire_batch_lease(competencia, env, now=clock(), base=base)
     selected_set = None if selected is None else {company_header(item) for item in selected}
     results = []
-    for item in companies:
-        cnpj = item['cnpj'] if isinstance(item, dict) else item
-        header = company_header(cnpj)
-        if selected_set is not None and header not in selected_set:
-            continue
-        row = store.batch_item(competencia, env, header, base)
-        if not row or row.get('status') != 'accepted' or not row.get('receipt'):
-            continue
-        if row.get('pdf_status') == 'pdf_ok':
-            results.append(row)
-            continue
-        meta = item if isinstance(item, dict) else {'cnpj': cnpj}
-        results.append(download_company_pdf(meta, cfg, competencia, env, header, base))
-    return results
+    try:
+        for item in companies:
+            control = _control(cfg)
+            control.checkpoint()
+            store.heartbeat_batch_lease(competencia, env, owner, now=clock(), base=base)
+            cnpj = item['cnpj'] if isinstance(item, dict) else item
+            header = company_header(cnpj)
+            if selected_set is not None and header not in selected_set:
+                continue
+            row = store.batch_item(competencia, env, header, base)
+            if not row or row.get('status') != 'accepted' or not row.get('receipt'):
+                continue
+            if row.get('pdf_status') == 'pdf_ok':
+                results.append(row)
+                continue
+            meta = item if isinstance(item, dict) else {'cnpj': cnpj}
+            results.append(download_company_pdf(meta, cfg, competencia, env, header, base))
+        return results
+    finally:
+        store.release_batch_lease(competencia, env, owner, base)

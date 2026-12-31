@@ -80,11 +80,7 @@ def destination_path(cfg, company_row, competencia):
 def receipts_match(portal, stored):
     left = str(portal or '').strip()
     right = str(stored or '').strip()
-    if not left or not right:
-        return False
-    if not (recibo_valido(right) or PORTAL_RECEIPT.fullmatch(right) or recibo_valido(left)):
-        return left == right
-    return left == right
+    return bool(left) and bool(right) and left == right
 
 
 def official_pdf_bytes(payload):
@@ -152,6 +148,13 @@ def download_company_pdf(company_row, cfg, competencia, env, header, base=None):
             competencia, env, header, pdf_status='pdf_erro',
             pdf_error='Falha da Bridge: ' + type(exc).__name__,
             pdf_receipt=stored, base=base)
+        return store.batch_item(competencia, env, header, base)
+
+    if (captured or {}).get('error') == 'relatório indisponível' or not (captured or {}).get('pdf'):
+        store.save_pdf_state(
+            competencia, env, header, pdf_status='pdf_erro',
+            pdf_error='relatório indisponível',
+            pdf_receipt=(captured or {}).get('recibo') or stored, base=base)
         return store.batch_item(competencia, env, header, base)
 
     portal_receipt = (captured or {}).get('recibo')

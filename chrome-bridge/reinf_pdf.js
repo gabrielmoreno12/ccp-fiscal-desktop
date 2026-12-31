@@ -79,13 +79,38 @@ const ReinfPdfNav = (() => {
       const protocol = totalizerReceipt(document, job.period);
       if (!protocol || (job.recibo && protocol !== job.recibo)) return out('mismatch', 'Recibo do Totalizador diverge; PDF não solicitado.', {protocol});
       const button = findPdfButton(document);
-      if (!button) return out('blocked', 'Botão Relatório de fechamento (PDF) não identificado.');
+      if (!button) return out('unavailable', 'relatório indisponível', {protocol});
       button.click();
       return out('pdf-requested', 'Relatório oficial solicitado.', {protocol});
     }
     return out('blocked', 'Ação de PDF Reinf desconhecida.');
   }
 
-  return {portal, totalizerReceipt, findPdfButton, receiptOf, pdfLabels};
+  async function capturePdf() {
+    const blobs = [];
+    const original = URL.createObjectURL;
+    URL.createObjectURL = function(blob) {
+      const url = original.apply(this, arguments);
+      if (blob instanceof Blob) blobs.push(blob);
+      return url;
+    };
+    try {
+      await new Promise(r => setTimeout(r, 50));
+      for (const blob of blobs) {
+        const head = await blob.slice(0, 5).text();
+        if (head === '%PDF-') {
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          let binary = '';
+          for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          return {code: 'pdf', base64: btoa(binary)};
+        }
+      }
+      return {code: 'wait'};
+    } finally {
+      URL.createObjectURL = original;
+    }
+  }
+
+  return {portal, totalizerReceipt, findPdfButton, receiptOf, pdfLabels, capturePdf};
 })();
 if (typeof module !== 'undefined') module.exports = ReinfPdfNav;

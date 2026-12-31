@@ -103,22 +103,60 @@ async function runReinfPdf(){
     const [out]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:(act,j)=>ReinfPdfNav.portal(act,j),args:[action,{period:job.period,recibo:job.recibo,cnpj:job.cnpj}]});
     return out&&out.result;
   };
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
   try{
     if((tab.url||'').includes('www3.cav.receita'))await step('open-lista');
+    await wait(400);
     await step('search');
+    await wait(600);
     const total=await step('total');
     if(total&&total.code==='mismatch'){
       await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:total.protocol,error:total.msg}});
       return true;
     }
-    const read=await step('read-totalizer');
+    await wait(600);
+    let read=null;
+    for(let i=0;i<20;i++){
+      read=await step('read-totalizer');
+      if(read&&(read.code==='receipt'||read.code==='mismatch'))break;
+      await wait(500);
+    }
     if(!read||read.code==='mismatch'){
       await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read&&read.protocol,error:(read&&read.msg)||'Totalizador sem recibo conferido'}});
       return true;
     }
-    if(read.code!=='receipt')return true;
-    await step('request-pdf');
-    await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read.protocol,error:'Captura do PDF oficial ainda depende da sessão e-CAC aberta; retome a fase 2.'}});
+    if(read.code!=='receipt'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:'Totalizador sem recibo conferido'}});
+      return true;
+    }
+    const requested=await step('request-pdf');
+    if(!requested||requested.code==='unavailable'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read.protocol,error:'relatório indisponível'}});
+      return true;
+    }
+    if(requested.code==='mismatch'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:requested.protocol,error:requested.msg}});
+      return true;
+    }
+    let captured=null;
+    for(let i=0;i<30;i++){
+      const [out]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>ReinfPdfNav.capturePdf()});
+      captured=out&&out.result;
+      if(captured&&captured.code==='pdf')break;
+      await wait(500);
+    }
+    if(!captured||captured.code!=='pdf'){
+      await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,recibo:read.protocol,error:'relatório indisponível'}});
+      return true;
+    }
+    const raw=atob(captured.base64);
+    for(let offset=0;offset<raw.length;offset+=18000){
+      const slice=raw.slice(offset,offset+18000);
+      const chunk=btoa(slice);
+      const ack=await native({action:'reinf-pdf-chunk',id:job.id,offset,data:chunk});
+      if(!ack||!ack.ok)throw Error('Falha ao gravar bloco do PDF oficial');
+    }
+    await native({action:'reinf-pdf-result',result:{id:job.id,ok:true,recibo:read.protocol}});
   }catch(e){
     await native({action:'reinf-pdf-result',result:{id:job.id,ok:false,error:String(e&&e.message||e)}});
   }

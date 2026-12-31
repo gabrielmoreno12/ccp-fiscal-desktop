@@ -34,6 +34,34 @@ STATUS_LABEL = {
 }
 
 
+class PdfWorker(QThread):
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, companies, selected, cfg, base, parent=None):
+        super().__init__(parent)
+        self.companies = companies
+        self.selected = selected
+        self.cfg = cfg
+        self.base = base
+
+    def run(self):
+        from reinf_api.lote import resume_pdf_only
+        try:
+            results = resume_pdf_only(
+                self.companies, self.cfg, selected=self.selected, base=self.base)
+            self.finished_ok.emit(results)
+        except Exception as exc:
+            from batch import Cancelled
+            from reinf_api.store import LeaseBusy, StoreError
+            if isinstance(exc, Cancelled):
+                self.finished_ok.emit({'cancelled': True})
+            elif isinstance(exc, (LeaseBusy, StoreError)):
+                self.failed.emit(str(exc))
+            else:
+                self.failed.emit(type(exc).__name__)
+
+
 class BatchWorker(QThread):
     progressed = Signal(object)
     finished_ok = Signal(object)
@@ -363,7 +391,6 @@ def on_fail(window, message):
 def resume_pdfs(window):
     if window.reinf_busy or window.busy or window.update_busy:
         return
-    from reinf_api.lote import resume_pdf_only
     try:
         competencia = competencia_atual(window)
         companies = registered_companies(window.registry_path)
@@ -375,14 +402,24 @@ def resume_pdfs(window):
             'folders': registry.folder_map(registry.load(window.registry_path)),
             'reinf_pdf_bridge': True,
             'profile': window.reinf_profile.currentText(),
+            'control': __import__('batch', fromlist=['Control']).Control(),
             'bridge': __import__('reinf_api.bridge_pdf', fromlist=['FileBridge']).FileBridge(),
         }
-        resume_pdf_only(companies, cfg, selected=selected, base=window.base)
     except Exception as exc:
         QMessageBox.warning(window, 'EFD-Reinf', str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
         return
-    refresh_table(window)
-    window.reinf_status.setText('Retomada de PDF encerrada. Envio accepted não foi retransmitido.')
+    window.reinf_busy = True
+    window.reinf_control = cfg['control']
+    window.reinf_go.setEnabled(False)
+    window.reinf_resume.setEnabled(False)
+    window.reinf_resume_pdf.setEnabled(False)
+    window.reinf_cancel.setEnabled(True)
+    window.reinf_status.setText('Retomando PDFs pendentes…')
+    worker = PdfWorker(companies, selected, cfg, window.base, window)
+    window.reinf_worker = worker
+    worker.finished_ok.connect(lambda result: on_done(window, result))
+    worker.failed.connect(lambda message: on_fail(window, message))
+    worker.start()
 
 
 def mark_r1000(window):

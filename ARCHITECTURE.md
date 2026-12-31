@@ -64,5 +64,5 @@
 - Segurança: sem credenciais no código, parsing seguro de XML, validação de URLs de update.
 - Validade do A1: leitura PKCS12 em memória, sem persistir metadados do certificado.
 - Configurações: debounce na digitação do caminho/senha do A1 e cache em memória da validade, invalidado por caminho, stat do arquivo, senha ou remoção de credenciais.
-- EFD-Reinf: um único motor em `reinf_api`, sem porta HTTP local; Produção bloqueada salvo `allow_production`; tentativa gravada antes do POST; queda no POST consulta e não reenvia; R-2099 exige R-1000 vigente.
+- EFD-Reinf: um único motor em `reinf_api`, sem porta HTTP local; Produção bloqueada salvo `allow_production`; tentativa gravada antes do POST; queda no POST consulta e não reenvia; R-2099 exige R-1000 vigente. A trava do lote é renovada a cada empresa e reconferida na mesma transação imediatamente antes do POST. `r2099_send_mode` padrão é `api`; `web` responde `não implementado`.
 - Lote R-2099: fase 1 (envio) e fase 2 (PDF oficial) são sequenciais; `batch_stages` guarda status próprio por etapa, inclusive a etapa futura `dctfweb`.

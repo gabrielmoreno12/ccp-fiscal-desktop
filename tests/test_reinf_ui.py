@@ -57,3 +57,10 @@ class ReinfUiTests(unittest.TestCase):
         w.reinf_search.setText('zzzz')
         self.qt.processEvents()
         self.assertTrue(w.reinf_table.isRowHidden(0))
+
+    def test_retomar_pdfs_roda_em_worker(self):
+        import inspect
+        from reinf_ui import resume_pdfs
+        source = inspect.getsource(resume_pdfs)
+        self.assertIn('PdfWorker', source)
+        self.assertNotIn('resume_pdf_only(', source)

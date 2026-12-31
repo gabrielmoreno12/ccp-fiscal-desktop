@@ -346,6 +346,13 @@ def send_lote(events, cfg, log=None, base=None):
         signed.append(dict(item, xml=payload))
     lote = wrap_lote(tp_insc, header, signed)
     validate_lote_envio(lote, log)
+    batch_owner = (cfg or {}).get('batch_owner')
+    if batch_owner:
+        decision = store.guard_pre_post(
+            header, competencia, env, batch_owner,
+            now=(cfg.get('clock')() if cfg.get('clock') else None), base=base)
+        if decision != 'ok':
+            raise ReinfError('Reconferência pré-POST bloqueou reenvio: ' + decision)
     owner = store.acquire_lease(header, competencia, base=base)
     transport = None
     owned = None
