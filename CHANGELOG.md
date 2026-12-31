@@ -1,4 +1,4 @@
-# Unreleased
+# v0.99-beta.9
 
 - RISK-008: o retorno oficial do lote passa a ler o recibo em `infoRecEv/nrRecArqBase` (R-9001/evtTotal) e trata `cdRetorno=0` como sucesso. A consulta do protocolo promove `processing`/`sent` a `accepted` sem novo POST e grava o recibo e a vigência do R-1000.
 - RISK-009: `accepted` só ocorre com `cdRetorno=0` e `nrRecArqBase` válido. Sucesso sem recibo, código ausente ou código desconhecido ficam `uncertain`, sem gravar `r1000_periodos` e sem liberar o R-2099.
@@ -6,6 +6,7 @@
 - RISK-006: o Id do evento EFD-Reinf passa a usar a raiz de 8 caracteres do CNPJ completada com zeros até 14 posições (REGRA_VALIDA_ID_EVENTO). CPF continua com os 11 dígitos completados à direita. O retorno de rejeição persiste código e descrição de cada ocorrência (ex.: MS1010) no campo `error` já existente, sem gravar XML fiscal.
 - FEAT-006: envio do R-2099 sem movimento e consulta de lote da EFD-Reinf pela API REST oficial, com XMLDSig, validação XSD (CNPJ alfanumérico), mTLS do A1, registro SQLite transacional e recuperação por consulta após queda no POST. Produção permanece bloqueada por padrão. Sem UI e sem chamada real à Receita nesta entrega.
 - FEAT-006 (auditoria): falhas de rede no POST/GET viram estado incerto sem abortar as demais pendências; Produção só abre com `allow_production is True`; `wrap_lote` usa o parser XML endurecido; consulta 404/`cd=9` preserva a descrição no campo `error` sem mudar o status.
+- LOTE-01: a grade do lote de consulta NFS-e é restaurada ao reabrir o Desktop, sem duplicar linhas nem totais. Consultas parciais, com erro ou pendentes não aparecem como zero.
 
 # v0.99-beta.8
 

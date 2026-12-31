@@ -6,7 +6,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-30.
 
 | Componente | Versão | Observação |
 |------------|--------|------------|
-| Desktop (código) | v0.99-beta.8 | Branch `develop/bridge-estabilidade-012` |
+| Desktop (código) | v0.99-beta.9 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.8 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (68.686.357 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
