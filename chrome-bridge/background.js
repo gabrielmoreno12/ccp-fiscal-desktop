@@ -467,6 +467,7 @@ function portalStep(j, phase, execute=false, expected=null) {
     if(!/declaracao transmitida com sucesso/.test(body)||!periods.length)return null;
     return documentLink(button(/^imprimir recibo$/),'receipt','files','confirmed');
   }
+  if(j.noMovement && ['guide','guideSummary','downloadGuide'].includes(phase))return block();
   if(phase==='guide'){
     if(/declaracao transmitida com sucesso/.test(body)&&periods.length)
       return click(button(/^gerar das$/),'guideSummary','documents');
@@ -490,9 +491,10 @@ function portalStep(j, phase, execute=false, expected=null) {
     const named=re=>one(fields.filter(e=>re.test(label(e))||container(e,re)));
     const domestic=named(/mercado interno/),foreign=named(/mercado externo/);
     if(fields.length!==2||!domestic||!foreign||domestic===foreign||!canFill(domestic)||!empty(foreign))return null;
-    const result=click(save,'activities','revenue',()=>putRevenue(domestic)&&put(foreign,'0,00',v=>cash(v)==='0.00')&&cash(domestic.value)===j.revenue);
+    const result=click(save,j.noMovement?'summary':'activities','revenue',()=>putRevenue(domestic)&&put(foreign,'0,00',v=>cash(v)==='0.00')&&cash(domestic.value)===j.revenue);
     return result&&amended&&!result.error?{...result,rectifying:true}:result;
   }
+  if(j.noMovement && ['activities','expand','selected','allocation'].includes(phase))return block();
   const activity=/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
   const matchesActivity=s=>activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
   if(['activities','expand','selected'].includes(phase)){
@@ -591,6 +593,7 @@ function portalStep(j, phase, execute=false, expected=null) {
           title.test(norm(table.caption?.innerText))||title.test(content)||
           title.test(norm(table.previousElementSibling?.innerText));
         if(!rowLabel&&!section)return block('identity');
+        if(j.noMovement && values.slice(0,-1).some(v=>v && !title.test(v) && cash(v)!=='0.00'))return block('identity');
         totals.push(cash(values.at(-1)));
       }
       const idx=header.findIndex(h=>/^receita do pa/.test(h));
@@ -688,9 +691,13 @@ async function runJob(){
   const j=initial.job;
   if(j===null){await chrome.storage.local.remove('pilot');return false;}
   if(!j?.id)throw Error('Resposta local incompleta');
-  if(!['pgdas-v2','documents-only'].includes(j.mode)||j.annex!=='III'||j.regime!=='competencia'||j.factor!==false||
+  const emptyPeriod=j.noMovement===true;
+  const validAmounts=emptyPeriod
+    ? ['Não aplicável','III','I'].includes(j.annex)&&j.revenue==='0.00'&&j.das==='0.00'
+    : j.annex==='III'&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
+  if(!['pgdas-v2','documents-only'].includes(j.mode)||j.regime!=='competencia'||j.factor!==false||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
-     ![j.revenue,j.das].every(v=>/^\d+\.\d\d$/.test(v)&&v!=='0.00'))return true;
+     !validAmounts)return true;
   const {pilot}=await chrome.storage.local.get('pilot');
   let state=pilot?.id===j.id?pilot:{...j,phase:j.mode==='documents-only'?'success':'start',rectifying:j.mode==='documents-only',tabId:null};
   const report=async(stage,extra={})=>{
@@ -741,7 +748,7 @@ async function runJob(){
     const current=await native({action:'job-poll'});
     if(current.job?.id!==j.id||stopped.has(current.status?.stage))return true;
     if(state.phase==='files'||state.phase==='downloadGuide'){
-      if(['receipt','guide'].every(k=>current.docs?.includes(k)))return report('complete');
+      if((emptyPeriod?['receipt']:['receipt','guide']).every(k=>current.docs?.includes(k)))return report('complete');
       if(state.phase==='files'&&current.docs?.includes('receipt')){
         await report('documents',{phase:'guide'});continue;
       }

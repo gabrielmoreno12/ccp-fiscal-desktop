@@ -58,12 +58,12 @@ def claim(job):
 
 
 def has_pair(job, *, max_wait=None):
-    return journal.archived_kinds(job, max_wait=max_wait) == {'receipt', 'guide'}
+    return journal.archived_kinds(job, max_wait=max_wait) == journal.required_documents(job)
 
 
 def finish(job, *, max_wait=None):
     if not has_pair(job, max_wait=max_wait):
-        raise ValueError('Confira a guia e o recibo antes de continuar.')
+        raise ValueError('Confira os documentos obrigatórios antes de continuar.')
     with transaction(max_wait=max_wait) as db:
         result=db.execute("""UPDATE pending_lot SET phase='done' WHERE job=? AND cnpj=?
           AND period=? AND das=? AND phase='review'""",

@@ -1,5 +1,5 @@
 const el=id=>document.getElementById(id);
-const labels={received:'Recebido',waiting:'Aguardando aba do e-CAC',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação',confirmed:'Transmissão confirmada',documents:'Aguardando PDFs',complete:'Guia e recibo arquivados',blocked:'Tela não reconhecida',existing:'Tentativa anterior',identity:'Dados incompatíveis',payroll:'Folha inesperada',divergent:'DAS divergente',unknown:'Resultado incerto',paused:'Pausado',cancelled:'Encerrado'};
+const labels={received:'Recebido',waiting:'Aguardando aba do e-CAC',profile:'Perfil do procurador',period:'Competência',revenue:'Faturamento',activity:'Atividade',allocation:'Receita da atividade',summary:'DAS confere',submitting:'Aguardando confirmação',confirmed:'Transmissão confirmada',documents:'Aguardando PDFs',complete:'Documentação arquivada',blocked:'Tela não reconhecida',existing:'Tentativa anterior',identity:'Dados incompatíveis',payroll:'Folha inesperada',divergent:'DAS divergente',unknown:'Resultado incerto',paused:'Pausado',cancelled:'Encerrado'};
 let snapshot=null,busy=false,view='Visão geral',selected=null,annotations={};
 const views=['Visão geral','Empresas','Processamento','Concluídas','Pendências','Diagnóstico','Configurações'];
 const stamp=t=>t?new Date(t*1000).toLocaleString('pt-BR'):'—';
@@ -79,7 +79,7 @@ function records(){
    const key=annotationKey(d);
    const prev=groups.get(key);
    const state=d.id===j?.id?s?.stage:null;
-   const complete=d.files?.receipt?.available&&d.files?.guide?.available;
+   const complete=d.files?.receipt?.available&&(d.das==='0.00'||d.files?.guide?.available);
    const status=state==='divergent'?'Divergência':
      state&&['blocked','existing','identity','payroll','unknown','cancelled'].includes(state)?'Pendente':
      complete?'Concluído':d.id===j?.id?'Em andamento':'Pendente';
@@ -130,6 +130,7 @@ async function openDoc(id,kind){
 }
 function docCell(d,kind){
  const td=node('td'),file=d.files?.[kind];
+ if(kind==='guide'&&d.das==='0.00'&&!file)return node('td','Não se aplica');
  if(file?.available){let b=node('button','Abrir PDF','btn btn-sm doc');b.title=file.path;b.onclick=e=>{e.stopPropagation();openDoc(d.id,kind);};td.append(b);}
  else td.textContent=file?'Arquivo ausente':'—';
  return td;
@@ -261,6 +262,7 @@ function details(list){
  box.append(node('p','Organização local'),tag,state,save);
  if(note)box.append(node('p','Etiqueta: '+(note.label||'—')+' · '+note.state));
  for(const [kind,label] of [['receipt','Recibo PGDAS'],['guide','Guia DAS']]){
+   if(kind==='guide'&&d.das==='0.00'&&!d.files?.guide)continue;
    const f=d.files?.[kind];box.append(node('p',label+' · '+(f?.available?'Arquivado':f?'Arquivo ausente':'Aguardando')));
    if(f)box.append(node('small',f.path));
  }

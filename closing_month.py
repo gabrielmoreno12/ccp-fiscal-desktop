@@ -19,6 +19,7 @@ def build_row(r, attempt=None, active=None):
     paths=r.get('paths',{})
     valid, _ = inspect_pair(paths)
     receipt, guide = 'receipt' in valid, 'guide' in valid
+    exempt = r.get('package_das') == 0 and 'guide' not in paths
     status=r.get('status','Sem conferência')
     state=stats.STATES.get(status,status)
     issued=r.get('issued')
@@ -35,15 +36,15 @@ def build_row(r, attempt=None, active=None):
     same_job=(not attempt or r.get('package')==attempt.get('job'))
     if not cnpj: action='Vincular CNPJ'
     elif active and (cnpj,r['period'])==(active['cnpj'],active['period']):action='Em processamento'
-    elif stage=='review' and not (same_job and receipt and guide):action='Verificar tentativa no e-CAC'
+    elif stage=='review' and not (same_job and receipt and (guide or exempt)):action='Verificar tentativa no e-CAC'
     elif stage=='waiting':action='Na fila de retomada'
     elif status=='Divergência':action='Revisar divergência'
     elif not approved_period(r['period']):action='Exercício em prévia'
     elif conflicting:action='Verificar tentativa no e-CAC'
     elif status=='Bloqueado':action='Revisar bloqueio'
-    elif paths and not (receipt and guide):action='Conferir PDFs'
+    elif paths and not (receipt and (guide or exempt)):action='Conferir PDFs'
     elif paths and r.get('das') is not None and r.get('package_das')!=r['das']:action='Conferir valor do pacote'
-    elif receipt and guide:action='PDFs localizados'
+    elif receipt and (guide or exempt):action='PDFs localizados'
     elif pending:action='Verificar tentativa no e-CAC'
     elif status==stats.AVAILABLE:action='Avaliar envio'
     elif issued is None:action='Consultar NFS-e'
@@ -51,7 +52,7 @@ def build_row(r, attempt=None, active=None):
     else:action='Revisar pendência'
     def pdf(kind,ok):
         return 'OK' if ok else 'Ausente' if kind in paths else '—'
-    return (name,cnpj or '—',notes,xml,state,pdf('receipt',receipt),pdf('guide',guide),action)
+    return (name,cnpj or '—',notes,xml,state,pdf('receipt',receipt),'Não se aplica' if exempt else pdf('guide',guide),action)
 
 
 def load_month(path,period,*,review=False):

@@ -141,6 +141,14 @@ def record_documents(job,files,expected=None):
                        [(job['id'],kind,job['cnpj'],job['period'],job['das'],str(path),stamp,job.get('companyName',''))
                         for kind,path in files.items()])
 
+def required_documents(job):
+    # A persisted lot retains the canonical DAS amount but not the revenue.
+    # Only confirmed no-movement jobs may be dispatched with DAS 0.00.
+    if job.get('das') == '0.00' and (job.get('phase') == 'review' or (job.get('revenue') == '0.00' and job.get('noMovement') is True)):
+        return {'receipt'}
+    return {'receipt', 'guide'}
+
+
 def archived_kinds(job, *, max_wait=None):
     with closing(connect(max_wait=max_wait)) as db:
         rows=db.execute('SELECT kind,path FROM documents WHERE job=? AND cnpj=? AND period=? AND das=?',
@@ -152,7 +160,7 @@ def archived_kinds(job, *, max_wait=None):
 
 def reconcile_recovery(job):
     original=job.get('originalId')
-    if not original or archived_kinds(job)!={'receipt','guide'}:return False
+    if not original or archived_kinds(job)!=required_documents(job):return False
     with closing(connect()) as db, db:
         db.execute('BEGIN IMMEDIATE')
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_lot'").fetchone():return False

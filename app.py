@@ -592,8 +592,8 @@ class Window(QMainWindow):
                             self.record('Monitor ocupado')
                             return
                         raise
-                    if archived!={'receipt','guide'}:
-                        summary.setText('Arquivo ausente. Confira a guia e o recibo antes de continuar.')
+                    if archived != journal.required_documents(job):
+                        summary.setText('Confira os documentos obrigatórios antes de continuar.')
                         return
                     advance=batch_current[0]==job['id']
                     if advance:
@@ -606,15 +606,15 @@ class Window(QMainWindow):
                     if not self.lot_pending():load_checkpoint()
                     self.reclassify_das_tests(False)
                     refresh_rows()
-                    summary.setText(job['cnpj']+' | '+job['period']+' — Guia e recibo arquivados.')
+                    summary.setText(job['cnpj']+' | '+job['period']+(' — Sem movimento. Recibo arquivado.' if job.get('noMovement') else ' — Guia e recibo arquivados.'))
                     remaining=len(queue_ids) if advance else 0
-                    if self.pgdas_clock.company_archived(archived, remaining):
+                    if self.pgdas_clock.company_archived(archived, remaining, required=journal.required_documents(job)):
                         self.stop_pgdas_clock()
                     if advance:
                         if queue_ids:
                             self.next_company_timer.start(500)
                         else:
-                            summary.setText('Há tentativas para conferir no e-CAC.' if saved[0] else 'Lote concluído. Guias e recibos arquivados.')
+                            summary.setText('Há tentativas para conferir no e-CAC.' if saved[0] else 'Lote concluído. Documentos arquivados.')
                 elif batch_current[0]==job['id'] and stage in ('blocked','existing','identity','payroll','divergent','unknown','cancelled'):
                     queue_ids.clear();batch_current[0]=None
                     load_checkpoint()
@@ -805,7 +805,7 @@ class Window(QMainWindow):
                 try:
                     if recover_documents(c,bridge_root.text(),self.get_config()['folders']):count+=1
                 except (ValueError,OSError):errors+=1
-            summary.setText(f'{count} par(es) de documentos recuperado(s); {errors} divergência(s). Nenhum envio realizado.')
+            summary.setText(f'{count} pacote(s) recuperado(s); {errors} divergência(s). Nenhum envio realizado.')
         def edit_labels():
             from annotations_ui import edit_annotations
             edit_annotations(self,self.das_rows)
@@ -840,7 +840,7 @@ class Window(QMainWindow):
             from bridge_archive import archive
             inbox=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'bridge-inbox'
             if not inbox.is_dir():return
-            candidates=[dict(c) for c in rows if c['annex']=='III' and c['retained']==0]
+            candidates=[dict(c) for c in rows if (c['annex']=='III' or c.get('noMovement')) and c['retained']==0]
             if not candidates:return
             root=bridge_root.text(); folders=dict(self.get_config()['folders'])
             pending=[p for p in sorted(inbox.glob('*.json')) if p not in bridge_seen][:10]
@@ -1346,6 +1346,11 @@ class Window(QMainWindow):
                     lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
                     lines.extend(['DAS calculado: '+str(independent['total']),'Diferença DAS: '+str(independent['total']-data['due']),'Base do DAS Proposto: receita NFS-e; RBT12 informado pelo Domínio.'])
                     lines.extend('NFS-e '+name+': '+str(value) for name,value in independent['amounts'].items())
+                elif (actual == data['revenue'] == data['due'] == calc['total'] == 0
+                      and not normal and isinstance(result.get('rows'), list)
+                      and result['counts'].get('NORMAL') == 0 and not result.get('failures')):
+                    from das_sat import confirm_empty_period
+                    confirm_empty_period(self.base, data, lines)
                 elif actual==0 and not normal:
                     lines=[line for line in lines if not line.startswith(('DAS calculado:','Diferença DAS:'))]
                     lines.extend(['DAS calculado: 0.00','Diferença DAS: '+str(-data['due']),'Base do DAS Proposto: nenhuma NFS-e normal localizada; revisão obrigatória.'])

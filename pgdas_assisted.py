@@ -27,16 +27,23 @@ def candidate(report):
         if any(Decimal(fields[k])!=0 for k in ('Diferença receita','Diferença receita retida') if k in fields):
             return None
         annex=fields.get('Anexo')
-        if annex not in ('I','III') or revenue<=0:return None
+        if revenue == 0:
+            source = 'SAT-SC' if annex == 'I' else 'NFS-e'
+            if (annex not in ('Não aplicável','I','III') or sn != 0
+                    or fields.get('Sem movimento confirmado') != source
+                    or any(Decimal(fields[k]) != 0 for k in ('Receita '+source,'Diferença receita','Diferença DAS'))
+                    or any(line.startswith(('Atenção:', 'Apuração bloqueada:', 'REVISÃO MANUAL')) for line in report.splitlines())):
+                return None
+        elif annex not in ('I','III') or 'Sem movimento confirmado' in fields:return None
         retained=Decimal(fields.get('Receita com ISS retido (SN)','0'))
         if not retained.is_finite() or not 0<=retained<=revenue:return None
-        return dict(cnpj=fields['CNPJ'],period=fields['Competência'],annex=annex, revenue=revenue,retained=retained,das=sn,report=report,fingerprint=hashlib.sha256(report.encode()).hexdigest())
+        return dict(noMovement=revenue==0,cnpj=fields['CNPJ'],period=fields['Competência'],annex=annex, revenue=revenue,retained=retained,das=sn,report=report,fingerprint=hashlib.sha256(report.encode()).hexdigest())
     except (KeyError,ArithmeticError,ValueError):
         return None
 
 def tax_shares(c):
     """Return complete consistent expected shares, or None."""
-    names=('IRPJ','CSLL','COFINS','PIS','CPP','ISS' if c['annex']=='III' else 'ICMS')
+    names=('IRPJ','CSLL','COFINS','PIS','CPP','ISS' if c['annex']!='I' else 'ICMS')
     values={}
     try:
         for line in c['report'].splitlines():

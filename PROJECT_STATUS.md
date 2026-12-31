@@ -57,3 +57,7 @@ A branch `main` possui uma versão simplificada focada em NFS-e e não gera o in
 3. Validar o ciclo de update automático na prática.
 4. Homologação de FEAT-006/FEAT-006b na Produção Restrita com o e-CNPJ da própria CCP concluída em 2026-12-30: R-1000 de inclusão (recibo 50950-03-1000-2612-50950) e R-2099 (recibo 40432-03-2099-2611-40432). Próximo passo: piloto da FEAT-007 em Produção com 1 ou 2 empresas e procuração EFD-REINF-Geral, após OK do Gabriel.
 5. Homologar no e-CAC autenticado o caminho Totalizador → Relatório de fechamento (PDF) após R-2099 enviado por webservice.
+
+## FEAT-008 em revisão · PGDAS-D sem movimento
+
+Nesta branch de implementação, a Bridge 0.14.0 permite concluir com recibo único. A beta.10 permanece a referência de distribuição. Reexecutar a Conferência de DAS para obter a nova evidência de ausência de movimento. A revisão cobre testes sintéticos. Falta conferir a navegação de um PA sem receita no portal real, inclusive eventuais telas intermediárias. Antes de integrar, conferir a compatibilidade com as alterações paralelas de RISK-013 e RISK-014.

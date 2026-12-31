@@ -74,8 +74,8 @@ def _progress(token,stage,total):
     if j['mode'] in ('pgdas-v2','documents-only'):
         if not isinstance(stage,str) or stage not in STAGES:return False
         if stage=='complete':
-            from bridge_monitor import archived_kinds
-            if archived_kinds(j)!={'receipt','guide'}:return False
+            from bridge_monitor import archived_kinds, required_documents
+            if archived_kinds(j)!=required_documents(j):return False
     elif stage not in ('received','profile-confirmed','profile-required','pgdas-opened','manual-check','blocked','paused','cancelled'):return False
     if not isinstance(total,str) or not re.fullmatch(r'[0-9]{1,15}\.[0-9]{2}',total):total=None
     previous=status(token)
@@ -99,13 +99,16 @@ def automatic_review(c):
     if not c:raise ValueError('Selecione uma empresa')
     from pgdas_assisted import candidate
     if candidate(c['report'])!=c:raise ValueError('Conferência fiscal inconsistente')
-    if c['annex']!='III' or c['retained']!=0:raise ValueError('Anexo ou retenção fora do piloto')
+    if (c['annex']!='III' and not c.get('noMovement')) or c['retained']!=0:raise ValueError('Anexo ou retenção fora do piloto')
     shares=tax_shares(c)
     if not shares:raise ValueError('Partilha incompleta ou divergente')
     fields=dict(line.split(': ',1) for line in c['report'].splitlines() if ': ' in line)
     from das_tax import check_iss_distribution
     try:rbt12=Decimal(fields['RBT12'])
     except (KeyError,ArithmeticError):raise ValueError('RBT12 ausente ou inválida') from None
+    if c['noMovement']:
+        if not rbt12.is_finite() or rbt12 < 0:raise ValueError('RBT12 inválida')
+        return True
     check_iss_distribution(c['revenue'],rbt12,{k:v[1] for k,v in shares.items()})
     if fields.get('ISS nos XMLs')!='Sem retenção explícita':raise ValueError('Consulte NFS-e: retenção não comprovada')
     if any(line.startswith('Atenção:') for line in c['report'].splitlines()):raise ValueError('Competência das notas não conciliada')
@@ -129,7 +132,7 @@ def eligible(report, test_mode=False):
     c = candidate(report)
     automatic_review(c)
     if 'Fator R:' in report:raise ValueError('Atividade sujeita ao fator R fora do piloto')
-    if 'Atividade mista:' in report or 'REVISÃO MANUAL OBRIGATÓRIA' in report or c['das']<=0:
+    if 'Atividade mista:' in report or 'REVISÃO MANUAL OBRIGATÓRIA' in report or (c['das']<=0 and not c['noMovement']):
         raise ValueError('Segregação ou DAS fora do escopo')
     old = History(root().parent/'pgdas_assisted.sqlite3').get(c)
     lock=lock_path(c)
@@ -158,7 +161,7 @@ def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, 
                 backup=previous.with_name(previous.stem+'-historico-'+uuid.uuid4().hex+'.json')
                 previous.rename(backup)
     job = dict(id=uuid.uuid4().hex, mode='pgdas-v2', cnpj=c['cnpj'], companyName=str(company_name)[:160], period=c['period'],
-               regime='competencia', annex='III', factor=False, allowRectification=True,
+               regime='competencia', annex=c['annex'], noMovement=c['noMovement'], factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])
     if desktop_required:
@@ -192,7 +195,7 @@ def documents_only(c,name,*,desktop_required=False):
     if not re.fullmatch('[a-f0-9]{32}',lock.get('id','')) or lock.get('fingerprint',c['fingerprint'])!=c['fingerprint']:
         raise ValueError('Relatório diferente da tentativa original')
     job=dict(id=uuid.uuid4().hex,originalId=lock['id'],mode='documents-only',cnpj=c['cnpj'],period=c['period'],
-             companyName=name,regime='competencia',annex='III',factor=False,allowRectification=False,
+             companyName=name,regime='competencia',annex=c['annex'],noMovement=c['noMovement'],factor=False,allowRectification=False,
              revenue=format(c['revenue'],'.2f'),das=lock['das'],expires=time.time()+900,fingerprint=c['fingerprint'])
     if desktop_required:
         job['desktopRequired']=True

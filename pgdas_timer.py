@@ -82,12 +82,12 @@ class TransmissionSession:
             self.active = True
         return started
 
-    def company_archived(self, archived_kinds, remaining_companies: int) -> bool:
-        """Keep running until the last PDF pair of the last company is saved."""
+    def company_archived(self, archived_kinds, remaining_companies: int, *, required=PDF_PAIR) -> bool:
+        """Keep running until the last required PDF of the last company is saved."""
         if not self.active:
             return False
         if should_stop_after_company(
-            pdfs_saved=company_pdfs_saved(archived_kinds),
+            pdfs_saved=set(archived_kinds or ()) == required,
             remaining_companies=remaining_companies,
         ):
             self.timer.stop()

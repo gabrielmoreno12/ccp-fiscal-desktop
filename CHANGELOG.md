@@ -1,3 +1,7 @@
+# Em desenvolvimento
+
+- FEAT-008 · Conferência de DAS classifica como Disponível a empresa com receita e DAS zerados no SN e ausência de movimento confirmada na importação. O PGDAS-D permite envio individual ou em lote e requer apenas o recibo validado. Bridge 0.14.0, monitor, fechamento, recuperação e exportação de documentos dispensam a guia nesse caso.
+
 # v0.99-beta.10
 
 - FEAT-007: tela EFD-Reinf para lote de R-2099 sem movimento de todas as empresas cadastradas, com um certificado de procurador do perfil, `ideContri` da empresa cliente, progresso, recibo, erro por empresa e retomada de pendentes.

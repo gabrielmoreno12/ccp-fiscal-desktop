@@ -17,12 +17,13 @@ def parse_snapshot(source):
     return payload,text
 
 def archive(source,c,root,folders,*,parsed=None):
-    if c['annex']!='III' or c['retained']!=0:raise ValueError('Fora do escopo')
+    if (c['annex']!='III' and not c.get('noMovement')) or c['retained']!=0:raise ValueError('Fora do escopo')
     payload,text=parsed if parsed is not None else parse_snapshot(source)
     if 'RECIBO DE ENTREGA DA APURAÇÃO NO PGDAS-D' in text:
         kind='receipt'; data=receipt(text,c)
         if data['revenue']!=c['revenue'] or data['debt']!=c['das']:raise ValueError('Recibo divergente')
     else:
+        if c.get('noMovement'):raise ValueError('Sem movimento não requer guia')
         kind='guide'; data=guide(text,c)
         if data['principal']!=c['das']:raise ValueError('Guia divergente')
         from pgdas_assisted import shares_match
@@ -72,6 +73,7 @@ def recover_documents(c,root,folders):
     stem=name+' '+month+'-'+year[-2:]
     found={};digests={}
     for kind,prefix in [('receipt','RECIBO PGDAS '),('guide','GUIA DAS ')]:
+        if kind=='guide' and c.get('noMovement'):continue
         # The counters belong to each type separately. Never infer a pair
         # from matching suffixes, file dates or directory enumeration order.
         pattern=re.compile(re.escape(prefix+stem)+r'(?: - REV [0-9]{2,3})?\.pdf',re.I)
