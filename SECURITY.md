@@ -9,4 +9,4 @@
 - Não coloque o token no código-fonte, na release ou no instalador.
 - O canal Beta pode oferecer pré-lançamentos. Mantenha o canal estável para uso em produção. Publique uma release estável apenas após testar o executável no Windows e validar a instalação, a consulta fiscal e o diagnóstico.
 - SHA-256 verifica a integridade com o arquivo publicado, mas não substitui assinatura Authenticode e reputação de editor para distribuir amplamente.
-- O workflow Dependency audit ignora de forma explícita só `GHSA-rr9w-vmjp-9cg9` (pillow 13.0.0) e `GHSA-26xg-pprf-xrpv` (zeep 4.3.3). Justificativa, evidência de não uso, condição e data de revisão estão em [KNOWN_ISSUES.md](KNOWN_ISSUES.md) (KI-005 e KI-006). `GHSA-vxwm-8m4v-3m2w` (pypdf 6.21.4) permanece visível e será tratado em PR seguinte (KI-007).
+- O workflow Dependency audit ignora de forma explícita só `GHSA-rr9w-vmjp-9cg9` (pillow 13.0.0) e `GHSA-26xg-pprf-xrpv` (zeep 4.3.3). Justificativa, evidência de não uso, condição e data de revisão estão em [KNOWN_ISSUES.md](KNOWN_ISSUES.md) (KI-005 e KI-006). O pin `pypdf>=7.2.0,<8` cobre GHSA-vxwm-8m4v-3m2w / CVE-2026-150312; esse ID não é ignorado.

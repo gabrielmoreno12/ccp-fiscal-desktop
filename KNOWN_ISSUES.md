@@ -10,11 +10,10 @@
 | KI-004 | Baixa | Reinicialização automática após update pode falhar em alguns cenários (código de saída do instalador) | Usuário precisa abrir o app manualmente | Investigar logs Inno Setup |
 | KI-005 | Média | pillow 13.0.0: GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 ignorado no pip-audit | Crash só com ImageMath, não usado pelo app | Revisar quando sair Pillow 13.1.0 |
 | KI-006 | Média | zeep 4.3.3: GHSA-26xg-pprf-xrpv / CVE-2026-150361 ignorado no pip-audit | App não verifica assinatura WS-Security | Revisar até 2027-02-28; permanece em 4.x |
-| KI-007 | Alta | pypdf 6.21.4: GHSA-vxwm-8m4v-3m2w / CVE-2026-150312 **não** ignorado | DoS por CMap em PDF; `PdfReader` em `das_report.py` | Pendente PR seguinte; audit continua acusando 1 vulnerabilidade |
 
 ## Exceções explícitas do Dependency audit
 
-O workflow `.github/workflows/dependency-audit.yml` passa `--ignore-vuln` somente para os IDs abaixo. O pypdf não entra nessa lista.
+O workflow `.github/workflows/dependency-audit.yml` passa `--ignore-vuln` somente para os IDs abaixo.
 
 ### KI-005 — pillow 13.0.0 — GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940
 
@@ -32,16 +31,11 @@ O workflow `.github/workflows/dependency-audit.yml` passa `--ignore-vuln` soment
 - Condição: permanecer em 4.x até homologar o major 5.x em PR próprio.
 - Revisão: 2027-02-28 (60 dias a partir de 2026-12-31).
 
-### KI-007 — pypdf 6.21.4 — GHSA-vxwm-8m4v-3m2w / CVE-2026-150312
-
-- Pacote/versão: `pypdf==6.21.4`. Pin atual: `pypdf>=5,<7`. Correção publicada: 7.2.0.
-- Este ID **não** é ignorado. O `pip-audit` deve continuar falhando com 1 vulnerabilidade até o PR seguinte tratar o upgrade de major.
-- Uso: `PdfReader` em `das_report.py` (fallback de leitura) e `tests/test_document_library.py`.
-
 ## Resolvidos recentemente
 
 | Versão | Descrição |
 |--------|-----------|
+| v0.99-beta.9 | KI-007: pin `pypdf>=7.2.0,<8` corrige GHSA-vxwm-8m4v-3m2w / CVE-2026-150312. O ID não entra na lista de ignores. |
 | v0.99-beta.5 | Release publicada com assets corretos a partir da branch completa |
 | v0.99-beta.4 | Bridge 0.12.0 — melhorias de transmissão, retomada e integridade de PDFs |
 

@@ -1028,19 +1028,26 @@ class Window(QMainWindow):
                 return
             raise
         if self.last_notes!=notes:
+            if not self.reclassify_das_tests(False):
+                return
             self.last_notes=notes
-            self.reclassify_das_tests(False)
             if refresh and getattr(self,'refresh_loaded',None):self.refresh_loaded()
 
     def reclassify_das_tests(self,enabled):
-        if not hasattr(self,'das_rows'):return
+        if not hasattr(self,'das_rows'):return True
         selected={journal.key_for(self.das_rows[i.row()][0]) for i in self.das_table.selectionModel().selectedRows()}
         selected.discard(None)
         entries=[(report.split('\nPendência: ',1)[0],self.das_table.item(i,0).text())
                  for i,(report,_) in enumerate(self.das_rows)]
+        try:
+            notes=journal.annotations(max_wait=journal.UI_MAX_WAIT)
+        except sqlite3.OperationalError as exc:
+            if journal.is_busy(exc):
+                self.record('Monitor ocupado')
+                return False
+            raise
         self.das_rows.clear()
         self.das_table.setRowCount(0)
-        notes=journal.annotations(max_wait=journal.UI_MAX_WAIT)
         for report,name in entries:self.add_das_row(report,name,rebuilding=True,notes=notes)
         self.refresh_das_table()
         for row,(report,_) in enumerate(self.das_rows):
@@ -1048,6 +1055,7 @@ class Window(QMainWindow):
                 model=self.das_table.selectionModel()
                 model.select(self.das_table.model().index(row,0),QItemSelectionModel.SelectionFlag.Select|QItemSelectionModel.SelectionFlag.Rows)
         self.update_das_totals()
+        return True
 
     def change_das(self):
         import bridge_job as jobs
