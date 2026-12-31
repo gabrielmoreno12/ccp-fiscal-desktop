@@ -65,6 +65,44 @@ class MonitorWaitTests(unittest.TestCase):
             self.assertEqual(window.last_notes, {'keep': True})
             self.assertIn('Monitor ocupado', window.log.toPlainText())
 
+    def test_sync_keeps_table_when_reclassify_hits_lock(self):
+        from PySide6.QtWidgets import QApplication
+        from app import Window
+        qt = QApplication.instance() or QApplication([])
+        report = (
+            'CNPJ: 12345678000199\nCompetência: 11/2026\n'
+            'Receita Domínio: 100\nReceita NFS-e: 100\nDiferença receita: 0\n'
+            'DAS Domínio: 10\nDAS calculado: 10\nDiferença DAS: 0'
+        )
+        changed = {'12345678000199|11/2026': {'label': '', 'state': 'Pendente'}}
+        with patch.object(Window, 'check_updates'), patch.object(Window, 'start_batch'), patch.object(Window, 'start'), patch.object(Window, 'start_sat'), patch('slate_ui.refresh'), patch('bridge_job.eligible', side_effect=ValueError('Teste')):
+            window = Window()
+            self.addCleanup(window.close)
+            window.das_button.setEnabled(True)
+            window.add_das_row(report, 'Empresa teste', notes={})
+            previous_notes = dict(window.last_notes)
+            previous_rows = list(window.das_rows)
+            previous_count = window.das_table.rowCount()
+            self.assertGreaterEqual(previous_count, 1)
+            calls = {'n': 0}
+
+            def annotations_then_lock(*_args, **_kwargs):
+                calls['n'] += 1
+                if calls['n'] == 1:
+                    return changed
+                raise sqlite3.OperationalError('database is locked')
+
+            with patch.object(monitor, 'annotations', side_effect=annotations_then_lock):
+                try:
+                    window.sync_states()
+                except sqlite3.OperationalError as exc:
+                    if not monitor.is_busy(exc):
+                        raise
+            self.assertEqual(window.das_table.rowCount(), previous_count)
+            self.assertEqual(window.das_rows, previous_rows)
+            self.assertEqual(window.last_notes, previous_notes)
+            self.assertIn('Monitor ocupado', window.log.toPlainText())
+
     def test_transient_lock_succeeds_because_of_retry(self):
         ready = threading.Event()
         released = threading.Event()
