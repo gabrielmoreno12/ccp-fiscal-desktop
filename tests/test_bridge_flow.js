@@ -341,8 +341,11 @@ test('Subtotal, rótulo em outra tabela e guia sem período não permitem clique
     assert.ok(f.step(job,'summary',true).error);
   }
   f.page('CNPJ da Matriz 12.345.678/0001-99 Geração de DAS Principal: 60,00',['Gerar DAS']);
-  assert.ok(f.step(job,'guideSummary',true).error);
-  assert.deepEqual(f.clicks,[]);
+  // A tela de resultado do DAS pode omitir o PA; CNPJ e Principal conferidos bastam.
+  assert.equal(f.step(job,'guideSummary',true).next,'downloadGuide');
+  f.page('CNPJ da Matriz 12.345.678/0001-99 Período de Apuração 10/2026 Geração de DAS Principal: 60,00',['Gerar DAS']);
+  assert.equal(f.step(job,'guideSummary',true).error,'identity');
+  assert.deepEqual(f.clicks,['Gerar DAS']);
 });
 test('Pausa antes do primeiro Salvar mantém a fase e retoma sem duplicar',async()=>{
   const x=runtimeFixture(),rt=x.context.chrome.runtime,send=rt.sendNativeMessage;
@@ -397,4 +400,113 @@ test('Uma conexão para 1 MiB, blocos íntegros e encerramento',async()=>{
   await vm.runInContext("capturePdf(1,'frame','local','guide','fixture')",x.context);
   assert.equal(ports,1);assert.equal(closed,1);assert.equal(chunks.length,43);
   assert.deepEqual(Buffer.concat(chunks),bytes);
+});
+
+const dasTaxes=['IRPJ','CSLL','COFINS','PIS/PASEP','INSS/CPP','IPI','ICMS','ISS','TOTAL'];
+const dasVals=['37,18','32,54','130,61','28,35','403,44','0,00','0,00','297,47','929,59'];
+const dasInfo='Informações Importantes 1. A opção "Gerar DAS" gera um documento em formato PDF para pagamento na rede bancária credenciada; 2. A opção "Pagar Online" gera um documento para realização do pagamento por meio de débito em conta corrente. 3. comprovante de pagamento DARF, DAS e DJE.';
+function dasPrint(periodLabel, extra=''){
+  const period=periodLabel?` Período de Apuração ${periodLabel}`:'';
+  return 'Titular 11.111.111/0001-11 Procurador de: 12.345.678/0001-99 '+
+    'Declaração Mensal Gerar DAS Consultar Declarações Débitos DEVEDOR DEFIS Regime de Apuração Receitas Anteriores à Opção Ajuda Sair '+
+    `CNPJ da Matriz 12.345.678/0001-99 Nome Empresarial Empresa Ficticia${period} Regime Competência `+
+    'Geração de DAS Resumo da Declaração no Simples Nacional - Valor Devido por Tributo '+
+    'Total geral da empresa (R$) '+dasTaxes.join(' ')+' '+dasVals.join(' ')+
+    ' Saldo devedor Total geral da empresa (R$) '+dasTaxes.join(' ')+' '+dasVals.join(' ')+
+    ' Principal: 929,59 Multa: 0,00 Juros: 0,00 Total: 929,59 '+
+    'Data de vencimento: 20/01/2027 Validade do cálculo: 20/01/2027 '+
+    'Consolidar para outra data Gerar DAS Pagar Online '+dasInfo+extra;
+}
+function dasFixture(period='12/2026'){
+  const f=fixture();
+  const j={...job,period,revenue:'15000.00',das:'929.59',allowRectification:true,rectifying:true};
+  const t1=f.table('Resumo',dasTaxes,dasVals);
+  const t2=f.table('Saldo',dasTaxes,dasVals);
+  return {f,j,t1,t2};
+}
+test('Tela Geração de DAS 12/2026 com vencimento em 2027, duas tabelas iguais e retificação',()=>{
+  const {f,j,t1,t2}=dasFixture();
+  f.page(dasPrint(''),['Consolidar para outra data','Gerar DAS','Pagar Online'],[],[],[t1,t2]);
+  assert.equal(f.step(j,'guideSummary',true).next,'downloadGuide');
+  f.page(dasPrint('12/2026'),['Gerar DAS'],[],[],[t1,t2]);
+  assert.equal(f.step(j,'guideSummary',false).next,'downloadGuide');
+  const nov=dasFixture('11/2026');
+  nov.f.page(dasPrint('11/2026').replaceAll('20/01/2027','20/12/2026'),['Gerar DAS'],[],[],[nov.t1,nov.t2]);
+  assert.equal(nov.f.step(nov.j,'guideSummary',false).next,'downloadGuide');
+  assert.deepEqual(f.clicks,['Gerar DAS']);
+});
+test('Geração de DAS bloqueia CNPJ, período, principal, DAS e totais divergentes',()=>{
+  const {f,j,t1,t2}=dasFixture();
+  const buttons=['Gerar DAS'];
+  f.page(dasPrint('12/2026'),buttons,[],[],[t1,t2]);
+  assert.equal(f.step({...j,cnpj:'99999999000199'},'guideSummary',true).error,'identity');
+  assert.equal(f.step({...j,cnpj:'99999999000199'},'guideSummary',true).field,'cnpj');
+  f.page(dasPrint('11/2026'),buttons,[],[],[t1,t2]);
+  assert.equal(f.step(j,'guideSummary',true).error,'identity');
+  assert.equal(f.step(j,'guideSummary',true).field,'periodo');
+  f.page(dasPrint('12/2026'),buttons,[],[],[t1,t2]);
+  assert.equal(f.step({...j,das:'929.58'},'guideSummary',true).error,'divergent');
+  const other=f.table('Saldo divergente',dasTaxes,['37,18','32,54','130,61','28,35','403,44','0,00','0,00','297,47','800,00']);
+  f.page(dasPrint('12/2026'),buttons,[],[],[t1,other]);
+  assert.equal(f.step(j,'guideSummary',true).error,'identity');
+  assert.equal(f.step(j,'guideSummary',true).field,'total');
+  f.page(dasPrint('12/2026').replace('Principal: 929,59','Principal: 929,59 Multa: 0,00 Juros: 0,00 Total: 929,59 Principal: 929,59'),buttons,[],[],[t1,t2]);
+  assert.equal(f.step(j,'guideSummary',true).error,'identity');
+  f.page(dasPrint('12/2026',' valor principal: apenas informativo'),buttons,[],[],[t1,t2]);
+  assert.equal(f.step(j,'guideSummary',false).next,'downloadGuide');
+  f.page(dasPrint('12/2026').replace('12.345.678/0001-99 Nome','11.111.111/0001-11 Nome'),buttons,[],[],[t1,t2]);
+  assert.equal(f.step(j,'guideSummary',true).error,'identity');
+  assert.deepEqual(f.clicks,[]);
+});
+test('Mutação: afrouxar conferência de CNPJ, período, principal ou total derruba o teste',()=>{
+  const mutations=[
+    ["if(matrices.some(id=>digits(id)!==j.cnpj))return block('identity',{field:'cnpj',observed:maskTail(matrices.find(id=>digits(id)!==j.cnpj)||'')});",
+      'if(false)return block(\'identity\');'],
+    ["if(periods.some(x=>x!==j.period))return block('identity',{field:'periodo',expected:j.period,observed:periods.find(x=>x!==j.period)});",
+      'if(false)return block(\'identity\');'],
+    ["if(principalValue!==j.das)return {error:'divergent',field:'principal',total:principalValue};",
+      'if(false)return {error:\'divergent\'};'],
+    ["if(guideTotals.some(v=>!v)||new Set(guideTotals).size>1)",
+      'if(false)']
+  ];
+  for(const [from,to] of mutations){
+    assert.ok(code.includes(from),from);
+    const mutated=code.replace(from,to);
+    const f=fixture();
+    const step=vm.runInNewContext('('+mutated.slice(mutated.indexOf('function portalStep'),mutated.indexOf('const hostName'))+')',{
+      document:f.document,Event,HTMLInputElement:f.Input,getComputedStyle:()=>({visibility:'visible'}),
+      location:new URL('https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx'),window:1,top:1
+    });
+    const j={...job,period:'12/2026',das:'929.59'};
+    const t1=f.table('Resumo',dasTaxes,dasVals);
+    const t2=f.table('Saldo',dasTaxes,dasVals);
+    if(from.includes('matrices')){
+      f.page(dasPrint('12/2026').replace('CNPJ da Matriz 12.345.678/0001-99','CNPJ da Matriz 11.111.111/0001-11'),['Gerar DAS'],[],[],[t1,t2]);
+      assert.equal(step(j,'guideSummary',true).next,'downloadGuide');
+    }else if(from.includes('periods')){
+      f.page(dasPrint('11/2026'),['Gerar DAS'],[],[],[t1,t2]);
+      assert.equal(step(j,'guideSummary',true).next,'downloadGuide');
+    }else if(from.includes('principalValue')){
+      f.page(dasPrint('12/2026'),['Gerar DAS'],[],[],[]);
+      assert.equal(step({...j,das:'1.00'},'guideSummary',true).next,'downloadGuide');
+    }else{
+      const other=f.table('Saldo divergente',dasTaxes,['37,18','32,54','130,61','28,35','403,44','0,00','0,00','297,47','800,00']);
+      f.page(dasPrint('12/2026'),['Gerar DAS'],[],[],[t1,other]);
+      assert.equal(step(j,'guideSummary',true).next,'downloadGuide');
+    }
+  }
+  // Reverter a correção do período ausente volta a bloquear a fixture 12/2026.
+  const reverted=code.replace(
+    '// The DAS result screen often omits "Período de Apuração". Competence is\n    // already required on the success screen ("declaração do período MM/AAAA").\n    // A period that is displayed here still has to match; a missing period is\n    // not treated as a mismatch. Due dates such as 20/01/2027 are ignored.\n    const calcStart=body.search(/principal\\s*:/);',
+    'if(!periods.length)return block(\'identity\');\n    const calcStart=body.search(/principal\\s*:/);'
+  );
+  assert.notEqual(reverted,code);
+  const f=fixture();
+  const step=vm.runInNewContext('('+reverted.slice(reverted.indexOf('function portalStep'),reverted.indexOf('const hostName'))+')',{
+    document:f.document,Event,HTMLInputElement:f.Input,getComputedStyle:()=>({visibility:'visible'}),
+    location:new URL('https://cav.receita.fazenda.gov.br/ecac/Aplicacao.aspx'),window:1,top:1
+  });
+  const t1=f.table('Resumo',dasTaxes,dasVals),t2=f.table('Saldo',dasTaxes,dasVals);
+  f.page(dasPrint(''),['Gerar DAS'],[],[],[t1,t2]);
+  assert.equal(step({...job,period:'12/2026',das:'929.59'},'guideSummary',true).error,'identity');
 });

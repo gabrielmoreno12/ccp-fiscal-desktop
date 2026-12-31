@@ -344,7 +344,8 @@ function portalStep(j, phase, execute=false, expected=null) {
     .filter(e=>[e.innerText,e.value,e.title,e.getAttribute('aria-label')].some(s=>re.test(norm(s).replace(/^\$\s*/,''))));
   const fields=list('input:not([type]),input[type=text],input[type=tel]').filter(e=>!e.readOnly);
   const digits=s=>s.replace(/\D/g,'');
-  const block=(error='blocked')=>({error});
+  const block=(error='blocked',detail)=>detail?{error,...detail}:{error};
+  const maskTail=s=>{const d=digits(s);return d.length>=4?'***'+d.slice(-4):'***';};
   const click=(e,next,stage,prepare=()=>true)=>{
     if(!e)return null;
     if(execute){
@@ -402,14 +403,14 @@ function portalStep(j, phase, execute=false, expected=null) {
     for(let i=0;i<rows.length-1;i++){
       const labels=rows[i].map(x=>x.replace(/:$/,''));
       if(!labels.includes('cnpj da matriz'))continue;
-      if(header['cnpj da matriz'])return block('identity');
+      if(header['cnpj da matriz'])return block('identity',{field:'cnpj',reason:'cabecalho duplicado'});
       labels.forEach((key,k)=>header[key]=rows[i+1][k]);
     }
   }
   const matrices=[...body.matchAll(/cnpj da matriz\s*:?\s*([\d./-]{14,18})/g)].map(m=>m[1]);
   if(header['cnpj da matriz'])matrices.push(header['cnpj da matriz']);
   if(!matrices.length)return null;
-  if(matrices.some(id=>digits(id)!==j.cnpj))return block('identity');
+  if(matrices.some(id=>digits(id)!==j.cnpj))return block('identity',{field:'cnpj',observed:maskTail(matrices.find(id=>digits(id)!==j.cnpj)||'')});
   if(phase==='period'||phase==='declare'||phase==='form'){
     if(/informe o periodo de apuracao/.test(body)){
       const f=one(fields);
@@ -422,9 +423,14 @@ function portalStep(j, phase, execute=false, expected=null) {
     if(phase==='period')return click(one(controls(/^declaracao mensal$/)),'declare','period');
     return null;
   }
-  const periods=[...body.matchAll(/(?:periodo de apuracao|declaracao do periodo|\bpa\b)\s*:?\s*(\d{2}\/\d{4})/g)].map(m=>m[1]);
-  if(header['periodo de apuracao'])periods.push(header['periodo de apuracao']);
-  if(periods.some(x=>x!==j.period))return block('identity');
+  const periods=[...body.matchAll(/(?:periodo de apuracao(?:\s*\(pa\))?|declaracao do periodo|\bpa\b)\s*:?\s*(\d{2}\/\d{4})/g)].map(m=>m[1]);
+  const headerPeriod=header['periodo de apuracao']||header['periodo de apuracao (pa)']||
+    Object.entries(header).find(([key])=>/^periodo de apuracao\b/.test(key))?.[1];
+  if(headerPeriod){
+    const parsed=String(headerPeriod).match(/(\d{2}\/\d{4})/);
+    periods.push(parsed?parsed[1]:headerPeriod);
+  }
+  if(periods.some(x=>x!==j.period))return block('identity',{field:'periodo',expected:j.period,observed:periods.find(x=>x!==j.period)});
   const button=re=>{
     const options=controls(re).filter(e=>!e.closest('nav,aside,.sidebar,.list-group'));
     return one(options)||one(options.filter(e=>e.matches?.('button,.btn,input[type=submit]')));
@@ -474,13 +480,43 @@ function portalStep(j, phase, execute=false, expected=null) {
   }
   if(phase==='guideSummary'){
     if(!/geracao de das/.test(body))return null;
-    if(!periods.length||[...body.matchAll(/principal:/g)].length!==1)return block('identity');
-    const principal=body.match(/principal:\s*([\d.,]+)/);
-    if(!principal||cash(principal[1])!==j.das)return block('divergent');
+    // The DAS result screen often omits "Período de Apuração". Competence is
+    // already required on the success screen ("declaração do período MM/AAAA").
+    // A period that is displayed here still has to match; a missing period is
+    // not treated as a mismatch. Due dates such as 20/01/2027 are ignored.
+    const calcStart=body.search(/principal\s*:/);
+    if(calcStart<0)return block('identity',{field:'principal',reason:'ausente'});
+    const calcTail=body.slice(calcStart);
+    const scoped=/multa\s*:/.test(calcTail)&&/juros\s*:/.test(calcTail);
+    const calcEnd=scoped?calcTail.search(/validade do calculo|informacoes importantes|consolidar para outra data/):-1;
+    const calc=scoped?(calcEnd>=0?calcTail.slice(0,calcEnd):calcTail):body;
+    if(scoped&&!/(?:^|\s)total\s*:/.test(calc))
+      return block('identity',{field:'principal',reason:'bloco de calculo incompleto'});
+    if([...calc.matchAll(/principal\s*:/g)].length!==1)return block('identity',{field:'principal',reason:'bloco ambiguo'});
+    const principal=calc.match(/principal\s*:\s*([\d.,]+)/);
+    const principalValue=principal&&cash(principal[1]);
+    if(!principalValue)return block('identity',{field:'principal',reason:'valor ilegivel'});
+    if(principalValue!==j.das)return {error:'divergent',field:'principal',total:principalValue};
+    const guideTotals=[];
+    for(const table of list('table')){
+      const rows=Array.from(table.rows).filter(visible).map(r=>Array.from(r.cells,c=>norm(c.innerText)));
+      for(let i=0;i<rows.length-1;i++){
+        const labels=rows[i],values=rows[i+1];
+        if(labels.at(-1)==='total'&&labels.includes('irpj')&&labels.includes('iss')){
+          if(values.length!==labels.length)return block('identity',{field:'total',reason:'colunas divergentes'});
+          guideTotals.push(cash(values.at(-1)));
+        }
+      }
+    }
+    if(guideTotals.some(v=>!v)||new Set(guideTotals).size>1)
+      return block('identity',{field:'total',reason:'tabelas divergentes',observed:guideTotals.filter(Boolean).join(',')||null});
+    if(guideTotals.length&&guideTotals[0]!==principalValue)
+      return block('identity',{field:'total',expected:principalValue,observed:guideTotals[0]});
+    if(guideTotals.length&&guideTotals[0]!==j.das)return {error:'divergent',field:'total',total:guideTotals[0]};
     return documentLink(button(/^gerar das$/),'guide','downloadGuide','documents');
   }
   if(phase==='downloadGuide')return null;
-  if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
+  if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity',{field:'regime',observed:'caixa'});
   if(!periods.length||!competence||!((j.rectifying||directAmendment)?amended:original))return null;
   if(j.factor!==false)return block();
   const canFill=e=>empty(e)||cash(e.value)===j.revenue||(amended&&cash(e.value)!==null);
