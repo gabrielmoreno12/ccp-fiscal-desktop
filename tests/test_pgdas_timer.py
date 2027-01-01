@@ -464,6 +464,12 @@ class QtClockTests(unittest.TestCase):
             self.assertIsNotNone(second)
             self.assertEqual(second['cnpj'], ids[1])
             self.assertEqual(ring.call_count,0 if skip else 1)
+            if not skip:
+                table = self.w.pgdas_table
+                row = next(i for i in range(table.rowCount()) if table.item(i,1).text()==ids[0])
+                self.assertEqual(table.item(row,5).text(), 'OK · Concluído')
+                self.assertTrue(all(table.item(row,i).background().color().green() >
+                                    table.item(row,i).background().color().red() for i in range(6)))
             self.assertFalse(jobs.progress(first['id'],'received'))
             self.assertTrue(self.w.pgdas_clock.timer.running)
             receipt = self.base / f'receipt-{second["id"]}.pdf'
@@ -473,6 +479,12 @@ class QtClockTests(unittest.TestCase):
             self.w.pilot_timer.timeout.emit()
             self.assertTrue(self.w.pgdas_clock.timer.running)
             self.assertEqual(ring.call_count,0 if skip else 1)
+            if not skip:
+                table = self.w.pgdas_table
+                row = next(i for i in range(table.rowCount()) if table.item(i,1).text()==ids[0])
+                self.assertEqual(table.item(row,5).text(), 'OK · Concluído')
+                self.assertTrue(all(table.item(row,i).background().color().green() >
+                                    table.item(row,i).background().color().red() for i in range(6)))
             self._complete_job(second)
             self.clock.advance(4)
             self.w.pilot_timer.timeout.emit()

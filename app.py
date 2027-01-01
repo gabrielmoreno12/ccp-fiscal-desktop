@@ -481,6 +481,9 @@ class Window(QMainWindow):
         for button in (history,recover,labels_button,simulate):second.addWidget(button)
         second.insertStretch(0)
         table=QTableWidget(0,6)
+        table.setItemDelegate(slate.TintedRows(table))
+        completed = {}
+        self.pgdas_table = table
         table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -647,6 +650,8 @@ class Window(QMainWindow):
                             summary.setText('Lote pausado. Falha ao confirmar o arquivamento. '+str(exc))
                             return
                         batch_current[0]=None
+                    if job['mode']=='pgdas-v2':
+                        completed[(job['cnpj'], job['period'])] = job['fingerprint']
                     jobs.cancel()
                     if job['mode']=='pgdas-v2' and self.pgdas_bell.isChecked():
                         try:pgdas_ui.ring()
@@ -686,18 +691,24 @@ class Window(QMainWindow):
             if not bridge_root.text():bridge_root.setText(self.fields['out'].text())
             bridge_seen.clear()
             for report,status in self.das_rows:
-                if status!=jobs.AVAILABLE:continue
-                c=candidate(report)
+                c=candidate(report.split('\nPendência: ',1)[0])
                 if not c:continue
-                if not self.das_test.isChecked() and self.das_override.get(report)!=jobs.AVAILABLE and jobs.lock_path(c).exists():continue
+                done = completed.get((c['cnpj'], c['period'])) == c['fingerprint']
+                if not done and status!=jobs.AVAILABLE:continue
+                if not done and not self.das_test.isChecked() and self.das_override.get(report)!=jobs.AVAILABLE and jobs.lock_path(c).exists():continue
                 if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):continue
                 i=len(rows)
                 rows.append(c)
                 table.insertRow(i)
                 for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),'Receita editada' if c.get('adjustedRevenue') else 'SN manual aprovado' if c.get('manualSN') else status]):
-                    table.setItem(i,col,QTableWidgetItem(value))
+                    item = QTableWidgetItem('OK · Concluído' if done and col == 5 else value)
+                    if done:
+                        item.setData(Qt.ItemDataRole.UserRole, 'completed')
+                        slate.tint(item, xp_style.is_dark(self.theme.currentText()))
+                    table.setItem(i,col,item)
             table.resizeColumnsToContents()
-            summary.setText(f'{len(rows)} empresa(s) disponível(is) para envio.')
+            count = sum(completed.get((c['cnpj'], c['period'])) == c['fingerprint'] for c in rows)
+            summary.setText(f'{len(rows)} empresa(s) · {count} concluída(s).')
             update()
         def resume_documents():
             indices={i.row() for i in self.das_table.selectedIndexes() if not self.das_table.isRowHidden(i.row())}
@@ -752,6 +763,12 @@ class Window(QMainWindow):
                         if not repeat:return
                 verify_manual_notes(c)
                 sent=jobs.dispatch(c['report'],desktop_required=True,test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
+                if completed.pop((c['cnpj'], c['period']), None):
+                    for column in range(table.columnCount()):
+                        cell = table.item(table.currentRow(), column)
+                        cell.setData(Qt.ItemDataRole.UserRole, None)
+                        cell.setData(Qt.ItemDataRole.BackgroundRole, None)
+                        cell.setData(Qt.ItemDataRole.ForegroundRole, None)
                 owned.add(sent['id'])
                 journal.set_state(c['report'],'Automática', max_wait=journal.UI_MAX_WAIT)
                 self.das_override.pop(c['report'],None)
@@ -1303,6 +1320,7 @@ class Window(QMainWindow):
         from decimal import Decimal
         match=re.search(r'^CNPJ: (\d{14})$',report,re.M)
         period=re.search(r'^Competência: (\d{2}/\d{4})$',report,re.M)
+        name = name.partition('  ·  Pendência: ')[0]
         if not rebuilding and match and period:
             for i,(old,_) in enumerate(self.das_rows):
                 if re.search(r'^CNPJ: '+match[1]+r'$',old,re.M) and re.search(r'^Competência: '+re.escape(period[1])+r'$',old,re.M):
@@ -1359,7 +1377,12 @@ class Window(QMainWindow):
             item.setToolTip(value)
             if adjusted and col in (2,3,5,6):
                 item.setToolTip(value+' · Receita informada pelo operador; consulte os dados originais nos detalhes.')
-            if col==0:item.setData(DAS_RECORD,[report,status])
+            if col==0:
+                item.setData(DAS_RECORD,[report,status])
+                if status == 'Pendente':
+                    reason = report.partition('\nPendência: ')[2] or 'Situação definida manualmente'
+                    item.setText(value+'  ·  Pendência: '+reason)
+                    item.setToolTip(value+'\n'+reason)
             if col==7:item.setData(DAS_STATUS,status)
             if col in range(1,7):
                 item.setData(DAS_NUMBER,values[col-1])

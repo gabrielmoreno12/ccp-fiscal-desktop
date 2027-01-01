@@ -38,6 +38,16 @@ function fixture(){
   const step=vm.runInNewContext('('+code.slice(code.indexOf('function portalStep'),code.indexOf('const hostName'))+')',context);
   return {page,step,clicks,tax,revenue,Input,element,table,document,location:context.location};
 }
+test('Fator R seleciona apenas serviço sujeito com ISS próprio',()=>{
+  const {page,step,Input}=fixture();
+  const label=activity.replace('Não sujeitos','Sujeitos').replace(' e tributados pelo Anexo III','');
+  const subject=new Input(label);
+  const regular=new Input(activity);
+  page(header+label,['Salvar'],[],[subject,regular]);
+  assert.equal(step({...job,factor:true},'activities',true)?.next,'selected');
+  assert.ok(subject.checked);
+  assert.ok(!regular.checked);
+});
 test('Procurador, competência, receita nacional sem ISS retido, transmissão e documentos',()=>{
   const {page,step,clicks,Input,element,location,document}=fixture();
   const run=(phase,next)=>assert.equal(step(job,phase,true)?.next,next,phase);
