@@ -19,6 +19,12 @@ def parse_money(value):
 MANUAL_SOURCE='Relatório SN do Domínio (manual)'
 
 def candidate(report):
+    from pgdas_adjustment import MARKER
+    if MARKER in report:
+        try:
+            from pgdas_adjustment import candidate as adjusted_candidate
+            return adjusted_candidate(report)
+        except (ValueError,ArithmeticError,KeyError):return None
     fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
     try:
         if not re.fullmatch(r'\d{14}',fields['CNPJ']) or not approved_period(fields['Competência']):
@@ -47,6 +53,10 @@ def candidate(report):
 
 def tax_shares(c):
     """Return complete consistent expected shares, or None."""
+    if c.get('adjustedRevenue'):
+        from pgdas_adjustment import calculated
+        try:return {name:(value,value) for name,value in calculated(c['report'])['amounts'].items()}
+        except (ValueError,ArithmeticError,KeyError):return None
     names=('IRPJ','CSLL','COFINS','PIS','CPP','ISS' if c['annex']!='I' else 'ICMS')
     values={}
     try:

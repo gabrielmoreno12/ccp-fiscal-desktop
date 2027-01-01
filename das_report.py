@@ -22,18 +22,27 @@ def parse(text, *, preview=False):
     revenue = number(match(r"Regime de Competência\s+("+NUM+r")")[1])
     rbt = number(match(r"ao período de apuração \(RBT12\)\s+("+NUM+r")")[1])
     due = number(match(r"Simples Nacional a recolher:\s*("+NUM+r")")[1])
+    if not 1 <= int(period[1]) <= 12 or len(cnpj)!=14:
+        raise ValueError("Identificação inválida")
+    def blocked(reason):
+        if not preview:
+            raise ValueError(reason)
+        annexes = sorted(set(re.findall(r'(?i)\bAnexo:\s*Anexo\s+(I{1,3}|IV|V)\s*-',text)))
+        return dict(cnpj=cnpj,month=int(period[1]),year=int(period[2]),revenue=revenue,
+                    rbt12=rbt,due=due,calculation=None,block_reason=reason,
+                    annex_hint=' / '.join(annexes) or 'Não aplicável')
     start = match(r"Início das atividades:\s*(\d{2})/(\d{2})/(\d{4})")
     if revenue != 0 and (int(period[2])-int(start[3]))*12+int(period[1])-int(start[2]) < 12:
-        raise ValueError("Início de atividade exige cálculo proporcional")
+        return blocked("Início de atividade exige cálculo proporcional")
     for label in ("Outros Acréscimos","Outras Deduções","Valor Diferido","Valor Fixo ICMS","Valor Fixo ISS"):
         if number(match(label+r":\s*("+NUM+r")")[1]) != 0:
-            raise ValueError("Ajustes fora do escopo")
+            return blocked("Ajustes fora do escopo")
     if not 1 <= int(period[1]) <= 12 or len(cnpj)!=14:
         raise ValueError("Identificação inválida")
     for label,expected in ((r"Regime de Competência",revenue),(r"ao período de apuração \(RBT12\)",rbt)):
         values=match(label+r"\s+("+NUM+r")\s+("+NUM+r")\s+("+NUM+r")")
         if number(values[2])!=0 or number(values[3])!=expected:
-            raise ValueError("Mercado externo ou total divergente")
+            return blocked("Mercado externo ou total divergente")
     from exercises import EXERCISES, rules_for
     year = int(period[2])
     if preview and year in EXERCISES and not EXERCISES[year].rules:
@@ -60,7 +69,7 @@ def parse(text, *, preview=False):
     factor_r=False
     for section in sections:
         if not commerce and not re.match(r'Anexo III\s*-',section,re.I):
-            raise ValueError("Anexo fora do escopo")
+            return blocked("Anexo fora do escopo")
         tables=re.split(r'(?i)\bTabela:\s*',section)[1:]
         if not tables:
             raise ValueError("Tabela não localizada")
@@ -69,19 +78,19 @@ def parse(text, *, preview=False):
             if commerce:
                 # Only explicit normal domestic resale accepted until real ST/monophase layouts are validated.
                 if not re.search(r'Sem substituição tributária',heading,re.I) or re.search(r'mercado externo|exportação|isenção|redução|antecipação|imunidade',heading,re.I):
-                    raise ValueError("Comércio: segregação especial exige revisão manual")
+                    return blocked("Comércio: segregação especial exige revisão manual")
                 if re.search(r'monofásic',heading,re.I) and not re.search(r'sem[^.;\n]*monofásic',heading,re.I):
-                    raise ValueError("Comércio: monofásico exige revisão manual")
+                    return blocked("Comércio: monofásico exige revisão manual")
                 ret=False
             else:
                 if not re.match(r'Tabela\s+\d+\s*-\s*(?:Não sujeitos|Sujeitos) ao fator "r"\s*-\s*',heading,re.I):
-                    raise ValueError("Segregação fora do escopo")
+                    return blocked("Segregação fora do escopo")
                 factors.add(bool(re.search(r'-\s*Sujeitos ao fator',heading,re.I)))
                 factor_r=any(factors)
                 no_ret=bool(re.search(r'Sem retenção ou substituição tributária,\s*com ISS devido ao próprio Município',heading,re.I))
                 ret=bool(re.search(r'\bCom retenção ou substituição tributária (?:de|do) ISS\b|\bCom retenção (?:de|do) ISS\b',heading,re.I))
                 if no_ret==ret:
-                    raise ValueError("Modalidade de ISS fora do escopo")
+                    return blocked("Modalidade de ISS fora do escopo")
             base=re.search(r'Receita Tributada Total:\s*('+NUM+r')',block,re.I)
             partitions=list(re.finditer(r'(?m)^[ \t]*Valor:[ \t]+'+r'\s+'.join(['('+NUM+')']*6),block))
             vals=partitions[0] if len(partitions)==1 else None

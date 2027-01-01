@@ -109,3 +109,11 @@ def forget(cnpj):
     with closing(journal.connect(max_wait=journal.UI_MAX_WAIT)) as db,db:
         db.execute(SCHEMA)
         db.execute('DELETE FROM manual_approvals WHERE cnpj=?',(cnpj,))
+
+
+def revoke_period(cnpj,period):
+    with closing(journal.connect(max_wait=journal.UI_MAX_WAIT)) as db,db:
+        db.execute(SCHEMA)
+        db.execute('DELETE FROM manual_approvals WHERE cnpj=? AND period=?',(cnpj,period))
+        db.execute('INSERT INTO events(stamp,job,stage,detail) VALUES(?,?,?,?)',
+                   (time.time(),'','Receita original restaurada',cnpj+' | '+period))
