@@ -3,7 +3,7 @@
 RestartApplications=no
 AppId=CCP-Fiscal-Desktop
 AppName=CCP Fiscal
-AppVersion=0.99-beta.14
+AppVersion=0.99-beta.15
 VersionInfoVersion=0.99.0.4
 DefaultDirName={localappdata}\CCP-NFSe\Desktop\dist\CCP-NFSe
 DefaultGroupName=CCP Fiscal
