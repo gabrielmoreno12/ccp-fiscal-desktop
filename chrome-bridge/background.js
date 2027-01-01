@@ -548,7 +548,7 @@ function portalStep(j, phase, execute=false, expected=null) {
   if(['guideSummary','downloadGuide'].includes(phase))return null;
   if(/regime\s*:?\s*(de )?caixa/.test(body))return block('identity');
   if(!periods.length||!competence||!((j.rectifying||directAmendment)?amended:original))return null;
-  if(j.factor!==false)return block();
+  if((j.factor!==false&&!(j.factor===true&&j.annex==='III'&&!j.noMovement)))return block();
   const canFill=e=>empty(e)||cash(e.value)===j.revenue||(amended&&cash(e.value)!==null);
   const save=one(controls(/^salvar$/));
   if(['rpa','amending'].includes(phase)){
@@ -572,7 +572,9 @@ function portalStep(j, phase, execute=false, expected=null) {
     const sections=before.match(/(?:revenda de mercadorias|venda de mercadorias industrializadas pelo contribuinte|prestacao de servicos),? (?:exceto )?para o exterior/g);
     return resale.test(s)||category.test(sections?.at(-1)||'');
   }
-  const activity=/^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
+  const activity=j.factor
+    ? /^sujeitos ao fator r(?: e tributados pelo anexo iii)?\s*[,–-]?\s*sem retencao\b/
+    : /^nao sujeitos ao fator r e tributados pelo anexo iii\b/;
   const matchesActivity=s=>commerce?domestic(s):activity.test(s)&&/sem retencao\s*(\/|ou)\s*substituicao tributaria (de|do) iss/.test(s)&&s.includes('iss devido ao proprio municipio');
   if(['activities','expand','selected'].includes(phase)){
     // PGDAS renders activity checkboxes as hidden inputs or icon links.
@@ -669,6 +671,7 @@ function portalStep(j, phase, execute=false, expected=null) {
     return click(yes,'accepted','allocation');
   }
   if(phase==='summary'&&/folha de salarios,? incluidos encargos/.test(body)){
+    if(j.factor&&fields.some(e=>!e.value.trim()))return block('payroll');
     if(!fields.length||fields.length>13||fields.some(invalidSalary))return block('payroll');
     const payroll=fields.map(e=>cash(e.value));
     if(execute&&j.payroll&&JSON.stringify(payroll)!==JSON.stringify(j.payroll))return block('payroll');
@@ -803,7 +806,7 @@ async function runJob(){
   const validAmounts=emptyPeriod
     ? ['Não aplicável','III','I'].includes(j.annex)&&j.revenue==='0.00'&&j.das==='0.00'
     : (j.annex==='III'&&!j.manualSN||j.annex==='I'&&(j.manualSN===true||j.adjustedRevenue===true)&&/^\d+\.\d{2}$/.test(j.icms))&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
-  if(!['pgdas-v2','documents-only'].includes(j.mode)||j.regime!=='competencia'||j.factor!==false||
+  if(!['pgdas-v2','documents-only'].includes(j.mode)||j.regime!=='competencia'||(j.factor!==false&&!(j.factor===true&&j.annex==='III'&&!j.noMovement))||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
      !validAmounts)return true;
   const {pilot}=await chrome.storage.local.get('pilot');

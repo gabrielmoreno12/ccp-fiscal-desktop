@@ -29,6 +29,11 @@ class JobTests(unittest.TestCase):
         for modified in (report.replace('NFS-e ISS: 1','NFS-e ISS: 0'),report.replace('ISS nos XMLs: Sem retenção explícita','ISS nos XMLs: Não confirmado'),report.replace('Receita NFS-e: 100','Receita NFS-e: 101'),report+'\nAtenção: competência divergente'):
             with self.assertRaises(ValueError):b.automatic_review(candidate(modified))
 
+    def test_factor_r_service(self):
+        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'LOCALAPPDATA':d}):
+            report = self.report()+'\nFator R: sujeito conforme relatório SN'
+            self.assertTrue(b.dispatch(report)['factor'])
+
     def test_original_once(self):
         with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'LOCALAPPDATA':d}):
             report=self.report()

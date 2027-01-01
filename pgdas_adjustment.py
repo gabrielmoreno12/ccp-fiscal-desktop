@@ -62,7 +62,7 @@ def calculated(report):
     raw=original(report)
     if not approved_period(data.get('Competência')):
         raise ValueError('Competência sem tabela homologada.')
-    if ('Apuração bloqueada:' in raw or 'Atividade mista:' in raw or 'Fator R:' in raw
+    if ('Apuração bloqueada:' in raw or 'Atividade mista:' in raw or ('Fator R:' in raw and (data.get('Fator R') != 'sujeito conforme relatório SN' or annex != 'III'))
             or Decimal(data.get('Receita com ISS retido (SN)','0'))!=0
             or data.get('ISS nos XMLs')=='Retenção identificada'):
         raise ValueError('A receita foi registrada; a segregação tributária exige apuração manual.')

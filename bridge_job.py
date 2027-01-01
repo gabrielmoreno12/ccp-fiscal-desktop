@@ -148,7 +148,10 @@ def eligible(report, test_mode=False):
     from pgdas_assisted import candidate, History
     c = candidate(report)
     automatic_review(c)
-    if 'Fator R:' in report:raise ValueError('Atividade sujeita ao fator R fora do piloto')
+    if 'Fator R:' in report:
+        factors = [line for line in report.splitlines() if line.startswith('Fator R:')]
+        if factors != ['Fator R: sujeito conforme relatório SN'] or c['annex'] != 'III':
+            raise ValueError('Confira a identificação do Fator R no relatório SN')
     if 'Atividade mista:' in report or ('REVISÃO MANUAL OBRIGATÓRIA' in report and not c.get('adjustedRevenue')) or (c['das']<=0 and not c['noMovement']):
         raise ValueError('Segregação ou DAS fora do escopo')
     old = History(root().parent/'pgdas_assisted.sqlite3').get(c)
@@ -178,7 +181,7 @@ def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, 
                 backup=previous.with_name(previous.stem+'-historico-'+uuid.uuid4().hex+'.json')
                 previous.rename(backup)
     job = dict(id=uuid.uuid4().hex, mode='pgdas-v2', cnpj=c['cnpj'], companyName=str(company_name)[:160], period=c['period'],
-               regime='competencia', annex=c['annex'], noMovement=c['noMovement'], factor=False, allowRectification=True,
+               regime='competencia', annex=c['annex'], noMovement=c['noMovement'], factor='Fator R:' in report and not c['noMovement'], allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])
     if c.get('adjustedRevenue'):

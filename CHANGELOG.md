@@ -1,5 +1,8 @@
 # Alterações em desenvolvimento
 
+- Bridge 0.15.2 e Desktop reconhecem serviços sujeitos ao Fator R no Anexo III com ISS próprio sem retenção. Folha incompleta exige conferência.
+- PGDAS-D indica conclusão com documentos validados na sessão. Conferência exibe a causa da pendência. Guia de uso no menu Sistema.
+
 - Fechamento mensal e revisão de inconsistências consultam no SQLite os registros da competência selecionada.
 
 # v0.99-beta.15 · Bridge 0.15.1
