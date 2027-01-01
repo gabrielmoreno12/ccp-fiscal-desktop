@@ -440,13 +440,22 @@ class QtClockTests(unittest.TestCase):
         self.w.das_year.setValue(2026)
         self.w.das_month.setCurrentText('11')
         self.w.audit_root = str(self.base)
-        for cnpj in ids:
+        extra = next(str(i).zfill(14) for i in range(2000,3000) if valid_cnpj(str(i).zfill(14)))
+        for cnpj in (ids if skip else [ids[0], extra, ids[1]]):
             self.w.add_das_row(JobTests().report().replace('12345678000199', cnpj), 'Demo ' + cnpj)
         self.w.navigate(7)
         click = lambda title: next(b for b in self.w.stack.widget(7).findChildren(QPushButton) if b.text() == title).click()
         with patch('bridge_archive.destination'), patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
             click('Importar empresas disponíveis')
-            click('Transmitir lote')
+            if skip:
+                click('Transmitir lote')
+            else:
+                from PySide6.QtCore import QItemSelectionModel
+                table = self.w.pgdas_table
+                for row in (0,2):
+                    table.selectionModel().select(table.model().index(row,0),
+                        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+                click('Transmitir selecionadas')
             self.assertTrue(self.w.pgdas_clock.timer.running)
             first = jobs.active()
             self.assertEqual(first['cnpj'], ids[0])

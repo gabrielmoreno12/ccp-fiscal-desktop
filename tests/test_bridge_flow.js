@@ -38,6 +38,20 @@ function fixture(){
   const step=vm.runInNewContext('('+code.slice(code.indexOf('function portalStep'),code.indexOf('const hostName'))+')',context);
   return {page,step,clicks,tax,revenue,Input,element,table,document,location:context.location};
 }
+test('Titular da empresa selecionada dispensa preenchimento de CNPJ',()=>{
+  const {page,step,Input,clicks}=fixture();
+  const company={...job,companyName:'10-CINARA CCP'};
+  const field=new Input('Procurador de pessoa jurídica - CNPJ');
+  page('Alterar perfil de acesso',['Titular'],[field]);
+  assert.equal(step(company,'switch',true)?.next,'verify');
+  assert.deepEqual(clicks,['Titular']);
+  assert.equal(field.value,'');
+  page('Titular: 12.345.678/0001-99',[]);
+  assert.equal(step(company,'guard')?.ok,true);
+  page('Titular: 12.345.678/0001-99 Procurador de: 11.111.111/0001-11',[]);
+  assert.equal(step(company,'guard')?.error,'identity');
+});
+
 test('Fator R seleciona apenas serviço sujeito com ISS próprio',()=>{
   const {page,step,Input}=fixture();
   const label=activity.replace('Não sujeitos','Sujeitos').replace(' e tributados pelo Anexo III','');
@@ -269,8 +283,17 @@ function runtimeFixture({divergent=false,recover=false,noMovement=false,commerce
   const context={chrome,URL,Date,console,setTimeout:fn=>fn()};
   vm.createContext(context);
   vm.runInContext(code,context);
-  return {j,stored,docs,events,downloads,listeners,context,clicks:f.clicks};
+  return {j,stored,docs,events,downloads,listeners,context,select,clicks:f.clicks};
 }
+test('Retoma no resumo após avanço manual e reserva somente uma vez',async()=>{
+  const x=runtimeFixture();
+  x.stored.pilot.phase='allocation';
+  x.stored.pilot.rectifying=true;
+  x.select('summary');
+  await vm.runInContext('runJob()',x.context);
+  assert.equal(x.events.filter(stage=>stage==='reserve').length,1);
+  assert.equal(x.events.at(-1),'complete');
+});
 test('Orquestração completa: retificação direta, reserva única, guia, recibo e conclusão',async()=>{
   const x=runtimeFixture();
   await vm.runInContext('runJob()',x.context);

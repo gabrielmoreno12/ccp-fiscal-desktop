@@ -478,7 +478,9 @@ class Window(QMainWindow):
         simulate.clicked.connect(practice)
         history=QPushButton('Histórico PGDAS-D')
         history.clicked.connect(lambda:pgdas_ui.history(self))
-        for button in (history,recover,labels_button,simulate):second.addWidget(button)
+        custom = QPushButton('Transmitir selecionadas')
+        custom.setToolTip('Use Ctrl ou Shift para selecionar empresas na tabela.')
+        for button in (custom,history,recover,labels_button,simulate):second.addWidget(button)
         second.insertStretch(0)
         table=QTableWidget(0,6)
         table.setItemDelegate(slate.TintedRows(table))
@@ -487,7 +489,7 @@ class Window(QMainWindow):
         table.setHorizontalHeaderLabels(['Empresa','CNPJ','Competência','Faturamento','DAS proposto','Situação'])
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(table,1)
         summary=QLabel('Importe os resultados da Conferência de DAS.')
@@ -595,9 +597,10 @@ class Window(QMainWindow):
                     return
             ready=self.das_button.isEnabled() and not job and not getattr(self,'update_busy',False)
             check_folder.setEnabled(not job and not self.lot_pending())
-            send.setEnabled(bool(selected() and ready and not queue_ids and batch_current[0] is None))
+            send.setEnabled(bool(len(table.selectionModel().selectedRows())==1 and selected() and ready and not queue_ids and batch_current[0] is None))
             idle=ready and not self.lot_pending()
             batch.setEnabled(bool(rows and idle and saved[0]==[]))
+            custom.setEnabled(batch.isEnabled() and bool(table.selectionModel().selectedRows()))
             lot_panel.setVisible(saved[0]!=[] and not self.lot_pending())
             resume.setEnabled(bool(idle and saved[0] and any(r['phase']=='waiting' for r in saved[0])))
             inspect.setEnabled(bool(saved[0]))
@@ -810,13 +813,19 @@ class Window(QMainWindow):
         self.next_company_timer=QTimer(self)
         self.next_company_timer.setSingleShot(True)
         self.next_company_timer.timeout.connect(run_next)
-        def start_batch():
+        def start_batch(selected_only=False):
             if jobs.active() or queue_ids or batch_current[0]:return
             # Production eligibility is enforced for every item, including in test mode.
             keys=[]
-            for c in rows:
+            indices = sorted(index.row() for index in table.selectionModel().selectedRows()) if selected_only else range(len(rows))
+            for index in indices:
+                c = rows[index]
                 try:jobs.eligible(c['report'])
-                except ValueError:continue
+                except ValueError as exc:
+                    if selected_only:
+                        summary.setText(f"Lote não iniciado. {c['cnpj']} · {exc}")
+                        return
+                    continue
                 keys.append(((c['cnpj'],c['period']),c['fingerprint']))
             if not keys:
                 summary.setText('Nenhuma empresa liberada para um novo envio.');return
@@ -887,7 +896,9 @@ class Window(QMainWindow):
         labels_button.clicked.connect(edit_labels)
         recover.clicked.connect(recover_archives)
         send.clicked.connect(send_job)
-        batch.clicked.connect(start_batch)
+        batch.clicked.connect(lambda: start_batch())
+        custom.clicked.connect(lambda: start_batch(True))
+        table.itemSelectionChanged.connect(update)
         stop.clicked.connect(stop_job)
         self.refresh_loaded=lambda:refresh_rows() if rows and not queue_ids else None
         refresh.clicked.connect(refresh_rows)
