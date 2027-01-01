@@ -57,7 +57,7 @@ def build_row(r, attempt=None, active=None):
 
 def load_month(path,period,*,review=False):
     entries=registry.load(path)
-    rows={r['cnpj']:r for r in stats.read_data(path).get(period,[])}
+    rows={r['cnpj']:r for r in stats.read_data(path,period=period).get(period,[])}
     unlinked=[]
     for entry in entries:
         cnpj=entry['cnpj']

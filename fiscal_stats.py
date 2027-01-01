@@ -53,7 +53,7 @@ def previous_six(period):
     return [f'{i%12+1:02d}/{i//12:04d}' for i in range(end-5,end+1)]
 
 
-def read_data(registry_path):
+def read_data(registry_path, *, period=None):
     """Read outside the GUI thread. Older audit rows may only have a proposed amount."""
     import registry
     try:
@@ -75,9 +75,14 @@ def read_data(registry_path):
 
     with closing(journal.connect()) as db:
         db.execute('BEGIN')
+        # Composite keys are CNPJ (14 digits), a separator, then MM/YYYY.
+        params = () if period is None else (period,)
+        audit_filter = '' if period is None else ' WHERE substr(a.key,16) = ?'
+        nfse_filter = '' if period is None else ' WHERE substr(key,16) = ?'
+        doc_filter = '' if period is None else ' WHERE period = ?'
         for key,name,das,status,sn,declared in db.execute('''
                 SELECT a.key,a.name,a.das,a.status,d.revenue,d.declared
-                FROM audit a LEFT JOIN stats_das d ON a.key=d.key AND a.stamp=d.stamp'''):
+                FROM audit a LEFT JOIN stats_das d ON a.key=d.key AND a.stamp=d.stamp''' + audit_filter, params):
             r = row(key,name)
             if r is None:
                 continue
@@ -85,7 +90,7 @@ def read_data(registry_path):
             if r['das'] is not None and r['declared'] is not None:
                 r['diff']=r['das']-r['declared']
                 r['gap']=abs(r['diff'])
-        for key,name,total,issued,valid,cancelled,retained,stamp in db.execute('SELECT * FROM stats_nfse'):
+        for key,name,total,issued,valid,cancelled,retained,stamp in db.execute('SELECT * FROM stats_nfse' + nfse_filter, params):
             r = row(key,name)
             if r is not None:
                 r.update(normal=amount(total), issued=issued, valid=valid, cancelled=cancelled,
@@ -93,7 +98,7 @@ def read_data(registry_path):
         # Never pair a receipt and a guide from different attempts.
         jobs = {}
         for job,kind,cnpj,period,das,path,name in db.execute('''
-                SELECT job,kind,cnpj,period,das,path,company FROM documents ORDER BY stamp DESC,job'''):
+                SELECT job,kind,cnpj,period,das,path,company FROM documents''' + doc_filter + ' ORDER BY stamp DESC,job', params):
             key=cnpj+'|'+period
             r=row(key,name)
             if r is None or jobs.setdefault(key,(job,das))!=(job,das):

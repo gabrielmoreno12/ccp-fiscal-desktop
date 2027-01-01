@@ -67,6 +67,22 @@ class LocalStats(unittest.TestCase):
                            (str(j),k,ID,'11/2026','42.00','sample.pdf',j,'Um'))
         self.assertEqual(self.data()['11/2026'][0]['paths'],dict(guide='sample.pdf'))
 
+    def test_month_query_matches_full_history(self):
+        for month in (10, 11):
+            self.snapshot(month=month)
+            period = f'{month:02d}/2026'
+            journal.audit_row(ID+'|'+period, 'Um', '42.00', 'Pendente',
+                              revenue='700.00', declared='42.00')
+            with closing(journal.connect()) as db, db:
+                for stamp, kind in enumerate(('receipt', 'guide')):
+                    job = f'{month}-{stamp}'
+                    db.execute('INSERT INTO documents VALUES(?,?,?,?,?,?,?,?)',
+                               (job, kind, ID, period, '42.00', job+'.pdf', stamp, 'Um'))
+        history = self.data()
+        for period, rows in history.items():
+            self.assertEqual(stats.read_data(self.registry, period=period), {period: rows})
+        self.assertEqual(stats.read_data(self.registry, period='12/2026'), {})
+
     def test_filters_months_and_top(self):
         self.snapshot()
         rows=self.data()['11/2026']
