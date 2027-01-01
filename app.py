@@ -1009,6 +1009,11 @@ class Window(QMainWindow):
         for header in (self.das_table.horizontalHeader(),self.das_table.frozen.horizontalHeader()):
             header.setSectionsClickable(True)
             header.sectionClicked.connect(self.sort_das)
+        self.das_reason = QLabel()
+        self.das_reason.setTextFormat(Qt.TextFormat.PlainText)
+        self.das_reason.setWordWrap(True)
+        self.das_reason.hide()
+        layout.addWidget(self.das_reason)
         split=QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1); split.addWidget(self.das_table)
         detail=QWidget(); dv=QVBoxLayout(detail); dv.setContentsMargins(8,0,0,0); dv.addWidget(QLabel('Detalhes da empresa'))
         highlights=QHBoxLayout(); dv.addLayout(highlights)
@@ -1088,6 +1093,7 @@ class Window(QMainWindow):
         self.das_filter.setCurrentIndex(0)
         self.das_progress.setValue(0)
         self.das_detail.clear()
+        self.das_reason.hide()
         self.das_shares.setRowCount(0)
         self.das_band.setText('Faixa: —')
         self.das_rate.setText('Alíquota efetiva: —')
@@ -1320,7 +1326,6 @@ class Window(QMainWindow):
         from decimal import Decimal
         match=re.search(r'^CNPJ: (\d{14})$',report,re.M)
         period=re.search(r'^Competência: (\d{2}/\d{4})$',report,re.M)
-        name = name.partition('  ·  Pendência: ')[0]
         if not rebuilding and match and period:
             for i,(old,_) in enumerate(self.das_rows):
                 if re.search(r'^CNPJ: '+match[1]+r'$',old,re.M) and re.search(r'^Competência: '+re.escape(period[1])+r'$',old,re.M):
@@ -1381,7 +1386,6 @@ class Window(QMainWindow):
                 item.setData(DAS_RECORD,[report,status])
                 if status == 'Pendente':
                     reason = report.partition('\nPendência: ')[2] or 'Situação definida manualmente'
-                    item.setText(value+'  ·  Pendência: '+reason)
                     item.setToolTip(value+'\n'+reason)
             if col==7:item.setData(DAS_STATUS,status)
             if col in range(1,7):
@@ -1452,6 +1456,11 @@ class Window(QMainWindow):
         item=self.das_table.item(row,0) if row>=0 else None
         record=item.data(DAS_RECORD) if item else None
         report=record[0] if record else ''
+        pending = bool(record and record[1] == 'Pendente')
+        self.das_reason.setVisible(pending)
+        if pending:
+            reason = report.partition('\nPendência: ')[2] or 'Situação definida manualmente'
+            self.das_reason.setText(item.text() + ' · Pendência: ' + reason)
         self.das_shares.setRowCount(0)
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
         self.das_band.setText('Faixa: '+fields.get('Faixa','—'))
