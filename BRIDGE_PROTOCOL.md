@@ -94,3 +94,7 @@ O pacote com movimento do Anexo I exige `manualSN` verdadeiro e `icms` em decima
 ## Bridge 0.15.1 · receita editada
 
 Pacotes protocolo 12 podem conter `adjustedRevenue: true` quando o operador aprovou uma receita específica por CNPJ, competência e fingerprint do relatório ajustado. O Desktop mantém evidência SN/notas e recalcula o DAS. A extensão usa a mesma validação de identidade e valores; comércio Anexo I usa a identificação de revenda comum e ICMS esperado; receita zero exige somente recibo. O host revalida a aprovação na reserva. Nenhum suporte adicional a segregações especiais foi incorporado.
+
+## Consulta RBA
+
+Bridge 0.15.4 abre painel consultivo independente pelo popup. Fila JSON local contém period (MM/AAAA) e empresas (cnpj/name). O painel baixa declarações e exporta andamento com número e transmissão. O Desktop importa os PDFs e o andamento para conferência. O painel impede coleta durante envio ativo e publica heartbeat local para evitar navegação concorrente.

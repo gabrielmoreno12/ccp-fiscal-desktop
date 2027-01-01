@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Conferência RBA</title>
+<link rel="stylesheet" href="rba-panel.css">
+<main>
+  <h1>Conferência PGDAS-D</h1>
+  <p>A competência vem da fila exportada no Desktop. Mantenha este painel e a aba autenticada do e-CAC abertos.</p>
+  <label>Arquivo da fila gerado pelo Desktop <input id="fila" type="file" accept=".json,application/json"></label>
+  <label>Aba do e-CAC <select id="portal"></select></label>
+  <div class="actions">
+    <button id="atualizar">Atualizar abas</button>
+    <button id="coletar">Iniciar ou retomar</button>
+    <button id="reiniciar">Reconsultar fila</button>
+    <button id="pausar">Pausar</button>
+    <button id="pular">Marcar pendente e pular</button>
+    <button id="exportar">Baixar andamento</button>
+  </div>
+  <p id="status" role="status"></p>
+  <table><thead><tr><th>Empresa</th><th>CNPJ</th><th>Situação</th></tr></thead><tbody id="empresas"></tbody></table>
+</main>
+<script src="rba-panel.js"></script>
+</html>

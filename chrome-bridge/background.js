@@ -178,7 +178,8 @@ async function pollControl(){
   try{
     const {enabled=true}=await chrome.storage.local.get('enabled');
     if(!enabled)return;
-    if(await runJob())return;
+    if(await navigator.locks.request('ccp-portal', {ifAvailable:true},
+      lock=>lock ? runJob() : true))return;
     if(await runReinfPdfCapability())return;
     if(await runReinfPdf())return;
     const p=await chrome.runtime.sendNativeMessage('br.com.ccp.fiscal_bridge',{action:'poll'});
@@ -382,6 +383,11 @@ function portalStep(j, phase, execute=false, expected=null) {
       (/^\/ecac\/(?:default\.aspx|principal\.aspx|home\.aspx)?$/i.test(location.pathname)||
       /servicos (?:mais acessados|em destaque)|meus servicos|pagina inicial|acesso rapido|servicos disponiveis|legislacao e processo|certidoes e situacao fiscal/.test(body));
     if(phase==='home'&&!homeReady)return null;
+    if(/suspeita.*acesso automatizado|acesso automatizado.*suspeita/.test(body)){
+      if(!execute)return {retryProfile:true};
+      const acknowledge=one(controls(/^ok$/));
+      if(acknowledge)return click(acknowledge,'switch','profile');
+    }
     if(ids.length>1)return block('identity');
     if(phase==='restart'||(phase==='start'&&inApp&&(ids.length!==1||ids[0]!==j.cnpj))){
       if(!homeReady){
@@ -818,6 +824,8 @@ async function capturePdf(tabId,documentId,url,kind,jobId){
   }finally{transfer.close();}
 }
 async function runJob(){
+  const {rbaCollecting}=await chrome.storage.local.get('rbaCollecting');
+  if(rbaCollecting&&Date.now()-rbaCollecting<30000)return true;
   const initial=await native({action:'job-poll'});
   const j=initial.job;
   if(j===null){await chrome.storage.local.remove('pilot');return false;}
@@ -950,6 +958,20 @@ async function runJob(){
       if(found.length>1)return report('blocked');
       if(found.length){
         const {result:r,documentId}=found[0];
+        if(r.retryProfile){
+          const attempts=state.profileRetries||0;
+          if(attempts>=3)return report('blocked',{detail:'Troca de perfil recusada após três tentativas. Confira o e-CAC.'});
+          await report('profile',{profileRetries:attempts+1});
+          await new Promise(resolve=>setTimeout(resolve,3000));
+          if(!await allowed())return true;
+          const active=await native({action:'job-poll'});
+          if(active.job?.id!==j.id||stopped.has(active.status?.stage))return true;
+          const [retry]=await inject({tabId:tab.id,documentIds:[documentId]},'switch',true,null).catch(()=>[]);
+          if(!['switch','verify'].includes(retry?.result?.next))return report('blocked');
+          state={...state,phase:retry.result.next};
+          await chrome.storage.local.set({pilot:state});
+          continue;
+        }
         if(r.error)return report(r.error,{total:r.total,reason:r.reason});
         if(!await allowed())return true;
         if(r.captcha){

@@ -66,3 +66,7 @@
 - Configurações: debounce na digitação do caminho/senha do A1 e cache em memória da validade, invalidado por caminho, stat do arquivo, senha ou remoção de credenciais.
 - EFD-Reinf: um único motor em `reinf_api`, sem porta HTTP local; Produção bloqueada salvo `allow_production`; tentativa gravada antes do POST; queda no POST consulta e não reenvia; R-2099 exige R-1000 vigente. A trava do lote é renovada a cada empresa e reconferida na mesma transação imediatamente antes do POST. `r2099_send_mode` padrão é `api`; `web` responde `não implementado`. Produção na UI só abre com liberação explícita da sessão; o motor continua recusando sem `allow_production is True`. Bridge mínima para o PDF oficial: 0.13.0.
 - Lote R-2099: fase 1 (envio) e fase 2 (PDF oficial) são sequenciais; `batch_stages` guarda status próprio por etapa, inclusive a etapa futura `dctfweb`.
+
+## Conferência RBA
+
+rba.py valida conteúdo, compara inteiros em centavos e persiste snapshots em SQLite. rba_ui.py importa PDFs fora da thread gráfica, exporta TXT e apresenta histórico. chrome-bridge/rba-panel.* integra o painel consultivo do protótipo, com competência dinâmica e persistência local para retomada. A importação de PDFs confirma a identidade independentemente da fila.

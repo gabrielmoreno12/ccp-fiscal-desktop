@@ -89,3 +89,7 @@ A entrada com hCaptcha requer confirmação humana. O Bridge detecta a tela e ag
 Correção do cenário RISK-014 sobre a beta.12. Na tela sem período, a retomada depende do recibo validado e dos valores concordantes. Somente baixar PDFs reconhece um recibo íntegro da tentativa original na pasta da competência. Testes com portal simulado, sem transmissão real. Confira o fluxo em BRIDGE_PROTOCOL.md.
 
 [Beta.13 publicada](https://github.com/gabrielmoreno12/ccp-fiscal-releases/releases/tag/v0.99-beta.13) com instalador e SHA-256 conferidos. Instalação, atualização e reinício aprovados no Windows. O PR #22 cobre a geração com PA ausente e a recuperação somente da guia após recibo validado.
+
+## Conferência mensal de RBA
+
+Disponível em Apuração → Conferência RBA. Importe os relatórios SN e as declarações da competência, depois processe. A coleta é aberta no popup da Bridge, por fila exportada pelo Desktop. Importar o andamento vincula o número e data da última declaração consultada aos PDFs baixados. O histórico fica em rba.sqlite3 e o operador escolhe onde salvar o TXT. O menu da Conferência de DAS mostra indicadores da última conferência importada e copia CNPJ. Validação sintética; homologação no e-CAC real pendente.
