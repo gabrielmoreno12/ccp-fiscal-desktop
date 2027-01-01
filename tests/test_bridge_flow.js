@@ -671,3 +671,45 @@ test('Receita editada: lote de comércio, serviços e sem movimento preserva req
    assert.deepEqual(x.docs,options.noMovement?['receipt']:['receipt','guide']);
  }
 });
+
+test('RBA identifica retificadora por ano, mês e matriz e ignora recibo e transmissão',()=>{
+  const src=fs.readFileSync(__dirname+'/../chrome-bridge/rba-panel.js','utf8');
+  const location=new URL('https://sinac.cav.receita.fazenda.gov.br/pgdasd2018.app/Consulta');
+  const link=(number,day,type='Declaracao')=>({
+    href:location.href+'/'+type+'?idDeclaracao='+number,
+    getClientRects:()=>[1],click(){assert.fail('não deve clicar no resultado');},
+    closest:()=>({innerText:'Declaração Retificadora '+day+'/04/2027 12:30:01'})
+  });
+  const links=[link('12345678202703001','01'),link('12345678202703002','02'),
+    link('12345678202703003','03','Recibo'),link('12345678202703004','04','Transmitir'),
+    link('12345678202704001','05'),link('99999999202703001','06')];
+  const document={body:{innerText:'Exibindo dados das declarações de 2027 PA 03/2027'},querySelectorAll:()=>links};
+  const step=vm.runInNewContext('('+src.slice(src.indexOf('function portalPage'),src.indexOf('function report'))+')',
+    {URL,location,document,getComputedStyle:()=>({visibility:'visible'})});
+  assert.equal(step('read-year',job.cnpj,'03/2027').number,'12345678202703002');
+  assert.equal(step('read-year',job.cnpj,'03/2026'),null);
+  assert.equal(step('read-year',job.cnpj,'05/2027').kind,'missing');
+  links.push(link('12345678202703003','01'));
+  assert.equal(step('read-year',job.cnpj,'03/2027').kind,'ambiguous');
+  location.pathname='/pgdasd2018.app/Captcha';
+  assert.equal(step('open-query',job.cnpj,'03/2027').kind,'captcha');
+});
+test('Aviso de acesso automatizado permite três tentativas de perfil com 3 s de intervalo',async()=>{
+  const {step,page,clicks}=fixture();
+  page('Suspeita de acesso automatizado',['OK','Transmitir']);
+  assert.ok(step(job,'verify').retryProfile);
+  assert.equal(step(job,'switch',true).next,'switch');
+  assert.deepEqual(clicks,['OK']);
+  const x=runtimeFixture(),delays=[];
+  x.stored.pilot.phase='verify';
+  x.context.setTimeout=(fn,ms)=>{delays.push(ms);fn();};
+  x.context.chrome.scripting.executeScript=async ({args:[,phase,execute]})=>
+    [{documentId:'p',result:execute?{next:'verify'}:{retryProfile:true}}];
+  await vm.runInContext('runJob()',x.context);
+  assert.deepEqual(delays,[3000,3000,3000]);
+  assert.equal(x.stored.pilot.stage,'blocked');
+  const y=runtimeFixture();
+  y.stored.rbaCollecting=Date.now();
+  await vm.runInContext('runJob()',y.context);
+  assert.deepEqual(y.events,[]);
+});

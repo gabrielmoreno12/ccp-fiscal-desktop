@@ -1040,6 +1040,11 @@ class Window(QMainWindow):
         toggle.toggled.connect(detail.setVisible); filters.addWidget(toggle)
         if self.width()<1400:toggle.setChecked(False)
         self.das_table.currentCellChanged.connect(self.show_das_detail)
+        from rba_ui import company_menu
+        for context_grid in (self.das_table, self.das_table.frozen):
+            context_grid.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            context_grid.customContextMenuRequested.connect(
+                lambda pos, grid=context_grid: company_menu(self, grid, pos, toggle))
         for grid,columns in ((self.das_table,range(1,7)),(self.das_shares,range(1,4))):
             grid.setMouseTracking(True)
             grid.cellClicked.connect(lambda row,col,t=grid,c=columns:self.copy_das_cell(t,row,col,c))

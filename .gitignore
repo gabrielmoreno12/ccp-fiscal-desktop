@@ -241,3 +241,9 @@ instalacao.log
 CCP-NFSe/
 *.zip
 *.exe
+
+# Conferência fiscal e filas locais
+fila-rba-*.json
+andamento.json
+Conferencia-PGDAS-*/
+Conferencia-RBA-*.txt

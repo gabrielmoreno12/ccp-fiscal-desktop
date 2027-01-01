@@ -47,7 +47,7 @@ def handle(msg):
         return dict(version=version,folder=str(folder),active=bool(bridge_job.active()))
     if isinstance(msg,dict) and msg.get('action')=='reinf-pdf-capability':
         # Protocol 12 stays. Old Desktop ignores this action.
-        version='0.15.3'
+        version='0.15.4'
         try:
             folder=Path(sys.executable).parent/"extension-update"
             version=json.loads((folder/"manifest.json").read_text(encoding="utf-8")).get("version") or version

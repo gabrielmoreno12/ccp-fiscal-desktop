@@ -1,3 +1,9 @@
+# Em desenvolvimento · Bridge 0.15.4
+
+- Conferência mensal do RBA por CNPJ matriz, com importação de PDFs, histórico de retificações e TXT.
+- Consulta de declarações pela Bridge com retomada após intervenção. Menu do DAS com cópia do CNPJ e indicadores da declaração processada.
+- A troca de perfil permite três novas tentativas com intervalo de três segundos quando o e-CAC informa suspeita de acesso automatizado.
+
 # v0.99-beta.17 · Bridge 0.15.3
 
 - PGDAS-D permite selecionar empresas com Ctrl ou Shift e transmitir um lote personalizado.

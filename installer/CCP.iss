@@ -32,6 +32,9 @@ Source: "..\chrome-bridge\monitor.css"; DestDir: "{app}\bridge\extension-update"
 Source: "..\chrome-bridge\diagnostic.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\check-update.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 Source: "..\chrome-bridge\reinf_pdf.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
+Source: "..\chrome-bridge\rba-panel.css"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
+Source: "..\chrome-bridge\rba-panel.js"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
+Source: "..\chrome-bridge\rba-panel.html"; DestDir: "{app}\bridge\extension-update"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\CCP Fiscal"; Filename: "{app}\CCP-NFSe.exe"; IconFilename: "{app}\icons\ccp-fiscal-brand-v3.ico"
 Name: "{userdesktop}\CCP NFS-e"; Filename: "{app}\CCP-NFSe.exe"; IconFilename: "{app}\icons\ccp-fiscal-brand-v3.ico"

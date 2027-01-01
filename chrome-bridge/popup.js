@@ -1,3 +1,4 @@
+document.getElementById('rba').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('rba-panel.html')});
 const e=document.getElementById('enabled'),s=document.getElementById('status');
 let current=null;
 async function render(){
