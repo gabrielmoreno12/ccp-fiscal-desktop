@@ -1,4 +1,4 @@
-# Alterações em desenvolvimento
+# v0.99-beta.17 · Bridge 0.15.3
 
 - PGDAS-D permite selecionar empresas com Ctrl ou Shift e transmitir um lote personalizado.
 - Bridge 0.15.3 mostra o faturamento SN e identifica a tela do envio no popup. A rotina reconhece avanços manuais entre as etapas de apuração antes da transmissão. Na troca para CINARA CCP, seleciona Titular e confere a identidade ativa.
