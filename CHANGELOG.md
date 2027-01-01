@@ -1,3 +1,7 @@
+# Alterações em desenvolvimento
+
+- Fechamento mensal e revisão de inconsistências consultam no SQLite os registros da competência selecionada.
+
 # v0.99-beta.15 · Bridge 0.15.1
 
 - Conferência de DAS: **Editar receita** para qualquer empresa com relatório SN identificado, independentemente do cadastro de faturamento manual, da existência de notas ou da divergência de receita. Preserva valores originais e registra confirmação por CNPJ e competência.
