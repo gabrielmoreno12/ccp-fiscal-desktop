@@ -278,7 +278,7 @@ async function render(){
  el('diagnostic').hidden=view!=='Diagnóstico';el('historyPanel').hidden=view!=='Diagnóstico';el('queuePanel').hidden=view!=='Pendências';el('settings').hidden=view!=='Configurações';
  el('process').hidden=!['Visão geral','Processamento'].includes(view);
  el('capture').textContent='Captura de PDFs · '+(v.enabled===false?'Desativada':'Ativa');
- el('identity').textContent=j?[j.companyName,j.cnpj,j.manualSN?'SN manual · Comércio':''].filter(Boolean).join(' · '):'Nenhum pacote ativo';
+ el('identity').textContent=j?[j.companyName,j.cnpj,j.adjustedRevenue?'Receita informada':j.manualSN?'SN manual · Comércio':''].filter(Boolean).join(' · '):'Nenhum pacote ativo';
  el('amount').textContent=j?j.period+' · '+money(j.das):'—';const detail=v.pilot?.id===j?.id&&v.pilot?.stage===s?.stage?v.pilot?.detail:null;
  el('stage').textContent=j?(detail||labels[s?.stage]||'Aguardando Chrome'):'—';
  el('age').textContent=s?.time?stamp(s.time):'—';

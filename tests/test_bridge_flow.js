@@ -624,3 +624,17 @@ test('Lote de comércio manual usa a receita SN, transmite uma vez e exige os do
  assert.equal(x.clicks.filter(v=>v==='Transmitir').length,1);
  assert.deepEqual(x.docs,['receipt','guide']);
 });
+
+test('Receita editada: lote de comércio, serviços e sem movimento preserva requisitos de documentos',async()=>{
+ for(const options of [{commerce:true},{},{noMovement:true}]){
+   const x=runtimeFixture(options);
+   x.j.adjustedRevenue=true;
+   delete x.j.manualSN;
+   x.stored.pilot.adjustedRevenue=true;
+   delete x.stored.pilot.manualSN;
+   await vm.runInContext('runJob()',x.context);
+   assert.equal(x.events.at(-1),'complete');
+   assert.equal(x.clicks.filter(v=>v==='Transmitir').length,1);
+   assert.deepEqual(x.docs,options.noMovement?['receipt']:['receipt','guide']);
+ }
+});

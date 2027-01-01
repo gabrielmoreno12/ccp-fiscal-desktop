@@ -560,7 +560,7 @@ function portalStep(j, phase, execute=false, expected=null) {
     return result&&amended&&!result.error?{...result,rectifying:true}:result;
   }
   if(j.noMovement && ['activities','expand','selected','allocation'].includes(phase))return block();
-  const commerce=j.manualSN===true&&j.annex==='I'&&!j.noMovement;
+  const commerce=(j.manualSN===true||j.adjustedRevenue===true)&&j.annex==='I'&&!j.noMovement;
   if(j.annex==='I'&&!j.noMovement&&!commerce)return block();
   const category=commerce?/^revenda de mercadorias,? exceto para o exterior$/:/^prestacao de servicos,? exceto para o exterior$/;
   const resale=/revenda de mercadorias,? exceto para o exterior\s*[>:\-–—]?\s*/;
@@ -802,7 +802,7 @@ async function runJob(){
   const emptyPeriod=j.noMovement===true;
   const validAmounts=emptyPeriod
     ? ['Não aplicável','III','I'].includes(j.annex)&&j.revenue==='0.00'&&j.das==='0.00'
-    : (j.annex==='III'&&!j.manualSN||j.annex==='I'&&j.manualSN===true&&/^\d+\.\d{2}$/.test(j.icms))&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
+    : (j.annex==='III'&&!j.manualSN||j.annex==='I'&&(j.manualSN===true||j.adjustedRevenue===true)&&/^\d+\.\d{2}$/.test(j.icms))&&[j.revenue,j.das].every(v=>/^\d+\.\d{2}$/.test(v)&&Number(v)>0);
   if(!['pgdas-v2','documents-only'].includes(j.mode)||j.regime!=='competencia'||j.factor!==false||
      !/^\d{14}$/.test(j.cnpj)||! /^(0[1-9]|1[0-2])\/2026$/.test(j.period)||
      !validAmounts)return true;

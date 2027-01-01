@@ -107,6 +107,10 @@ def automatic_review(c):
     if not c:raise ValueError('Selecione uma empresa')
     from pgdas_assisted import candidate
     if candidate(c['report'])!=c:raise ValueError('Conferência fiscal inconsistente')
+    if c.get('adjustedRevenue'):
+        from pgdas_manual import approved
+        if not approved(c):raise ValueError('Confirme a receita informada para esta competência.')
+        return True
     if c.get('manualSN'):
         import pgdas_manual
         pgdas_manual.verify(c)
@@ -145,7 +149,7 @@ def eligible(report, test_mode=False):
     c = candidate(report)
     automatic_review(c)
     if 'Fator R:' in report:raise ValueError('Atividade sujeita ao fator R fora do piloto')
-    if 'Atividade mista:' in report or 'REVISÃO MANUAL OBRIGATÓRIA' in report or (c['das']<=0 and not c['noMovement']):
+    if 'Atividade mista:' in report or ('REVISÃO MANUAL OBRIGATÓRIA' in report and not c.get('adjustedRevenue')) or (c['das']<=0 and not c['noMovement']):
         raise ValueError('Segregação ou DAS fora do escopo')
     old = History(root().parent/'pgdas_assisted.sqlite3').get(c)
     lock=lock_path(c)
@@ -177,6 +181,9 @@ def dispatch(report, test_mode=False, confirm_repeat=False, company_name='', *, 
                regime='competencia', annex=c['annex'], noMovement=c['noMovement'], factor=False, allowRectification=True,
                revenue=format(c['revenue'],'.2f'), das=format(c['das'],'.2f'),
                expires=time.time()+900, fingerprint=c['fingerprint'])
+    if c.get('adjustedRevenue'):
+        job['adjustedRevenue']=True
+        if c['annex']=='I':job['icms']=format(tax_shares(c)['ICMS'][1],'.2f')
     if c.get('manualSN'):
         job.update(manualSN=True,missingSAT=c['missingSAT'],icms=format(tax_shares(c)['ICMS'][1],'.2f'))
     if desktop_required:
@@ -197,6 +204,9 @@ def _reserve(token, total):
     job=active()
     if not job or not desktop_ready(job) or job['mode']!='pgdas-v2' or token!=job['id'] or total!=job['das']:
         return False
+    if job.get('adjustedRevenue'):
+        from pgdas_manual import approved
+        if not approved(job):return False
     if job.get('manualSN'):
         import pgdas_manual
         if not pgdas_manual.current(job) or not pgdas_manual.approved(job):return False
@@ -222,6 +232,9 @@ def documents_only(c,name,*,desktop_required=False,receipt_folder=None):
     if desktop_required:
         job['desktopRequired']=True
         heartbeat(job)
+    if c.get('adjustedRevenue'):
+        job['adjustedRevenue']=True
+        if c['annex']=='I':job['icms']=format(tax_shares(c)['ICMS'][1],'.2f')
     if c.get('manualSN'):
         job.update(manualSN=True,missingSAT=c['missingSAT'],icms=format(tax_shares(c)['ICMS'][1],'.2f'))
     if receipt_folder and not c['noMovement'] and lock.get('fingerprint') == c['fingerprint']:

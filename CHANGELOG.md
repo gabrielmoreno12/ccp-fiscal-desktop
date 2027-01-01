@@ -1,3 +1,10 @@
+# v0.99-beta.15 · Bridge 0.15.1
+
+- Conferência de DAS: **Editar receita** para qualquer empresa com relatório SN identificado, independentemente do cadastro de faturamento manual, da existência de notas ou da divergência de receita. Preserva valores originais e registra confirmação por CNPJ e competência.
+- Recalcula DAS no escopo homologado (Anexos I e III sem retenção/segregação especial); receita zero gera somente recibo. Casos não homologados aceitam edição, mas não envio automático.
+- Bridge recebe a receita aprovada e mantém validações de identidade, tributo, total, transmissão e documentos; edição não libera reenvio sem confirmação.
+- Restaurar original revoga a aprovação; uma nova importação exige nova revisão.
+
 # v0.99-beta.14 · Bridge 0.15.0
 
 - Comércio com faturamento manual no Domínio por opção no cadastro e aprovação por competência. Consulta ausente exige confirmação de que não houve notas.

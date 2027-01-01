@@ -694,7 +694,7 @@ class Window(QMainWindow):
                 i=len(rows)
                 rows.append(c)
                 table.insertRow(i)
-                for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),'SN manual aprovado' if c.get('manualSN') else status]):
+                for col,value in enumerate([folders.get(c['cnpj'],'—'),c['cnpj'],c['period'],money(c['revenue']),money(c['das']),'Receita editada' if c.get('adjustedRevenue') else 'SN manual aprovado' if c.get('manualSN') else status]):
                     table.setItem(i,col,QTableWidgetItem(value))
             table.resizeColumnsToContents()
             summary.setText(f'{len(rows)} empresa(s) disponível(is) para envio.')
@@ -898,7 +898,7 @@ class Window(QMainWindow):
             from bridge_archive import archive
             inbox=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'CCP-NFSe'/'bridge-inbox'
             if not inbox.is_dir():return
-            candidates=[dict(c) for c in rows if (c['annex']=='III' or c.get('noMovement') or c.get('manualSN')) and c['retained']==0]
+            candidates=[dict(c) for c in rows if (c['annex']=='III' or c.get('noMovement') or c.get('manualSN') or c.get('adjustedRevenue')) and c['retained']==0]
             if not candidates:return
             root=bridge_root.text(); folders=dict(self.get_config()['folders'])
             pending=[p for p in sorted(inbox.glob('*.json')) if p not in bridge_seen][:10]
@@ -972,6 +972,9 @@ class Window(QMainWindow):
         self.sync_timer.timeout.connect(self.sync_states)
         self.sync_timer.start(2000)
         tools=QHBoxLayout();layout.addLayout(tools)
+        edit_revenue=QPushButton('Editar receita')
+        tools.addWidget(edit_revenue)
+        edit_revenue.clicked.connect(self.edit_das_revenue)
         manual=QPushButton('Revisar faturamento manual')
         tools.addWidget(manual)
         manual.clicked.connect(self.review_manual_sn)
@@ -1118,6 +1121,93 @@ class Window(QMainWindow):
         self.update_das_totals()
         return True
 
+    def edit_das_revenue(self):
+        import bridge_job as jobs, pgdas_adjustment as adjust
+        from pgdas_assisted import parse_money
+        from decimal import Decimal
+        if jobs.active() or self.lot_pending() or not self.das_button.isEnabled():
+            QMessageBox.warning(self,'Editar receita','Finalize a operação atual primeiro.')
+            return
+        indices={i.row() for i in self.das_table.selectedIndexes() if not self.das_table.isRowHidden(i.row())}
+        if len(indices)!=1:
+            QMessageBox.information(self,'Editar receita','Selecione uma empresa.')
+            return
+        index=indices.pop()
+        report=self.das_rows[index][0].split('\nPendência: ',1)[0]
+        base=adjust.original(report)
+        data=adjust.fields(base)
+        name=self.das_table.item(index,0).text().removesuffix(' · Receita editada').removesuffix(' · SN manual')
+        try:
+            if data.get('Competência')!=self.das_month.currentText()+'/'+str(self.das_year.value()):
+                raise ValueError('Competência diferente da selecionada.')
+            previous=adjust.read(report)
+            annex=data.get('Anexo','Não aplicável')
+            value=previous[0] if previous else Decimal(data['Receita Domínio'])
+            dialog=QDialog(self)
+            dialog.setWindowTitle('Editar receita · '+data['Competência'])
+            form=QFormLayout(dialog)
+            form.addRow('Empresa',QLabel(name+' · '+data['CNPJ']))
+            form.addRow('Receita original do SN',QLabel(money(Decimal(data['Receita Domínio']))))
+            evidence=data.get('Receita NFS-e',data.get('Receita SAT-SC'))
+            form.addRow('Receita das notas',QLabel(money(Decimal(evidence)) if evidence is not None else 'Não disponível'))
+            entry=QLineEdit(format(value,'.2f').replace('.',','))
+            form.addRow('Receita a declarar (R$)',entry)
+            activity=QComboBox()
+            activity.addItems([annex] if annex not in ('Não aplicável','') else ['Não aplicável','I','III'])
+            if previous:activity.setCurrentText(previous[1])
+            form.addRow('Anexo',activity)
+            preview=QLabel()
+            preview.setWordWrap(True)
+            form.addRow('DAS proposto',preview)
+            confirm=QCheckBox('Confirmo que o valor digitado corresponde à receita a declarar nesta competência.')
+            form.addRow(confirm)
+            buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+            ok=buttons.addButton('Salvar e aprovar receita',QDialogButtonBox.ButtonRole.AcceptRole)
+            reset=buttons.addButton('Restaurar original',QDialogButtonBox.ButtonRole.ResetRole) if previous else None
+            restore=[False]
+            if reset:
+                def reset_value():
+                    restore[0]=True
+                    dialog.accept()
+                reset.clicked.connect(reset_value)
+            def preview_value():
+                try:
+                    adjusted=adjust.proposal(base,parse_money(entry.text()),activity.currentText())
+                    try:
+                        amount=adjust.calculated(adjusted)['total']
+                        preview.setText(money(amount)+' · SN original '+money(Decimal(data['DAS Domínio'])))
+                    except (ValueError,ArithmeticError,KeyError) as exc:
+                        preview.setText('Revisão manual necessária. '+str(exc))
+                    ok.setEnabled(confirm.isChecked())
+                except (ValueError,ArithmeticError,KeyError) as exc:
+                    preview.setText(str(exc))
+                    ok.setEnabled(False)
+            entry.textChanged.connect(lambda _: (confirm.setChecked(False),preview_value()))
+            activity.currentTextChanged.connect(lambda _: (confirm.setChecked(False),preview_value()))
+            confirm.toggled.connect(lambda _:preview_value())
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            form.addRow(buttons)
+            preview_value()
+            if not dialog.exec():return
+            if jobs.active() or self.lot_pending() or not self.das_button.isEnabled() or not any(
+                    text.split('\nPendência: ',1)[0]==report for text,_ in self.das_rows):
+                raise ValueError('Conferência alterada. Revise novamente.')
+            if restore[0]:
+                from pgdas_manual import revoke_period
+                revoke_period(data['CNPJ'],data['Competência'])
+                final=base
+            else:
+                final=adjust.proposal(base,parse_money(entry.text()),activity.currentText())
+                adjust.approve(final,confirmed=confirm.isChecked())
+            journal.set_state(final,'Automática',max_wait=journal.UI_MAX_WAIT)
+            self.add_das_row(final,name)
+            self.refresh_das_table()
+            self.update_das_totals()
+            self.refresh_loaded()
+        except (ValueError,ArithmeticError,KeyError,sqlite3.Error) as exc:
+            QMessageBox.warning(self,'Editar receita',str(exc))
+
     def review_manual_sn(self):
         import bridge_job as jobs, pgdas_manual
         from pgdas_assisted import candidate
@@ -1132,6 +1222,9 @@ class Window(QMainWindow):
         report=self.das_rows[index][0].split('\nPendência: ',1)[0]
         try:
             c=candidate(report)
+            if not c or not c.get('manualSN'):
+                self.edit_das_revenue()
+                return
             pgdas_manual.verify(c)
             if c['period']!=self.das_month.currentText()+'/'+str(self.das_year.value()):
                 raise ValueError('Competência diferente da selecionada.')
@@ -1219,9 +1312,22 @@ class Window(QMainWindow):
         conferred=fields.get('Receita NFS-e')
         if conferred is None: conferred=fields.get('Receita SAT-SC')
         values=[fields.get('Receita Domínio'),conferred,fields.get('Diferença receita'),fields.get('DAS Domínio'),fields.get('DAS calculado'),fields.get('Diferença DAS')]
-        manual='SAT-SC manual' in fields
+        import pgdas_adjustment as adjust
+        adjusted=adjust.MARKER in report
+        manual='SAT-SC manual' in fields and not adjusted
         preview='Apuração bloqueada' in fields or (manual and 'REVISÃO MANUAL OBRIGATÓRIA' in report)
-        status='Bloqueado' if preview or values[0] is None else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
+        if adjusted:
+            try:
+                amount,_=adjust.read(report)
+                values[1]=format(amount,'.2f')
+                values[2]=format(amount-Decimal(values[0]),'.2f')
+                computed=adjust.calculated(report)['total']
+                values[4]=format(computed,'.2f')
+                values[5]=format(computed-Decimal(values[3]),'.2f')
+            except (ValueError,ArithmeticError,KeyError,TypeError):
+                values[4]=values[5]=None
+                preview=True
+        status='Bloqueado' if preview or values[0] is None else 'Pendente' if adjusted else 'Divergência' if any(v is not None and Decimal(v)!=0 for v in (values[2],values[5])) else 'Pendente'
         key=journal.key_for(report)
         note=(journal.annotations(max_wait=journal.UI_MAX_WAIT) if notes is None else notes).get(key,{})
         if key:
@@ -1238,17 +1344,21 @@ class Window(QMainWindow):
                 status=AVAILABLE
             except Exception as exc:
                 report+='\nPendência: '+str(exc)
-        journal.audit_row(key,name,fields.get('DAS calculado',''),status,
-                          revenue=fields.get('Receita Domínio'),declared=fields.get('DAS Domínio'),
+        journal.audit_row(key,name,values[4] or '',status,
+                          revenue=values[1] if adjusted else fields.get('Receita Domínio'),declared=fields.get('DAS Domínio'),
                           max_wait=journal.UI_MAX_WAIT)
         row=self.das_table.rowCount(); self.das_table.insertRow(row); self.das_rows.append((report,status))
         cells=[re.sub(r'^RELATORIO[ _-]+SN[ _-]+','',name,flags=re.I)]+[money(Decimal(v)).removeprefix('R$').strip() if v is not None else '—' for v in values]+[status]
+        if adjusted:
+            cells[0]+=' · Receita editada' if not cells[0].endswith(' · Receita editada') else ''
         if manual:
             cells[0]+=' · SN manual' if not cells[0].endswith(' · SN manual') else ''
         row_kind=slate.das_row_kind(fields,status)
         for col,value in enumerate(cells):
             item=DasAmount(value) if col in range(1,7) else QTableWidgetItem(value)
             item.setToolTip(value)
+            if adjusted and col in (2,3,5,6):
+                item.setToolTip(value+' · Receita informada pelo operador; consulte os dados originais nos detalhes.')
             if col==0:item.setData(DAS_RECORD,[report,status])
             if col==7:item.setData(DAS_STATUS,status)
             if col in range(1,7):
@@ -1330,6 +1440,13 @@ class Window(QMainWindow):
                 i=self.das_shares.rowCount(); self.das_shares.insertRow(i)
                 for j,v in enumerate((m[1],m[3],m[2],m[4])):self.das_shares.setItem(i,j,QTableWidgetItem(v))
             else:details.append(line)
+        import pgdas_adjustment as adjust
+        if adjust.MARKER in report:
+            try:
+                computed=adjust.calculated(report.split('\nPendência: ',1)[0])
+                details.extend(['DAS pela receita informada: '+money(computed['total']),
+                                'Partilha pela receita informada: '+', '.join(k+' '+money(v) for k,v in computed['amounts'].items())])
+            except (ValueError,ArithmeticError,KeyError) as exc:details.append('Cálculo ajustado pendente: '+str(exc))
         self.das_detail.setPlainText('\n'.join(details))
     def export_das(self):
         if not self.das_rows:return
@@ -1411,7 +1528,8 @@ class Window(QMainWindow):
                 lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']),
                        'Receita Domínio: '+str(data['revenue']),'RBT12: '+str(data['rbt12']),
                        'DAS Domínio: '+str(data['due']),
-                       'Apuração bloqueada: exercício sem tabela homologada. Apenas comparação de receitas.']
+                       'Anexo: '+data.get('annex_hint','Não aplicável'),
+                       'Apuração bloqueada: '+data.get('block_reason','exercício sem tabela homologada. Apenas comparação de receitas.')]
             else:
                 lines=['CNPJ: '+data['cnpj'],'Competência: %02d/%d'%(data['month'],data['year']), 'Receita Domínio: '+str(data['revenue']), 'RBT12: '+str(data['rbt12']), 'Faixa: '+(str(calc['band']) if calc['band'] is not None else 'Não aplicável'), 'Alíquota efetiva: '+(format(calc['effective']*100,'.4f').replace('.',',')+'%' if calc['effective'] is not None else 'Não aplicável'), 'DAS Domínio: '+str(data['due']), 'DAS calculado: '+str(calc['total']), 'Diferença DAS: '+str(calc['total']-data['due'])]
                 lines.append('Anexo: '+calc.get('annex','Não aplicável'))

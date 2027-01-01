@@ -89,3 +89,8 @@ O protocolo 12 ganha a capacidade `runLedger` em `job-poll`. Para pacotes gerenc
 O campo opcional `manual_sn` em empresas.json vale `sim` para empresas habilitadas. A tabela local `manual_approvals` registra o CNPJ, a competência, o identificador do conteúdo da conferência e o instante da aprovação. Não se restauram autorizações por mesclagem de backups. Limpar resultados revoga aprovações. Revalide a empresa quando mudar o relatório, a situação do SAT-SC ou o cadastro.
 
 O pacote com movimento do Anexo I exige `manualSN` verdadeiro e `icms` em decimal de duas casas. O campo `missingSAT` distingue consulta ausente de consulta completa sem vendas. Antes da reserva, o host reconfere cadastro, consulta e aprovação. A extensão restringe a seleção à revenda interna comum e bloqueia inconsistências de ICMS ou ISS no resumo. Valores fixos de ICMS e ISS permanecem vazios. Empresas sem movimento e serviços seguem os fluxos anteriores.
+
+
+## Bridge 0.15.1 · receita editada
+
+Pacotes protocolo 12 podem conter `adjustedRevenue: true` quando o operador aprovou uma receita específica por CNPJ, competência e fingerprint do relatório ajustado. O Desktop mantém evidência SN/notas e recalcula o DAS. A extensão usa a mesma validação de identidade e valores; comércio Anexo I usa a identificação de revenda comum e ICMS esperado; receita zero exige somente recibo. O host revalida a aprovação na reserva. Nenhum suporte adicional a segregações especiais foi incorporado.

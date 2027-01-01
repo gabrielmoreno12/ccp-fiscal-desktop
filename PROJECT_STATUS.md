@@ -6,12 +6,16 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 | Componente | Versão | Observação |
 |------------|--------|------------|
-| Desktop (código) | v0.99-beta.14 | Branch `develop/bridge-estabilidade-012` |
+| Desktop (código) | v0.99-beta.15 (em preparação) | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.14 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (81.258.616 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
-| Bridge | 0.15.0 | Código da extensão nesta branch; protocolo 12 preservado |
+| Bridge | 0.15.1 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
+
+## Beta.15 · Edição de receita
+
+Na Conferência de DAS, selecione uma empresa e clique em **Editar receita**. Digite o valor não negativo e confirme a competência. O SN e as consultas permanecem intactos; o DAS proposto passa a usar a receita informada. A aprovação pertence ao relatório ajustado e não é transferida a novas importações. O envio automático permanece restrito a atividades e exercícios homologados e ao valor confirmado no e-CAC; as demais empresas podem ser editadas mas continuam bloqueadas para envio automático. Receita zero exige somente recibo. Restaurar original revoga a aprovação.
 
 ## Beta.14 · PGDAS-D
 

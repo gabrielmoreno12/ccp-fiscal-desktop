@@ -385,6 +385,45 @@ class QtClockTests(unittest.TestCase):
         next(b for b in self.w.stack.widget(7).findChildren(QPushButton) if b.text()=='Importar empresas disponíveis').click()
         self.assertTrue(jobs.eligible(self.w.das_rows[0][0])['manualSN'])
 
+    def test_edit_revenue_dialog_with_notes_and_without_registration(self):
+        import bridge_job as jobs
+        import test_bridge_job
+        from PySide6.QtWidgets import QCheckBox,QPushButton,QMessageBox,QDialog,QLineEdit
+        from app import DAS_NUMBER
+        self.w.das_year.setValue(2026)
+        self.w.das_month.setCurrentText('11')
+        self.w.navigate(6)
+        report=test_bridge_job.JobTests().report().replace('12345678000199','12345678000195').replace('Receita NFS-e: 100','Receita NFS-e: 350').replace('Diferença receita: 0','Diferença receita: 250')
+        self.w.add_das_row(report,'Teste')
+        self.assertEqual(self.w.das_rows[0][1],'Divergência')
+        def approve(dialog):
+            ok=next(b for b in dialog.findChildren(QPushButton) if b.text()=='Salvar e aprovar receita')
+            self.assertFalse(ok.isEnabled())
+            dialog.findChild(QLineEdit).setText('2000,00')
+            dialog.findChild(QCheckBox).click()
+            self.assertTrue(ok.isEnabled())
+            ok.click()
+            return dialog.result()
+        self.w.das_table.selectRow(0)
+        with patch.object(QDialog,'exec',approve),patch.object(QMessageBox,'warning') as warning:
+            next(b for b in self.w.stack.widget(6).findChildren(QPushButton) if b.text()=='Editar receita').click()
+            warning.assert_not_called()
+        adjusted,status=self.w.das_rows[0]
+        self.assertEqual(status,jobs.AVAILABLE)
+        self.assertEqual(self.w.das_table.item(0,2).data(DAS_NUMBER),'2000.00')
+        self.assertEqual(self.w.das_table.item(0,5).data(DAS_NUMBER),'120.00')
+        self.assertIn('Receita NFS-e: 350',adjusted)
+        self.assertEqual(jobs.eligible(adjusted)['revenue'],__import__('decimal').Decimal(2000))
+        def restore(dialog):
+            next(b for b in dialog.findChildren(QPushButton) if b.text()=='Restaurar original').click()
+            return dialog.result()
+        self.w.das_table.selectRow(0)
+        with patch.object(QDialog,'exec',restore),patch.object(QMessageBox,'warning') as warning:
+            self.w.edit_das_revenue()
+            warning.assert_not_called()
+        self.assertEqual(self.w.das_rows[0],(report,'Divergência'))
+        with self.assertRaises(ValueError):jobs.eligible(adjusted)
+
     def test_skip_first_then_finish(self):
         self._batch(skip=True)
 
