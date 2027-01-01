@@ -395,12 +395,19 @@ function portalStep(j, phase, execute=false, expected=null) {
         return click(home,'home','profile');
       }
     }
-    if(ids.length===1&&ids[0]===j.cnpj){
+    const holderIds=[...body.matchAll(/(?:^|\s)titular\s*:\s*(?:cnpj\s*:?\s*)?([\d./-]{14,18})(?![\d./-])/g)].map(m=>digits(m[1]));
+    const own=holderIds.length===1&&holderIds[0]===j.cnpj;
+    if((own&&ids.length===0)||(ids.length===1&&ids[0]===j.cnpj)){
       if(phase==='guard')return {ok:true};
       return {next:'period',stage:'profile',navigate:true};
     }
     if(phase==='guard')return block('identity');
     if(phase==='verify')return null;
+    if(own||/^(?:\d+\s*[-–]\s*)?cinara ccp$/.test(norm(j.companyName))){
+      const titular=one(controls(/^titular$/));
+      if(titular)return click(titular,'verify','profile');
+      return click(one(controls(/^(alterar|trocar) perfil( de acesso)?$/)),'switch','profile');
+    }
     const re=/procurador de pessoa juridica\s*-\s*cnpj/;
     const field=one(fields.filter(e=>re.test(label(e))||container(e,re)));
     if(!field)return ['start','home','restart'].includes(phase)?click(one(controls(/^(alterar|trocar) perfil( de acesso)?$/)),'switch','profile'):null;
@@ -721,6 +728,20 @@ function portalStep(j, phase, execute=false, expected=null) {
 }
 
 const hostName='br.com.ccp.fiscal_bridge';
+const observedSteps=[
+  ['period','Competência'],['rpa','Faturamento'],['activities','Atividades'],
+  ['allocation','Receita da atividade'],['summary','Apuração e resumo']
+];
+async function observeStep(tabId,job,phases){
+  const hits=[];
+  for(const [phase,label] of phases){
+    const frames=await chrome.scripting.executeScript({target:{tabId,allFrames:true},func:portalStep,args:[job,phase,false]});
+    const matches=frames.filter(f=>f.result?.next||f.result?.captcha);
+    if(matches.length>1)return null;
+    if(matches.length===1)hits.push({phase,label:matches[0].result.captcha?'Verificação humana':label});
+  }
+  return hits.length===1?hits[0]:null;
+}
 async function native(message){
   const result=await chrome.runtime.sendNativeMessage(hostName,{protocol:12,...message});
   if(message.action==='job-poll'&&(!result||!Object.hasOwn(result,'job')||result.job===undefined))
@@ -913,6 +934,19 @@ async function runJob(){
       if(!profile&&!await guard())return report('identity');
       const results=await inject({tabId:tab.id,allFrames:!profile},state.phase).catch(()=>[]);
       const found=results.filter(x=>x.result);
+      if(!found.length&&!profile&&!state.reserved&&j.mode==='pgdas-v2'&&tries%4===3){
+        const order=['period','declare','form','rpa','amending','activities','expand','selected','allocation','summary','salary','accepted','fixedCheck','calculated'];
+        const pos=order.indexOf(state.phase);
+        if(pos>=0){
+          const later=observedSteps.filter(([p])=>order.indexOf(p)>pos);
+          const screen=await observeStep(tab.id,{...j,rectifying:state.rectifying===true},later).catch(()=>null);
+          if(screen&&await allowed()&&await guard()){
+            state={...state,phase:screen.phase};
+            await chrome.storage.local.set({pilot:state});
+            continue;
+          }
+        }
+      }
       if(found.length>1)return report('blocked');
       if(found.length){
         const {result:r,documentId}=found[0];
@@ -1067,6 +1101,21 @@ chrome.storage.onChanged.addListener((c,area)=>{if(area==='local'&&c.enabled)con
 connectDesktop();
 
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+  if(msg?.type==='identify-stage'&&sender.url===chrome.runtime.getURL('popup.html')){
+    (async()=>{
+      const {pilot}=await chrome.storage.local.get('pilot');
+      if(!pilot||pilot.id!==msg.id||pilot.expires<=Date.now()/1000)return reply({label:'Nenhum envio ativo.'});
+      const tabs=await chrome.tabs.query({url:'https://cav.receita.fazenda.gov.br/*'});
+      if(tabs.length!==1||(pilot.tabId!=null&&tabs[0].id!==pilot.tabId))return reply({label:'Confira a aba do e-CAC vinculada ao envio.'});
+      const names={start:'Perfil',home:'Página inicial',restart:'Página inicial',switch:'Troca de perfil',verify:'Verificação de perfil',declare:'Declaração mensal',form:'Seleção da competência',amending:'Retificação',expand:'Seleção da atividade',selected:'Confirmação da atividade',salary:'Folha de salários',accepted:'Confirmação da folha',fixedCheck:'Valores fixos',calculated:'Resumo da declaração',success:'Confirmação e recibo',guide:'Geração do DAS',guideSummary:'Resumo da guia'};
+      const label=observedSteps.find(([p])=>p===pilot.phase)?.[1]||names[pilot.phase]||'Documentos';
+      const phases=[[pilot.phase,label]];
+      const current=await observeStep(tabs[0].id,pilot,phases);
+      const found=current||await observeStep(tabs[0].id,pilot,observedSteps);
+      reply({label:found?.label||'Tela não reconhecida para este envio.'});
+    })().catch(()=>reply({label:'Não foi possível ler a tela atual.'}));
+    return true;
+  }
   if(msg?.type!=='diagnostic-offline'||sender.url!==chrome.runtime.getURL('monitor.html'))return;
   (async()=>{
     await chrome.storage.local.set({enabled:false});
