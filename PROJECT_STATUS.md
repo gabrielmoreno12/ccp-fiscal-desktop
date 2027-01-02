@@ -1,5 +1,11 @@
 # PROJECT_STATUS — CCP Fiscal
 
+## Simulação comparativa das guias
+
+Em Conferência RBA, reimporte o PDF SN Domínio, importe a declaração da mesma competência e processe. A grade mostra os dois DAS simulados e a diferença. O detalhe e o TXT trazem a soma do RBA e RBAA, a janela da RBT12, a base por segregação, a faixa, a alíquota efetiva e os tributos. Os dois cenários usam a mesma distribuição da receita do mês do Domínio para medir o efeito das bases históricas. A simulação usa o principal, antes de juros e multa.
+
+O motor cobre o exercício homologado de 2026, revenda interna normal e serviços III/V com Fator R quando aplicável. Retenção de ISS é avaliada por segregação. Excesso de sublimite, início de atividade com proporcionalização, ajustes especiais, receitas incompatíveis e dados ausentes exigem revisão. Um ajuste isolado de RBA não substitui as receitas mensais.
+
 ## Ajuste manual do RBA
 
 Na última Conferência RBA da competência, selecione uma empresa e clique em **Editar RBA** ou dê dois cliques no valor do Domínio. Informe o valor em reais e, se desejar, o motivo. **Remover ajuste** restaura o valor da fonte. Cada ação cria uma nova conferência e mantém as anteriores disponíveis.
@@ -22,11 +28,11 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 | Componente | Versão | Observação |
 |------------|--------|------------|
-| Desktop (código) | v0.99-beta.15 | Branch `develop/bridge-estabilidade-012` |
+| Desktop (código) | v0.99-beta.18 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.14 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (81.258.616 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
-| Bridge | 0.15.1 | Código da extensão nesta branch; protocolo 12 preservado |
+| Bridge | 0.15.4 | Código da extensão nesta branch; protocolo 12 preservado |
 | Repositório de distribuição | ccp-fiscal-releases | Canal oficial de instaladores |
 
 ## Beta.15 · Edição de receita

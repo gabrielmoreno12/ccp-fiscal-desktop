@@ -28,6 +28,17 @@ Simples Nacional a recolher: 60,00'''
                         parse(text+'\n'+conflict)
                 with self.assertRaises(ValueError):
                     parse(text.replace('1.000,00','1..000,00'))
+                from das_simulation import scenario
+                profile = parse(text, simulation=True)['calculation']
+                profile['due'] = 6000
+                base = 10000000
+                for fs, expected in [(2800000, 6000), (2799999, 15500 if table.startswith('1') else 6000)]:
+                    total, _ = scenario('11/2026', profile, base, 100000, fs, (100000, 0))
+                    self.assertLessEqual(abs(total - expected), 2)
+                with self.assertRaises(ValueError):
+                    scenario('11/2026', profile, base, 99999, 0, (0,0))
+                with self.assertRaises(ValueError):
+                    scenario('11/2026', profile, None, 100000, 0, (0,0))
                 result=parse(text)['calculation']
                 self.assertEqual(result['total'],Decimal('60.00'))
                 self.assertEqual(result['factor_r'],table.startswith('1'))
