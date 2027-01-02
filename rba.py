@@ -129,10 +129,16 @@ def parse(text, source):
                 values = {}
                 for market, lines in markets:
                     for key, amount in re.findall('(' + PERIOD + r') *([\d.]+,\d{2})', lines):
-                        values.setdefault(key, {})[market.lower()] = cents(amount)
+                        if values.setdefault(key, {}).setdefault(market.lower(), cents(amount)) != cents(amount):
+                            raise ValueError('Receitas mensais conflitantes')
                 for key, parts in values.items():
-                    if len(parts) == 2 and key != period and key[3:] == period[3:]:
+                    if len(parts) == 2 and (key[3:], key[:2]) < (period[3:], period[:2]):
                         months[key] = sum(parts.values())
+        from rba_audit import factor_fields
+        try:
+            result['factor_data'] = factor_fields(text)
+        except (ValueError, ArithmeticError):
+            result['factor_data'] = {'conflict': True}
         result['months'] = months
     except (ValueError, OverflowError) as exc:
         result['error'] = str(exc)
@@ -176,7 +182,7 @@ def choose(records, source):
             records = [r for r in records if r['number'] == newest]
         elif None in numbers and len({r.get('sha256') for r in records}) > 1:
             return None, 'Duplicatas conflitantes · número da declaração ausente'
-    signature = lambda r: (r.get('RBA'), r.get('RBAA'), r.get('RBT12'), r.get('transmission'), json.dumps(r.get('months', {}), sort_keys=True))
+    signature = lambda r: (r.get('RBA'), r.get('RBAA'), r.get('RBT12'), r.get('transmission'), json.dumps([r.get('months', {}), r.get('factor_data', {})], sort_keys=True))
     if len({signature(r) for r in records}) > 1:
         return None, 'Duplicatas conflitantes · ' + source
     return records[0], ''
@@ -264,6 +270,7 @@ def export(period, rows, stamp):
             lines.append(f"{row['cnpj']:<14} {money(d.get('RBA')):>20} {money(p.get('RBA')):>20} {money(row['diff'], True):>20}  {row['name']}")
             lines += ['  ' + x for x in [row.get('reason'), row.get('change'),
                       'Declaração: ' + str(p.get('number') or 'não informada') + ' · Transmissão: ' + str(p.get('transmission') or 'não informada')] if x]
+            lines.extend(row.get('audit', {}).get('lines', []))
             for r in row['sources']:
                 info = ' · '.join(str(r[k]) for k in ('period','number','transmission') if r.get(k))
                 lines.append('  Fonte ' + r['source'] + ': ' + r['path'] + ' · ' + info + ' · SHA256 ' + r.get('sha256', '—'))

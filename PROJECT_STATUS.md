@@ -1,5 +1,15 @@
 # PROJECT_STATUS — CCP Fiscal
 
+## Auditoria histórica em desenvolvimento
+
+Na Conferência RBA, processe as competências em ordem cronológica por matriz. Para atualizar um histórico antigo, reimporte os PDFs originais e reprocesse o mês de análise após corrigir períodos anteriores. Cada processamento preserva seu diagnóstico. A tabela e o TXT distinguem o RBA do diagnóstico mensal. Clique na linha para ver as diferenças, a cobertura das fontes e a primeira divergência observada.
+
+A soma usa os 12 meses anteriores ao PA até 2026. A partir de 2027 exclui também o mês imediatamente anterior. O relatório do próprio mês prevalece sobre valores históricos embutidos, com alerta se conflitarem. Uma lacuna não vira zero. Validar manualmente início de atividade, proporcionalização e dados ausentes. O Fator R é indicativo apenas para atividades sujeitas, usa FS12, receitas dos dois mercados e corte de 28%, sem alterar a apuração. Não há consulta independente à folha no eSocial.
+
+Antes de enviar, o Desktop consulta as divergências salvas para o CNPJ na janela até o PA. O aviso permite desistir sem despachar e sem criar fila. A ausência de alerta não certifica cobertura. Não altera a Bridge nem libera novos anexos para transmissão.
+
+Referências fiscais: [Resolução CGSN 140](https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=92278), [Perguntas e respostas, itens 5.3 e 5.6](https://www8.receita.fazenda.gov.br/SimplesNacional/arquivos/manual/PerguntaoSN.pdf) e [Manual PGDAS-D, seção 8.2](https://www8.receita.fazenda.gov.br/SimplesNacional/Arquivos/manual/Manual_PGDAS-D_2018_v4.pdf).
+
 Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 ## Versões atuais
