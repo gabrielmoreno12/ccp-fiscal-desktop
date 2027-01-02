@@ -1,5 +1,13 @@
 # PROJECT_STATUS — CCP Fiscal
 
+## Beta.19 · Comércio e conferência mensal
+
+Em Cadastro de empresas, use **Vincular cadastro CCP** para selecionar o cadastro_ccp.json do Organizador. O caminho fica no perfil local. **Atividade e faturamento** grava no mesmo arquivo. O cadastro local de pastas fornece o destino de XML para CNPJs vinculados localmente.
+
+Na Consulta em lote, use **Carregar cadastro** ou cole CNPJs. O lote consulta NFS-e Nacional para serviço, SAT-SEF para comércio e os dois para empresa mista. FATURAMENTO INFORMADO dispensa as consultas automáticas. Em Conferência de DAS, lance os valores mensais em **Editar receita**. Empresas com as duas receitas positivas precisam de segregação na apuração antes de transmitir.
+
+**Importação em lote na superpasta** lê os relatórios SN. **Conferir documentos na superpasta** consulta as pastas da competência, inclusive subpastas, por presença e nome como no Organizador. O relatório SN com RPA zero dispensa a guia. Recibo PGDAS, guia aplicável e SINTEGRA cadastrado determinam a conclusão do DAS. Pendente* indica que falta só SINTEGRA. As demais obrigações ficam nos detalhes. Execute a consulta novamente após alterar arquivos ou reabrir o Desktop.
+
 ## Simulação comparativa das guias
 
 Em Conferência RBA, reimporte o PDF SN Domínio, importe a declaração da mesma competência e processe. A grade mostra os dois DAS simulados e a diferença. O detalhe e o TXT trazem a soma do RBA e RBAA, a janela da RBT12, a base por segregação, a faixa, a alíquota efetiva e os tributos. Os dois cenários usam a mesma distribuição da receita do mês do Domínio para medir o efeito das bases históricas. A simulação usa o principal, antes de juros e multa.
@@ -28,7 +36,7 @@ Registro do estado real do projeto. Atualizado em 2026-12-31.
 
 | Componente | Versão | Observação |
 |------------|--------|------------|
-| Desktop (código) | v0.99-beta.18 | Branch `develop/bridge-estabilidade-012` |
+| Desktop (código) | v0.99-beta.19 | Branch `develop/bridge-estabilidade-012` |
 
 **Regra:** toda alteração futura deve ser feita nesta branch ou em branches derivadas. Não usar `main` para desenvolvimento ou releases.
 | Desktop (última release com assets) | v0.99-beta.14 | Publicada com instalador + SHA-256 verificados: `CCP_Fiscal_Setup.exe` (81.258.616 bytes) e `CCP_Fiscal_Setup.sha256` (66 bytes) |
