@@ -7,7 +7,7 @@ from threading import Thread
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QTableWidget, QTableWidgetItem, QFileDialog, QPlainTextEdit,
-    QMessageBox, QAbstractItemView, QApplication)
+    QDialog, QDialogButtonBox, QFormLayout, QMessageBox, QAbstractItemView, QApplication)
 
 import rba
 import registry
@@ -21,6 +21,7 @@ class Panel(QWidget):
         self.rows, self.evidence = [], []
         self.stamp = ''
         self.queue = SimpleQueue()
+        self.dirty = False
         self.busy = False
         layout = QVBoxLayout(self)
         title = QLabel('Conferência de RBA · Histórico, RBT12 e Fator R')
@@ -45,7 +46,12 @@ class Panel(QWidget):
         bar.addWidget(self.process)
         self.history = QComboBox()
         self.history.currentIndexChanged.connect(self.load_run)
-        layout.addWidget(self.history)
+        history_bar = QHBoxLayout()
+        layout.addLayout(history_bar)
+        history_bar.addWidget(self.history, 1)
+        self.edit_button = QPushButton('Editar RBA')
+        self.edit_button.clicked.connect(self.edit_rba)
+        history_bar.addWidget(self.edit_button)
         actions = QHBoxLayout()
         layout.addLayout(actions)
         self.filter = QComboBox()
@@ -80,7 +86,9 @@ class Panel(QWidget):
         self.table.setHorizontalHeaderLabels(['Empresa','CNPJ matriz','RBA Domínio','RBA PGDAS-D','Diferença','Situação RBA','Alteração','Auditoria','1ª diferença','RBT12 PGDAS-D calculada','Fator R PGDAS-D','Motivo'])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.currentCellChanged.connect(self.detail)
+        self.table.cellDoubleClicked.connect(lambda _, col: self.edit_rba() if col == 2 else None)
         layout.addWidget(self.table, 1)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
@@ -112,6 +120,7 @@ class Panel(QWidget):
     def load_run(self, *_):
         run = self.history.currentData() or {}
         self.rows, self.stamp = run.get('rows', []), run.get('stamp', '')
+        self.dirty = False
         self.evidence = [s for row in self.rows for s in row['sources']]
         self.render()
 
@@ -120,6 +129,7 @@ class Panel(QWidget):
         self.period.setEnabled(not busy)
         self.history.setEnabled(not busy)
         self.process.setEnabled(not busy)
+        self.edit_button.setEnabled(not busy)
         for button in self.imports:
             button.setEnabled(not busy)
 
@@ -147,20 +157,20 @@ class Panel(QWidget):
         incoming = {r.get('cnpj') for r in records if r.get('period') == self.period.text()}
         self.evidence = [r for r in self.evidence if r['source'] != source or
                          (r.get('period') == self.period.text() and r.get('cnpj') not in incoming)] + records
+        self.dirty = True
         self.set_busy(False)
         self.summary.setText(f'{len(records)} PDF(s) importado(s). Clique em Conferir / reprocessar.')
 
     def run(self):
         try:
             period = self.period.text()
-            runs = rba.history(period)
             roster = registry.load(self.host.registry_path)
             selected = {r.get('cnpj') for r in self.evidence if r.get('period') == period}
             if self.evidence:
                 roster = [r for r in roster if r['cnpj'] in selected]
-            self.rows = rba.compare(period, self.evidence, roster,
-                                    runs[0]['rows'] if runs else [])
             previous = rba_audit.latest(period)
+            prior = [months[period] for months in previous.values() if period in months]
+            self.rows = rba.compare(period, self.evidence, roster, prior)
             for row in self.rows:
                 if 'dominio' in row:
                     row['audit'] = rba_audit.audit(period, row, previous.get(row['cnpj'], {}))
@@ -168,6 +178,62 @@ class Panel(QWidget):
             self.refresh_history()
         except Exception as exc:
             QMessageBox.warning(self, 'Conferência RBA', str(exc))
+
+    def edit_rba(self):
+        if self.busy:
+            return
+        item = self.table.item(self.table.currentRow(), 0)
+        row = item.data(Qt.ItemDataRole.UserRole + 1) if item else {}
+        if self.dirty or self.history.currentIndex() != 0:
+            QMessageBox.information(self, 'Editar RBA', 'Processe as importações e selecione a conferência mais recente.')
+            return
+        if not rba.can_edit(row):
+            QMessageBox.information(self, 'Editar RBA', 'Selecione uma empresa identificada e sem conflito nos PDFs do Domínio.')
+            return
+        period = self.period.text()
+        run_id = self.history.currentData()['id']
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Editar RBA · ' + period)
+        form = QFormLayout(dialog)
+        form.addRow('Empresa', QLabel(row['name'] + ' · ' + row['cnpj']))
+        form.addRow('Domínio original', QLabel(rba.money((row.get('dominio') or {}).get('RBA'))))
+        form.addRow('PGDAS-D', QLabel(rba.money((row.get('pgdas') or {}).get('RBA'))))
+        value = QLineEdit(rba.money(rba.effective(row)) if rba.effective(row) is not None else '')
+        value.setPlaceholderText('12.345,67')
+        value.selectAll()
+        form.addRow('RBA para conferência (R$)', value)
+        note = QLineEdit(row.get('manual', {}).get('note', ''))
+        note.setMaxLength(200)
+        form.addRow('Motivo (opcional)', note)
+        form.addRow(QLabel('Ajuste local. Preserva os PDFs, as receitas mensais e a declaração transmitida.'))
+        buttons = QDialogButtonBox()
+        buttons.addButton('Salvar ajuste', QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton('Cancelar', QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        if row.get('manual'):
+            restore = buttons.addButton('Remover ajuste', QDialogButtonBox.ButtonRole.ActionRole)
+            restore.clicked.connect(lambda: dialog.done(2))
+        form.addRow(buttons)
+        while True:
+            result = dialog.exec()
+            if result not in (1, 2):
+                return
+            try:
+                rba.adjust(period, run_id, row['cnpj'], None if result == 2 else value.text(), note.text())
+                break
+            except rba.InvalidAmount as exc:
+                QMessageBox.warning(self, 'Editar RBA', str(exc))
+            except (ValueError, OSError, rba.sqlite3.Error) as exc:
+                QMessageBox.warning(self, 'Editar RBA', str(exc))
+                return
+        self.refresh_history()
+        self.filter.setCurrentIndex(0)
+        self.audit_filter.setCurrentIndex(0)
+        for i in range(self.table.rowCount()):
+            if self.table.item(i, 1).text() == row['cnpj']:
+                self.table.setCurrentCell(i, 2)
+                break
 
     def render(self, *_):
         self.table.setRowCount(0)
@@ -180,8 +246,8 @@ class Panel(QWidget):
                 continue
             i = self.table.rowCount()
             self.table.insertRow(i)
-            d, p = row.get('dominio') or {}, row.get('pgdas') or {}
-            values = [row['name'],row['cnpj'],rba.money(d.get('RBA')),rba.money(p.get('RBA')),
+            p = row.get('pgdas') or {}
+            values = [row['name'],row['cnpj'],rba.money(rba.effective(row)) + (' · manual' if row.get('manual') else ''),rba.money(p.get('RBA')),
                       rba.money(row['diff'], True),row['status'],row.get('change',''),state,
                       audit.get('first',''),rba.money(audit.get('totals',{}).get('pgdas')),
                       audit.get('factor',''),row['reason']]
@@ -195,7 +261,7 @@ class Panel(QWidget):
                     kind = {'Divergente':'diff','Conferida':'completed'}.get(state,'retained')
                 item.setData(Qt.ItemDataRole.UserRole, kind)
                 slate_ui.tint(item, xp_style.is_dark(self.host.theme.currentText()))
-                item.setToolTip(value)
+                item.setToolTip(rba.manual_text(row) if col == 2 and row.get('manual') else value)
                 self.table.setItem(i, col, item)
         self.table.resizeColumnsToContents()
         counts = [f"{state}: {sum(r['status']==state for r in self.rows)}" for state in ('Divergente','Sem diferença','Pendente')]
@@ -207,7 +273,7 @@ class Panel(QWidget):
         item = self.table.item(row, 0)
         if item:
             record = item.data(Qt.ItemDataRole.UserRole + 1)
-            self.details.setPlainText('\n'.join(record.get('audit', {}).get('lines', [])) + '\n' +
+            self.details.setPlainText('\n'.join(line for line in record.get('audit', {}).get('lines', []) if line != rba.manual_text(record)) + '\n' +
                                       rba.export(self.period.text(), [dict(record, audit={})], self.stamp))
 
     def export(self):
@@ -248,6 +314,7 @@ class Panel(QWidget):
                                     source='portal-index',
                                     transmission=datetime.strptime(date,'%d/%m/%Y %H:%M:%S').isoformat() if date else None))
             self.evidence = [r for r in self.evidence if r['source'] != 'portal-index'] + records
+            self.dirty = True
             self.summary.setText('Andamento importado. Reprocesse para conferir a última declaração da consulta.')
         except (OSError, ValueError, KeyError, TypeError) as exc:
             QMessageBox.warning(self, 'Andamento', str(exc))

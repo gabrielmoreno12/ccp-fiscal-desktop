@@ -118,6 +118,12 @@ def audit(pa, row, history):
     d, p = docs.values()
     check('RBT12 informada PGDAS-D × Domínio', p.get('RBT12'), d.get('RBT12'))
     check('RBT12 recalculada PGDAS-D × Domínio', totals['pgdas'], totals['dominio'])
+    if row.get('manual'):
+        summary.insert(0, rba.manual_text(row))
+        if not d:
+            gaps.append('RBA manual sem PDF Domínio')
+        elif p and p['RBA'] != d['RBA']:
+            issues.append('RBA dos PDFs antes do ajuste · ' + rba.money(p['RBA'] - d['RBA'], True))
     if row.get('diff'):
         issues.append('RBA · ' + rba.money(row['diff'], True))
     factors = {s: doc.get('factor_data', {}) for s, doc in docs.items()}

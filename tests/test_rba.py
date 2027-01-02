@@ -144,6 +144,18 @@ class RbaTests(unittest.TestCase):
                     panel.run()
                     self.assertEqual(panel.history.count(),2)
                     self.assertEqual(panel.table.item(0,6).text(),'Resolvida')
+                    from PySide6.QtWidgets import QDialog, QLineEdit
+                    panel.table.setCurrentCell(0,2)
+                    def edit(dialog):
+                        dialog.findChildren(QLineEdit)[0].setText('1.234,56')
+                        return 1
+                    with patch.object(QDialog, 'exec', edit):
+                        panel.edit_button.click()
+                    self.assertIn('manual',panel.table.item(0,2).text())
+                    self.assertEqual(panel.table.item(0,4).text(),'-1.134,56')
+                    with patch.object(QDialog, 'exec', return_value=2):
+                        panel.edit_button.click()
+                    self.assertEqual(panel.table.item(0,4).text(),'0,00')
                     grid=host.das_table
                     grid.setRowCount(1)
                     cell=QTableWidgetItem('Exemplo')
@@ -168,6 +180,46 @@ class RbaTests(unittest.TestCase):
                     backup_ui.release(host)
                     host.deleteLater()
                     qt.processEvents()
+
+    def test_manual_snapshot_restore_and_source_change(self):
+        import rba_audit
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, LOCALAPPDATA=tmp):
+            d, p = record(), record('pgdas', amount='100,01')
+            rba.save(PERIOD, rba.compare(PERIOD, [d, p], [dict(cnpj='00000000000002', alias='Outra')]))
+            original = rba.history(PERIOD)[0]
+            for invalid in ('', '-1', '1.50', '1,001', 'NaN', '1e2'):
+                with self.assertRaises(rba.InvalidAmount):
+                    rba.adjust(PERIOD, original['id'], CNPJ, invalid)
+            rba.adjust(PERIOD, original['id'], CNPJ, '100,01', 'Revisão')
+            run, old = rba.history(PERIOD)
+            self.assertEqual(old, original)
+            self.assertEqual(run['rows'][0], old['rows'][0])
+            row = run['rows'][1]
+            self.assertEqual((row['diff'], row['change'], row['dominio']['RBA']), (0, 'Resolvida', 10000))
+            self.assertIn('Revisão', rba.export(PERIOD, run['rows'], run['stamp']))
+            self.assertIn('antes do ajuste', str(rba_audit.warnings([(CNPJ, PERIOD)])))
+            with self.assertRaises(ValueError):
+                rba.adjust(PERIOD, old['id'], CNPJ, '1')
+            repeated, = rba.compare(PERIOD, [d,p], previous=run['rows'])
+            self.assertEqual(repeated['diff'], 0)
+            changed, = rba.compare(PERIOD, [dict(d,sha256='new'),p], previous=run['rows'])
+            self.assertEqual(changed['diff'], 1)
+            rba.adjust(PERIOD, run['id'], CNPJ, None)
+            restored = rba.history(PERIOD)[0]['rows'][1]
+            self.assertEqual(restored['diff'], 1)
+            self.assertNotIn('manual', restored)
+
+    def test_manual_zero_without_dominio(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, LOCALAPPDATA=tmp):
+            rba.save(PERIOD, rba.compare(PERIOD, [record('pgdas')]))
+            rba.adjust(PERIOD, rba.history(PERIOD)[0]['id'], CNPJ, '0')
+            row, = rba.history(PERIOD)[0]['rows']
+            self.assertEqual(row['diff'], 10000)
+            self.assertIsNone(row['dominio'])
+            self.assertIn('PDF ausente', row['reason'])
+            self.assertIn('RBA manual', rba.export(PERIOD,[row],''))
+            conflict, = rba.compare(PERIOD, [record(),record(amount='1,00')])
+            self.assertFalse(rba.can_edit(conflict))
 
     def test_49_synthetic_companies(self):
         evidence=[]

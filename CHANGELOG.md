@@ -1,5 +1,7 @@
 # Em desenvolvimento · Bridge 0.15.4
 
+- Edição e remoção de RBA manual por matriz e competência, com histórico e indicação no TXT.
+
 - Auditoria mensal de receitas, RBT12 e Fator R na Conferência RBA. Alertas antes de transmitir individualmente, iniciar ou retomar um lote.
 
 - Conferência mensal do RBA por CNPJ matriz, com importação de PDFs, histórico de retificações e TXT.

@@ -1,5 +1,11 @@
 # PROJECT_STATUS — CCP Fiscal
 
+## Ajuste manual do RBA
+
+Na última Conferência RBA da competência, selecione uma empresa e clique em **Editar RBA** ou dê dois cliques no valor do Domínio. Informe o valor em reais e, se desejar, o motivo. **Remover ajuste** restaura o valor da fonte. Cada ação cria uma nova conferência e mantém as anteriores disponíveis.
+
+O ajuste local substitui somente a base comparativa do Domínio para essa matriz e competência. O PGDAS-D permanece como referência. Os PDFs originais, receitas mensais e declarações não mudam. Divergências entre PDFs continuam nos alertas. É possível informar o RBA sem PDF do Domínio, com a ausência sinalizada. Resolva conflitos de origem antes de editar. Reprocessar mantém o ajuste até a remoção ou troca da fonte Domínio.
+
 ## Auditoria histórica em desenvolvimento
 
 Na Conferência RBA, processe as competências em ordem cronológica por matriz. Para atualizar um histórico antigo, reimporte os PDFs originais e reprocesse o mês de análise após corrigir períodos anteriores. Cada processamento preserva seu diagnóstico. A tabela e o TXT distinguem o RBA do diagnóstico mensal. Clique na linha para ver as diferenças, a cobertura das fontes e a primeira divergência observada.
