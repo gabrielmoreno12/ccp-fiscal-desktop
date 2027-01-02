@@ -154,7 +154,21 @@ def import_pdf(path, source):
         if len(data) > 30 * 1024 * 1024 or not data.startswith(b'%PDF-'):
             raise ValueError('PDF inválido ou muito grande')
         evidence['sha256'] = hashlib.sha256(data).hexdigest()
-        evidence.update(parse(read_text(path), source))
+        raw = read_text(path)
+        evidence.update(parse(raw, source))
+        if source == 'dominio' and not evidence.get('error'):
+            from das_report import read_pdf as read_tax_pdf
+            try:
+                report = read_tax_pdf(path, preview=True, simulation=True)
+                if (report['cnpj'], f"{report['month']:02}/{report['year']}") != (evidence['cnpj'], evidence['period']):
+                    raise ValueError('Identificação divergente na segregação')
+                calc = report.get('calculation')
+                if not calc:
+                    raise ValueError(report.get('block_reason') or 'Exercício sem tabela validada')
+                evidence['tax_profile'] = dict(annex=calc.get('annex'), segments=calc.get('segments', []),
+                                               due=int(report['due'] * 100))
+            except Exception as exc:
+                evidence['tax_reason'] = str(exc)
     except Exception as exc:
         evidence['error'] = 'PDF ilegível ou identificação incompatível · ' + str(exc)
     return evidence
@@ -182,7 +196,7 @@ def choose(records, source):
             records = [r for r in records if r['number'] == newest]
         elif None in numbers and len({r.get('sha256') for r in records}) > 1:
             return None, 'Duplicatas conflitantes · número da declaração ausente'
-    signature = lambda r: (r.get('RBA'), r.get('RBAA'), r.get('RBT12'), r.get('transmission'), json.dumps([r.get('months', {}), r.get('factor_data', {})], sort_keys=True))
+    signature = lambda r: (r.get('RBA'), r.get('RBAA'), r.get('RBT12'), r.get('transmission'), json.dumps([r.get('months', {}), r.get('factor_data', {}), r.get('tax_profile'), r.get('tax_reason')], sort_keys=True))
     if len({signature(r) for r in records}) > 1:
         return None, 'Duplicatas conflitantes · ' + source
     return records[0], ''

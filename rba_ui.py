@@ -80,10 +80,10 @@ class Panel(QWidget):
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-        self.table = QTableWidget(0, 12)
+        self.table = QTableWidget(0, 15)
         import slate_ui
         self.table.setItemDelegate(slate_ui.TintedRows(self.table))
-        self.table.setHorizontalHeaderLabels(['Empresa','CNPJ matriz','RBA Domínio','RBA PGDAS-D','Diferença','Situação RBA','Alteração','Auditoria','1ª diferença','RBT12 PGDAS-D calculada','Fator R PGDAS-D','Motivo'])
+        self.table.setHorizontalHeaderLabels(['Empresa','CNPJ matriz','RBA Domínio','RBA PGDAS-D','Diferença','Situação RBA','Alteração','Auditoria','1ª diferença','RBT12 PGDAS-D calculada','Fator R PGDAS-D','Motivo','DAS sim. Domínio','DAS sim. PGDAS-D','Impacto no DAS'])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -250,7 +250,8 @@ class Panel(QWidget):
             values = [row['name'],row['cnpj'],rba.money(rba.effective(row)) + (' · manual' if row.get('manual') else ''),rba.money(p.get('RBA')),
                       rba.money(row['diff'], True),row['status'],row.get('change',''),state,
                       audit.get('first',''),rba.money(audit.get('totals',{}).get('pgdas')),
-                      audit.get('factor',''),row['reason']]
+                      audit.get('factor',''),row['reason'],rba.money(audit.get('estimates',{}).get('dominio')),
+                      rba.money(audit.get('estimates',{}).get('pgdas')),rba.money(audit.get('impact'), True)]
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole + 1, row)

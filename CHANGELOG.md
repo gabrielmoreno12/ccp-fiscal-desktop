@@ -1,4 +1,6 @@
-# Em desenvolvimento · Bridge 0.15.4
+# v0.99-beta.18 · Bridge 0.15.4
+
+- Compara o DAS principal pelas duas bases, com alíquotas, partilha por segregação, retenção e impacto em reais. Recalcula RBA e RBAA pela receita mensal.
 
 - Edição e remoção de RBA manual por matriz e competência, com histórico e indicação no TXT.
 

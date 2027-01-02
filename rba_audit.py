@@ -14,9 +14,15 @@ def periods(pa):
     return [f'{i % 12 + 1:02}/{i // 12:04}' for i in range(end - 12 - int(year >= 2027), end + 1)]
 
 
+def calendar_periods(pa):
+    month, year = map(int, pa.split('/'))
+    return ([f'{m:02}/{year-1}' for m in range(1, 13)] +
+            [f'{m:02}/{year}' for m in range(1, month+1)])
+
+
 def latest(pa):
     """Use the newest run per company and month, even after partial batches."""
-    months = periods(pa)
+    months = sorted(set(periods(pa) + calendar_periods(pa)))
     result = {}
     with closing(rba.connect()) as db:
         query = 'SELECT period,payload FROM runs WHERE period IN (' + ','.join('?' * len(months)) + ') ORDER BY stamp DESC,id DESC'
@@ -73,7 +79,7 @@ def audit(pa, row, history):
     labels = {'dominio': 'Domínio', 'pgdas': 'PGDAS-D'}
     for source, doc in docs.items():
         data = dict(doc.get('months', {}))
-        for month in months[:-1]:
+        for month in sorted(set(months[:-1] + calendar_periods(pa)[:-1])):
             prior = (history.get(month, {}).get(source) or {}).get('months', {}).get(month)
             if prior is not None:
                 if data.setdefault(month, prior) != prior:
@@ -176,10 +182,22 @@ def audit(pa, row, history):
             a, b = (f.get(key) for f in factors.values())
             if a is not None and b is not None and a != b:
                 issues.append(f'{title} PGDAS-D {b} ≠ Domínio {a}')
+    for source, label in labels.items():
+        calendar = calendar_periods(pa)
+        for code, subset in [('RBA', calendar[12:]), ('RBAA', calendar[:12])]:
+            data = series[source]
+            value = sum(data[m] for m in subset) if all(m in data for m in subset) else None
+            summary.append(f'{label} · {code} por soma mensal {rba.money(value)} · informado {rba.money(docs[source].get(code))}')
+            check(code + ' soma × informado ' + label, value, docs[source].get(code))
+    from das_simulation import compare as simulate
+    estimates, impact, detail = simulate(pa, docs, series, totals, window)
+    summary = detail + summary
+    if impact:
+        issues.append('Impacto no DAS estimado · ' + rba.money(impact, True))
     state = 'Divergente' if issues else 'Incompleta' if gaps else 'Conferida'
     lines = ['AUDITORIA · ' + state, *issues, *summary, *gaps,
              'Mês              Domínio          PGDAS-D       Diferença', *notes]
-    return dict(state=state, first=first, factor=factor, totals=totals, issues=issues, lines=lines)
+    return dict(estimates=estimates, impact=impact, state=state, first=first, factor=factor, totals=totals, issues=issues, lines=lines)
 
 
 def warnings(keys):
