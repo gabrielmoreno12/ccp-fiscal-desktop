@@ -11,6 +11,8 @@ from PySide6.QtGui import QFont, QFontMetrics, QColor, QShortcut, QKeySequence, 
 from PySide6.QtWidgets import *
 import backup_ui
 import invoice_queue as invoices
+import commerce
+import commerce_ui
 import bridge_monitor as journal
 import pgdas_ui
 import credentials
@@ -63,6 +65,7 @@ class DasDivider(slate.TintedRows):
         dark=pal.base().color().lightness()<128
         fg,fill={
             'Disponível para envio de DAS':('#a9d6ff','#193751') if dark else ('#184a78','#e3effb'),
+            'Concluída':('#b6f5cd','#204934') if dark else ('#184e30','#d8f3e1'),
             'Divergência':('#ffc9c5','#70343b') if dark else ('#ffffff','#7e0905'),
             'Bloqueado':('#c9d1d9','#30363d') if dark else ('#414b57','#e5e9ee'),
         }.get(status,('#c9d1d9','#252d36') if dark else ('#475569','#ecf0f4'))
@@ -342,9 +345,12 @@ class Window(QMainWindow):
         batch_form=QGridLayout()
         self.batch_month=QComboBox(); self.batch_month.addItems([f'{i:02d}' for i in range(1,13)]); self.batch_month.setCurrentIndex(prev.month-1)
         self.batch_year=QSpinBox(); self.batch_year.setRange(2000,2100); self.batch_year.setValue(prev.year)
-        self.batch_operation=QComboBox(); self.batch_operation.addItems(['Somente consultar NFS-e','Consultar e baixar XML'])
+        self.batch_operation=QComboBox(); self.batch_operation.addItems(['Somente consultar (NFS-e Nacional e SAT-SEF)','Consultar e baixar XML (NFS-e Nacional e SAT-SEF)'])
         for i,(label,w) in enumerate([('Mês',self.batch_month),('Ano',self.batch_year),('Operação',self.batch_operation)]):batch_form.addWidget(QLabel(label),0,i); batch_form.addWidget(w,1,i)
         batch_form.setColumnStretch(2,1)
+        fill = QPushButton('Carregar cadastro')
+        fill.clicked.connect(self.fill_portfolio)
+        batch_form.addWidget(fill,1,3)
         self.batch_input=QPlainTextEdit(); self.batch_input.setPlaceholderText('Cole os CNPJs aqui'); self.batch_input.setMaximumHeight(130)
         buttons=QHBoxLayout(); self.batch_go=QPushButton('Iniciar lote'); self.batch_go.clicked.connect(lambda:self.start_batch(False)); buttons.addWidget(self.batch_go)
         self.retry=QPushButton('Repetir pendências'); self.retry.setEnabled(False); self.retry.clicked.connect(lambda:self.start_batch(True)); buttons.addWidget(self.retry)
@@ -366,7 +372,7 @@ class Window(QMainWindow):
         saved_bar.addWidget(self.resume_batch_button)
         saved_bar.addWidget(self.discard_batch_button)
         self.refresh_queries()
-        self.batch_table=QTableWidget(0,6); self.batch_table.setHorizontalHeaderLabels(['CNPJ','Empresa','Situação','Notas','XMLs gravados','Faturamento normal']); self.batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch);
+        self.batch_table=QTableWidget(0,6); self.batch_table.setHorizontalHeaderLabels(['CNPJ','Empresa','Situação','Notas','XMLs gravados','NFS-e + vendas SAT']); self.batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch);
         self.batch_table.setShowGrid(False); self.batch_table.setAlternatingRowColors(True); self.batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.batch_table.setMouseTracking(True); self.batch_table.cellEntered.connect(lambda row,col:self.batch_table.viewport().setCursor(Qt.CursorShape.PointingHandCursor if col==5 else Qt.CursorShape.ArrowCursor)); self.batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.batch_table.cellDoubleClicked.connect(self.show_batch_result); self.batch_table.cellClicked.connect(lambda row,col:self.copy_cell(self.batch_table,row,col,5)); self.table.cellClicked.connect(lambda row,col:self.copy_cell(self.table,row,col,4))
         self.log.setFont(QFont('Consolas',11))
         self.batch_console=QPlainTextEdit()
@@ -388,6 +394,11 @@ class Window(QMainWindow):
         if self.fields['password'].text():self.session_passwords[self.active_profile]=self.fields['password'].text()
         for key,delta in [('Ctrl++',1),('Ctrl+=',1),('Ctrl+-',-1)]:QShortcut(QKeySequence(key),self,activated=lambda d=delta:self.size.setCurrentIndex(max(0,min(self.size.count()-1,self.size.currentIndex()+d))))
         QShortcut(QKeySequence('Ctrl+0'),self,activated=lambda:self.size.setCurrentText('10'))
+        self.profiles_ccp = {}
+        self.shared_data = {}
+        self.shared_path = ''
+        self.shared_error = ''
+        self.archive_checks = {}
         self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); slate.build(self); self.update_status(); self.apply(); self.navigate(8); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo '+APP_TAG+' | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self)
         self.startup_update_timer=QTimer(self)
         self.startup_update_timer.setSingleShot(True)
@@ -655,6 +666,16 @@ class Window(QMainWindow):
                         batch_current[0]=None
                     if job['mode']=='pgdas-v2':
                         completed[(job['cnpj'], job['period'])] = job['fingerprint']
+                    if self.shared_path and job['cnpj'] in self.profiles_ccp:
+                        profile = self.profiles_ccp[job['cnpj']]
+                        requires = any(d['nome'].upper()=='SINTEGRA' for d in profile['documentos'])
+                        key = (job['cnpj'],job['period'])
+                        prior = self.archive_checks.get(key,{})
+                        pending = requires and not prior.get('sintegra')
+                        self.archive_checks[key] = dict(receipt=True,star=False,
+                            status='Pendente' if pending else 'Concluída',
+                            detail='Recibo e documentos obrigatórios arquivados.' +
+                                (' Confira o SINTEGRA na superpasta.' if pending else ''))
                     jobs.cancel()
                     if job['mode']=='pgdas-v2' and self.pgdas_bell.isChecked():
                         try:pgdas_ui.ring()
@@ -1009,11 +1030,11 @@ class Window(QMainWindow):
         self.year_hint.setWordWrap(True)
         layout.addWidget(self.year_hint)
         metrics=QHBoxLayout(); layout.addLayout(metrics); self.das_metrics={}
-        for label in ['Total','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']:
+        for label in ['Total','Disponível para envio de DAS','Divergência','Pendente','Bloqueado','Concluída']:
             tile=slate.Metric(label+'\n0'); tile.setObjectName('dasMetric'); tile.setMinimumHeight(58); metrics.addWidget(tile,1); self.das_metrics[label]=tile
             tile.clicked.connect(lambda _,key=label:self.das_filter.setCurrentText('Todos' if key=='Total' else key))
-        button=QPushButton('Importar SN (PDF)'); button.setObjectName('primary')
-        folder=QPushButton('Localizar na superpasta'); folder.clicked.connect(self.audit_das_folder)
+        button=QPushButton('Importar SN (PDF)')
+        folder=QPushButton('Importação em lote na superpasta'); folder.setObjectName('primary'); folder.clicked.connect(self.audit_das_folder)
         export=QPushButton('Exportar TXT'); export.clicked.connect(self.export_das)
         self.das_override={}
         self.last_notes={}
@@ -1030,12 +1051,14 @@ class Window(QMainWindow):
         change=QPushButton('Alterar situação'); tools.addWidget(change); change.clicked.connect(self.change_das)
         pdf=QPushButton('Somente baixar PDFs'); tools.addWidget(pdf); pdf.clicked.connect(lambda:self.resume_documents())
         remove=QPushButton('Excluir selecionadas'); tools.addWidget(remove); remove.clicked.connect(self.remove_das_rows)
+        check = QPushButton('Conferir documentos na superpasta')
+        check.clicked.connect(self.check_archive)
         tools.insertStretch(0)
         self.das_output=QPlainTextEdit(); self.das_output.setReadOnly(True); self.das_output.hide()
         self.das_rows=[]; self.das_summary=QLabel('Nenhuma conferência realizada'); self.das_summary.setWordWrap(True)
         filters=QHBoxLayout(); layout.addLayout(filters)
         self.das_search=QLineEdit(); self.das_search.setPlaceholderText('Buscar empresa ou CNPJ'); filters.addWidget(self.das_search,1)
-        self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Disponível para envio de DAS','Divergência','Pendente','Bloqueado']); filters.addWidget(self.das_filter)
+        self.das_filter=QComboBox(); self.das_filter.addItems(['Todos','Disponível para envio de DAS','Divergência','Pendente','Bloqueado','Concluída']); filters.addWidget(self.das_filter)
         self.das_table=DasTable()
         self.das_sort=None
         for header in (self.das_table.horizontalHeader(),self.das_table.frozen.horizontalHeader()):
@@ -1086,9 +1109,10 @@ class Window(QMainWindow):
         self.das_test=QCheckBox('Permitir reenvio real com confirmação')
         self.das_test.setToolTip('Somente nesta sessão. Reenvios reais exigem confirmação individual.')
         bottom.insertWidget(1,self.das_test)
+        bottom.addWidget(check)
         self.das_test.toggled.connect(self.reclassify_das_tests)
         self.das_cancel=QPushButton('Cancelar'); self.das_cancel.setEnabled(False); self.das_cancel.clicked.connect(lambda:self.das_control.cancel())
-        xp_ui.page_header(layout,heading,button,folder,export,self.das_cancel)
+        xp_ui.page_header(layout,heading,folder,button,export,self.das_cancel)
         layout.addWidget(self.das_summary)
         self.das_progress=xp_ui.Progress(); layout.addWidget(self.das_progress)
         self.das_button=button; self.das_queue=queue.Queue(); self.das_timer=QTimer(self); self.das_timer.timeout.connect(self.poll_das); self.das_timer.start(150)
@@ -1138,6 +1162,7 @@ class Window(QMainWindow):
         for report,name in entries:
             self.add_das_row(report,name,rebuilding=True,notes=notes)
             self.das_output.appendPlainText(report)
+        self.add_manual_companies()
         self.refresh_das_table()
         self.update_das_totals()
         if getattr(self,'refresh_loaded',None):self.refresh_loaded()
@@ -1200,6 +1225,18 @@ class Window(QMainWindow):
         try:
             if data.get('Competência')!=self.das_month.currentText()+'/'+str(self.das_year.value()):
                 raise ValueError('Competência diferente da selecionada.')
+            profile = self.profiles_ccp.get(data['CNPJ'])
+            if profile and profile['manual']:
+                amounts = commerce_ui.input_revenue(self,profile,data)
+                if amounts is None:
+                    return
+                if jobs.active() or self.lot_pending() or not self.das_button.isEnabled():
+                    raise ValueError('Finalize a operação atual primeiro.')
+                final = commerce.save_revenue(self.base,report,profile,amounts)
+                journal.set_state(final,'Automática',max_wait=journal.UI_MAX_WAIT)
+                self.add_das_row(final,name)
+                self.refresh_loaded()
+                return
             previous=adjust.read(report)
             annex=data.get('Anexo','Não aplicável')
             value=previous[0] if previous else Decimal(data['Receita Domínio'])
@@ -1265,7 +1302,7 @@ class Window(QMainWindow):
             self.refresh_das_table()
             self.update_das_totals()
             self.refresh_loaded()
-        except (ValueError,ArithmeticError,KeyError,sqlite3.Error) as exc:
+        except (ValueError,ArithmeticError,KeyError,sqlite3.Error,OSError) as exc:
             QMessageBox.warning(self,'Editar receita',str(exc))
 
     def review_manual_sn(self):
@@ -1363,13 +1400,18 @@ class Window(QMainWindow):
         from decimal import Decimal
         match=re.search(r'^CNPJ: (\d{14})$',report,re.M)
         period=re.search(r'^Competência: (\d{2}/\d{4})$',report,re.M)
+        profile = self.profiles_ccp.get(match[1]) if match else None
+        archive = self.archive_checks.get((match[1],period[1])) if match and period else None
+        name = name.removeprefix(commerce.TAG)
+        if profile and profile['manual']:
+            name = commerce.TAG + name
         if not rebuilding and match and period:
             for i,(old,_) in enumerate(self.das_rows):
                 if re.search(r'^CNPJ: '+match[1]+r'$',old,re.M) and re.search(r'^Competência: '+re.escape(period[1])+r'$',old,re.M):
                     self.das_override.pop(old.split('\nPendência: ',1)[0],None)
                     self.das_rows.pop(i);self.das_table.removeRow(i);break
         fields=dict(line.split(': ',1) for line in report.splitlines() if ': ' in line)
-        conferred=fields.get('Receita NFS-e')
+        conferred=fields.get('Receita combinada',fields.get('Receita NFS-e'))
         if conferred is None: conferred=fields.get('Receita SAT-SC')
         values=[fields.get('Receita Domínio'),conferred,fields.get('Diferença receita'),fields.get('DAS Domínio'),fields.get('DAS calculado'),fields.get('Diferença DAS')]
         import pgdas_adjustment as adjust
@@ -1404,6 +1446,27 @@ class Window(QMainWindow):
                 status=AVAILABLE
             except Exception as exc:
                 report+='\nPendência: '+str(exc)
+        if profile and profile['manual']:
+            if fields.get('Origem informada') != profile['atividade']:
+                status = 'Bloqueado'
+            elif not adjusted:
+                total = sum(Decimal(fields['Informado ' + k]) for k in profile['atividade'].split('/'))
+                values[1] = str(total)
+                if values[0] is not None:
+                    difference = total - Decimal(values[0])
+                    values[2] = str(difference)
+                    status = 'Divergência' if difference else 'Pendente'
+                else:
+                    status = 'Pendente'
+        elif 'Origem informada' in fields:
+            status = 'Bloqueado'
+        if 'Atividade mista' in fields and 'Receita combinada' in fields:
+            status = 'Divergência' if Decimal(values[2]) else 'Pendente'
+        if archive and archive.get('waived') and fields.get('Origem informada') and values[1] and Decimal(values[1]) > 0:
+            archive = dict(archive,status='Pendente',star=False,detail='Confira a guia · receita informada positiva.')
+            self.archive_checks[(match[1],period[1])] = archive
+        if archive and (archive['receipt'] or 'Arquivo mensal' in fields and not (profile and profile['manual'])):
+            status = archive['status']
         journal.audit_row(key,name,values[4] or '',status,
                           revenue=values[1] if adjusted else fields.get('Receita Domínio'),declared=fields.get('DAS Domínio'),
                           max_wait=journal.UI_MAX_WAIT)
@@ -1413,7 +1476,10 @@ class Window(QMainWindow):
             cells[0]+=' · Receita editada' if not cells[0].endswith(' · Receita editada') else ''
         if manual:
             cells[0]+=' · SN manual' if not cells[0].endswith(' · SN manual') else ''
-        row_kind=slate.das_row_kind(fields,status)
+        star = bool(archive and archive['star'])
+        if star:
+            cells[7] = 'Pendente*'
+        row_kind='completed' if status=='Concluída' else slate.das_row_kind(fields,status)
         for col,value in enumerate(cells):
             item=DasAmount(value) if col in range(1,7) else QTableWidgetItem(value)
             item.setToolTip(value)
@@ -1424,7 +1490,7 @@ class Window(QMainWindow):
                 if status == 'Pendente':
                     reason = report.partition('\nPendência: ')[2] or 'Situação definida manualmente'
                     item.setToolTip(value+'\n'+reason)
-            if col==7:item.setData(DAS_STATUS,status)
+            if col==7:item.setData(DAS_STATUS,'Pendente*' if star else status)
             if col in range(1,7):
                 item.setData(DAS_NUMBER,values[col-1])
                 mono=QFont(); mono.setFamilies(['JetBrains Mono','Consolas','Courier New']); item.setFont(mono)
@@ -1437,15 +1503,17 @@ class Window(QMainWindow):
                 slate.tint(item,xp_style.is_dark(self.theme.currentText()))
             if row_kind:
                 item.setData(Qt.ItemDataRole.UserRole,row_kind); slate.tint(item,xp_style.is_dark(self.theme.currentText()))
-            if col==7 and note:
+            if col==7 and note and not star:
                 item.setText(' · '.join([status]+[v for v in (note['state'],note['label']) if v and v not in (status,'Automática')]))
                 item.setToolTip(item.text())
             self.das_table.setItem(row,col,item)
         if not rebuilding:self.refresh_das_table()
 
     def refresh_das_table(self):
-        self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Disponível para envio de DAS','Divergência','Pendente','Bloqueado']]))
+        self.das_summary.setText(' | '.join([f'Total: {len(self.das_rows)}']+[f'{label}: {sum(st==label for _,st in self.das_rows)}' for label in ['Disponível para envio de DAS','Divergência','Pendente','Bloqueado','Concluída']]))
         for label,tile in self.das_metrics.items():tile.setText(label+'\n'+str(len(self.das_rows) if label=='Total' else sum(st==label for _,st in self.das_rows)))
+        if any(a['star'] and pa == self.das_month.currentText()+'/'+str(self.das_year.value()) for (_,pa),a in self.archive_checks.items()):
+            self.das_summary.setText(self.das_summary.text()+'  ·  * Falta somente o SINTEGRA')
         if self.das_sort is not None:self.apply_das_sort()
         self.filter_das()
         self.das_table.fit_columns()
@@ -1516,13 +1584,87 @@ class Window(QMainWindow):
                 details.extend(['DAS pela receita informada: '+money(computed['total']),
                                 'Partilha pela receita informada: '+', '.join(k+' '+money(v) for k,v in computed['amounts'].items())])
             except (ValueError,ArithmeticError,KeyError) as exc:details.append('Cálculo ajustado pendente: '+str(exc))
+        archive = self.archive_checks.get((fields.get('CNPJ'),fields.get('Competência')))
+        if archive:
+            details.insert(0, archive['detail'])
+            if pending:
+                self.das_reason.setText(item.text()+' · '+archive['detail'].splitlines()[0])
         self.das_detail.setPlainText('\n'.join(details))
     def export_das(self):
         if not self.das_rows:return
         path,_=QFileDialog.getSaveFileName(self,'Exportar conferência','conferencia-das.txt','Texto (*.txt)')
         if not path:return
-        try:Path(path).write_text('\n\n'.join(r for r,_ in self.das_rows),encoding='utf-8')
+        try:
+            records=[]
+            for i,(report,status) in enumerate(self.das_rows):
+                key=journal.key_for(report)
+                archive=self.archive_checks.get(tuple(key.split('|'))) if key else None
+                records.append(self.das_table.item(i,0).text()+' · '+self.das_table.item(i,7).text()+
+                               '\n'+report+('\n'+archive['detail'] if archive else ''))
+            Path(path).write_text('\n\n'.join(records),encoding='utf-8')
         except OSError:QMessageBox.warning(self,'Exportação','Não foi possível gravar o relatório.')
+    def add_manual_companies(self):
+        pa = self.das_month.currentText()+'/'+str(self.das_year.value())
+        present = {journal.key_for(report) for report,_ in self.das_rows}
+        for cnpj,profile in self.profiles_ccp.items():
+            if not profile['manual'] or cnpj+'|'+pa in present or profile['regime']!='SIMPLES NACIONAL':
+                continue
+            report=f'CNPJ: {cnpj}\nCompetência: {pa}\nArquivo mensal: importe o relatório SN para conferir'
+            report=commerce.restore_revenue(self.base,report,profile)
+            self.add_das_row(report,profile['nome'],rebuilding=True)
+
+    def check_archive(self):
+        import bridge_job
+        if self.busy or not self.das_button.isEnabled() or self.lot_pending() or bridge_job.active():
+            return
+        if not self.reload_portfolio():
+            QMessageBox.warning(self,'Cadastro',self.shared_error)
+            return
+        if not self.shared_path:
+            commerce_ui.link(self)
+            if not self.shared_path:
+                return
+        folder=QFileDialog.getExistingDirectory(self,'Conferir documentos na superpasta',
+                                                self.audit_root or self.fields['out'].text())
+        if not folder:
+            return
+        pa=self.das_month.currentText()+'/'+str(self.das_year.value())
+        self.das_control=Control()
+        self.das_button.setEnabled(False)
+        self.das_cancel.setEnabled(True)
+        self.das_progress.setRange(0,0)
+        self.das_summary.setText('Verificando documentos de '+pa)
+        def worker():
+            try:
+                results, warnings = commerce.scan(folder,pa,self.shared_data,self.das_control)
+                self.das_control.checkpoint()
+                self.das_queue.put(('archive',pa,folder,results,warnings))
+            except Cancelled:
+                self.das_queue.put(('archive_error','Consulta cancelada.'))
+            except Exception as exc:
+                self.das_queue.put(('archive_error',str(exc)))
+            finally:
+                self.das_queue.put(('done',))
+        threading.Thread(target=worker,daemon=True).start()
+
+    def apply_archive(self,pa,folder,results,warnings):
+        self.audit_root = folder
+        self.archive_checks = {k:v for k,v in self.archive_checks.items() if k[1]!=pa}
+        self.archive_checks.update({(c,pa):v for c,v in results.items()})
+        current = {journal.key_for(r) for r,_ in self.das_rows}
+        for cnpj in results:
+            if cnpj+'|'+pa in current:
+                continue
+            profile = self.profiles_ccp[cnpj]
+            report=f'CNPJ: {cnpj}\nCompetência: {pa}\nArquivo mensal: somente documentos'
+            if profile['manual']:
+                report=commerce.restore_revenue(self.base,report,profile)
+            self.add_das_row(report,profile['nome'],rebuilding=True)
+        self.reclassify_das_tests(False)
+        self.refresh_loaded()
+        if warnings:
+            self.das_summary.setText(self.das_summary.text()+f' · {len(warnings)} aviso(s) de acesso')
+
     def audit_das_folder(self):
         folder=QFileDialog.getExistingDirectory(self,'Superpasta das empresas',self.get_config().get('out',''))
         if folder:self.audit_das(folder=folder)
@@ -1532,6 +1674,9 @@ class Window(QMainWindow):
         if folder is None and not isinstance(paths,list):paths,_=QFileDialog.getOpenFileNames(self,'Relatórios SN','','PDF (*.pdf)')
         if folder is None and not paths:return
         period=(self.das_year.value(),int(self.das_month.currentText()))
+        if not self.reload_portfolio():
+            QMessageBox.warning(self,'Cadastro',self.shared_error)
+            return
         settings=self.get_config()
         folders=settings['folders']
         if self.busy or self.update_busy or not self.das_button.isEnabled():return
@@ -1540,7 +1685,7 @@ class Window(QMainWindow):
             return
         from batch import Control
         cfg=self.get_config() if self.das_online.isChecked() else None
-        if cfg and (not Path(cfg['cert']).is_file() or not cfg['password']):
+        if cfg and not self.shared_path and (not Path(cfg['cert']).is_file() or not cfg['password']):
             QMessageBox.warning(self,'Conferência','Configure certificado e senha.');return
         self.audit_root=folder
         if not folder and len({Path(path).parent for path in paths})==1:
@@ -1578,6 +1723,10 @@ class Window(QMainWindow):
             item=self.das_queue.get_nowait()
             if item[0]=='report':
                 self.das_output.appendPlainText(item[1]+'\n'); self.add_das_row(item[1],item[3] if len(item)>3 else item[1].split(':')[0]); self.das_progress.setValue(item[2]); self.record('Conferência DAS: relatório processado')
+            elif item[0]=='archive':
+                self.apply_archive(*item[1:])
+            elif item[0]=='archive_error':
+                self.das_summary.setText(item[1])
             elif item[0]=='range':
                 self.das_progress.setRange(0,max(1,item[1]))
             elif item[0]=='diagnostic':
@@ -1609,6 +1758,28 @@ class Window(QMainWindow):
             key=(data['cnpj'],data['year'],data['month'])
             if key in seen:return 'Relatório duplicado: '+data['cnpj']+' — revisão manual'
             seen.add(key)
+            profile = getattr(self,'profiles_ccp',{}).get(key[0])
+            if profile and profile['manual']:
+                return commerce.restore_revenue(self.base,'\n'.join(lines),profile)
+            if profile and profile['atividade']=='COMÉRCIO' and calc and not calc.get('annex') and not data['revenue']:
+                from das_sat import cross_check
+                lines = ['Anexo: I' if line.startswith('Anexo:') else line for line in lines]
+                return '\n'.join(cross_check(self.base,data,calc,lines))
+            if profile and profile['atividade']=='COMÉRCIO/SERVIÇO':
+                from sat import read_cache
+                from safety import das_evidence
+                sat = read_cache(self.base,key[0],f'{key[1]}-{key[2]:02d}')
+                service = next((r for r in cached if das_evidence(r,key)),None)
+                if not sat['complete'] or service is None:
+                    return '\n'.join(lines+['Apuração bloqueada: consulte NFS-e e SAT-SEF em lote para esta competência.'])
+                sales = Decimal(str(sat['sales']))
+                services = Decimal(str(service['totals']['NORMAL']))
+                if (sales and services) or calc is None or (sales and calc.get('annex')!='I') or (services and calc.get('annex')!='III'):
+                    lines.extend(['Receita NFS-e: '+str(services),'Receita SAT-SC: '+str(sales),
+                                  'Receita combinada: '+str(sales+services),
+                                  'Diferença receita: '+str(sales+services-data['revenue']),
+                                  'Atividade mista: revisar segregação do comércio e serviço'])
+                    return '\n'.join(lines)
             if calc and calc.get('annex')=='I':
                 from das_sat import cross_check
                 result_lines=cross_check(self.base,data,calc,lines)
@@ -1621,6 +1792,10 @@ class Window(QMainWindow):
             result=next((x for x in cached if x.get('env')=='Produção' and
                          (x.get('cnpj'),x.get('year'),x.get('month'))==key),None)
             if not das_evidence(result,key):result=None
+            if profile and profile['atividade']=='COMÉRCIO':
+                return '\n'.join(lines+['Apuração bloqueada: confira a atividade de comércio e o relatório SN.'])
+            if profile and cfg and result is None and (not cfg.get('password') or not Path(cfg.get('cert','')).is_file()):
+                return '\n'.join(lines+['Consulta NFS-e pendente: configure certificado e senha.'])
             if cfg and result is None:
                 try:
                     result=run(dict(cfg,cnpj=data['cnpj'],year=str(data['year']),month=str(data['month']),nsu='0',env='Produção',format='CONSULTA'),lambda _:None,None,self.das_control)
@@ -1753,11 +1928,14 @@ class Window(QMainWindow):
         suggestions=QPushButton('Sugestões de cadastro')
         suggestions.clicked.connect(lambda:self.issues.show_registry())
 
-        layout.addWidget(QLabel('Pasta de destino: código-apelido. Vincule o CNPJ antes de baixar XMLs.'))
+        self.shared_hint=QLabel('Vincule o cadastro_ccp.json do Organizador para consultar por atividade.')
+        self.shared_hint.setWordWrap(True)
+        layout.addWidget(self.shared_hint)
         self.registry_search=QLineEdit(); self.registry_search.setPlaceholderText('Pesquisar código, apelido ou CNPJ'); layout.addWidget(self.registry_search)
         self.registry_table=QTableWidget(0,4)
-        self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ','Receita de comércio'])
+        self.registry_table.setHorizontalHeaderLabels(['Código','Apelido','CNPJ','Atividade e receita'])
         self.registry_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.registry_table.horizontalHeader().setSectionResizeMode(3,QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.registry_table,1)
         new=QPushButton('Nova empresa')
         new.setObjectName('primary')
@@ -1766,6 +1944,12 @@ class Window(QMainWindow):
         batch.clicked.connect(self.bulk_registry)
         xp_ui.page_header(layout,title,new,batch,suggestions)
         controls=QHBoxLayout()
+        link = QPushButton('Vincular cadastro CCP')
+        link.clicked.connect(lambda: commerce_ui.link(self))
+        controls.addWidget(link)
+        edit = QPushButton('Atividade e faturamento')
+        edit.clicked.connect(lambda: commerce_ui.edit(self))
+        controls.addWidget(edit)
         controls.addStretch()
         for name,callback in [('Editar / vincular CNPJ',lambda:self.edit_registry(True)),('Excluir selecionadas',self.delete_registry)]:
             btn=QPushButton(name)
@@ -1775,18 +1959,42 @@ class Window(QMainWindow):
         xp_ui.company_rows(self.registry_table)
         self.registry_count=xp_ui.selection_bar(self.registry_table,layout)
         self.registry_search.textChanged.connect(self.refresh_registry)
+        self.reload_portfolio()
         self.refresh_registry()
+    def reload_portfolio(self):
+        try:
+            commerce_ui.load(self)
+            if self.shared_path:
+                self.shared_hint.setText('Cadastro compartilhado · ' + self.shared_path)
+            return True
+        except Exception as exc:
+            self.shared_error = 'Verifique o cadastro CCP vinculado · ' + str(exc)
+            self.shared_hint.setText(self.shared_error)
+            return False
+
+    def fill_portfolio(self):
+        if self.busy or not self.reload_portfolio():
+            return
+        ids = list(self.profiles_ccp) or [r['cnpj'] for r in registry.load(self.registry_path) if r['cnpj']]
+        self.batch_input.setPlainText('\n'.join(ids))
+
     def refresh_registry(self):
         try: rows=registry.load(self.registry_path)
         except Exception as e:
             QMessageBox.warning(self,'Cadastro',str(e)); return
         from inconsistencies import matches
+        rows = [r for r in rows if r['cnpj'] not in self.profiles_ccp]
+        rows += [dict(code=str(p['codigo']),alias=p['nome'],cnpj=c,activity=commerce.label(p))
+                 for c,p in self.profiles_ccp.items()]
         rows=[r for r in rows if matches(self.registry_search.text(),' '.join(r.values()),r['cnpj'])]
         self.registry_table.clearSelection()
         self.registry_table.setRowCount(len(rows))
         for i,r in enumerate(rows):
             for j,k in enumerate(('code','alias','cnpj')):
                 self.registry_table.setItem(i,j,QTableWidgetItem(r[k]))
+            if r.get('activity'):
+                self.registry_table.setItem(i,3,QTableWidgetItem((commerce.TAG if self.profiles_ccp[r['cnpj']]['manual'] else '') + self.profiles_ccp[r['cnpj']]['atividade']))
+                continue
             self.registry_table.setItem(i,3,QTableWidgetItem('Manual · relatório SN' if r.get('manual_sn') else 'Padrão'))
     def selected_registry_codes(self):
         return {self.registry_table.item(i.row(),0).text() for i in self.registry_table.selectionModel().selectedRows() if self.registry_table.item(i.row(),0)}
@@ -1799,6 +2007,9 @@ class Window(QMainWindow):
         if self.busy:return
         try:
             rows=registry.load(self.registry_path)
+            if editing and self.registry_table.currentRow() >= 0 and self.registry_table.item(self.registry_table.currentRow(),2).text() in self.profiles_ccp:
+                commerce_ui.edit(self)
+                return
             code=self.selected_registry() if editing else None
             if editing and not code:return
             old=next((r for r in rows if r['code']==code),{})
@@ -1842,6 +2053,9 @@ class Window(QMainWindow):
         if self.busy:return
         codes=self.selected_registry_codes()
         if not codes:return
+        if any(self.registry_table.item(i.row(),2).text() in self.profiles_ccp for i in self.registry_table.selectionModel().selectedRows()):
+            QMessageBox.information(self,'Cadastro','Gerencie exclusões compartilhadas no Organizador.')
+            return
         if QMessageBox.question(self,'Excluir',f'Excluir {len(codes)} cadastro(s) selecionado(s)? Os XMLs existentes serão preservados.')!=QMessageBox.StandardButton.Yes:return
         try:
             import pgdas_manual
@@ -1949,9 +2163,14 @@ class Window(QMainWindow):
         self.sat_result=None
         self.sat_context=None
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(24,20,24,20); self.stack.addWidget(page)
+        self.sat_page=page
         heading=QLabel('NF-C SAT SEF — Comércio'); heading.setObjectName('heading'); layout.addWidget(heading)
         from sat_batch import previous_competence
         prev_year,prev_month=previous_competence()
+        self.sat_companies = QComboBox()
+        self.sat_companies.addItem('Selecionar empresa de comércio…', '')
+        self.sat_companies.activated.connect(lambda _: self.sat_cnpj.setText(self.sat_companies.currentData()))
+        layout.addWidget(self.sat_companies)
         form=QHBoxLayout(); self.sat_cnpj=QLineEdit(); self.sat_cnpj.setPlaceholderText('CNPJ'); form.addWidget(self.sat_cnpj)
         self.sat_month=QSpinBox(); self.sat_month.setRange(1,12); self.sat_month.setValue(prev_month); form.addWidget(self.sat_month)
         self.sat_year=QSpinBox(); self.sat_year.setRange(2006,2100); self.sat_year.setValue(prev_year); form.addWidget(self.sat_year); layout.addLayout(form)
@@ -1962,7 +2181,7 @@ class Window(QMainWindow):
         self.sat_batch_cancel=QPushButton('Cancelar lote'); self.sat_batch_cancel.setEnabled(False); self.sat_batch_cancel.clicked.connect(self.cancel_sat_batch)
         xp_ui.page_header(layout,heading,self.sat_go,self.sat_local,self.sat_download,self.sat_batch_go,self.sat_batch_cancel)
         self.sat_progress=xp_ui.Progress(); self.sat_progress.hide(); layout.addWidget(self.sat_progress)
-        self.sat_batch_table=QTableWidget(0,5); self.sat_batch_table.setHorizontalHeaderLabels(['CNPJ','Situação','Notas','Vendas SAT-SC','Cache']); self.sat_batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch); self.sat_batch_table.setShowGrid(False); self.sat_batch_table.setAlternatingRowColors(True); self.sat_batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.sat_batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.sat_batch_table.verticalHeader().hide(); self.sat_batch_table.setMaximumHeight(180); layout.addWidget(self.sat_batch_table)
+        self.sat_batch_table=QTableWidget(0,6); self.sat_batch_table.setHorizontalHeaderLabels(['CNPJ','Empresa','Situação','Notas','Vendas SAT-SC','Cache']); self.sat_batch_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch); self.sat_batch_table.setShowGrid(False); self.sat_batch_table.setAlternatingRowColors(True); self.sat_batch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows); self.sat_batch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers); self.sat_batch_table.verticalHeader().hide(); self.sat_batch_table.setMaximumHeight(180); layout.addWidget(self.sat_batch_table)
         self.sat_batch_indices={}; self.sat_control=None
         tabs=QTabWidget(); self.sat_tables={}; self.sat_totals={}; self.sat_metrics={}
         for name in ('Entradas','Saídas'):
@@ -1976,6 +2195,9 @@ class Window(QMainWindow):
     def start_sat(self,online):
         if self.busy or self.update_busy or not self.das_button.isEnabled():return
         cfg=self.get_config(); cnpj=re.sub(r'[./\s-]','',self.sat_cnpj.text()).upper()
+        if online and self.profiles_ccp.get(cnpj,{}).get('manual'):
+            self.sat_status.setText('FATURAMENTO INFORMADO · use Editar receita na Conferência de DAS.')
+            return
         if not re.fullmatch(r'[A-Z0-9]{12}[0-9]{2}',cnpj) or (online and (not cfg.get('cert') or not cfg.get('password'))):
             QMessageBox.warning(self,'SAT','Informe CNPJ e configure certificado e senha.'); return
         period=f'{self.sat_year.value():04d}-{self.sat_month.value():02d}'
@@ -1995,7 +2217,11 @@ class Window(QMainWindow):
         cfg=self.get_config()
         if not cfg.get('cert') or not cfg.get('password') or not Path(cfg['cert']).is_file():
             QMessageBox.warning(self,'SAT','Configure certificado e senha.'); return
-        try:companies=registered_companies(self.registry_path)
+        try:
+            if not self.reload_portfolio():
+                raise ValueError(self.shared_error)
+            companies = ([c for c,p in self.profiles_ccp.items() if 'SAT' in commerce.route(p)]
+                         if self.shared_path else registered_companies(self.registry_path))
         except Exception as exc:
             QMessageBox.warning(self,'SAT',str(exc) if isinstance(exc,ValueError) else 'Cadastro de empresas indisponível.'); return
         if not companies:
@@ -2024,7 +2250,8 @@ class Window(QMainWindow):
         notes=str(len(result['rows'])) if result else '—'
         sales=money(result['sales']) if result and result.get('complete') else ('—' if not result or result.get('sales') is None else money(result['sales'])+' (parcial)')
         cache='Confirmado' if result and result.get('complete') else ('Parcial' if result else '—')
-        for i,val in enumerate((cnpj,status,notes,sales,cache)):
+        company = self.profiles_ccp.get(cnpj,{}).get('nome','—')
+        for i,val in enumerate((cnpj,company,status,notes,sales,cache)):
             item=QTableWidgetItem(val)
             if i>=2:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
             self.sat_batch_table.setItem(row,i,item)
@@ -2043,7 +2270,7 @@ class Window(QMainWindow):
             QMessageBox.warning(self,'SAT','Configure a pasta de destino.');return
         if QMessageBox.question(self,'Baixar XMLs',f'Exportar entradas e saídas de {cnpj}, competência {period}?')!=QMessageBox.StandardButton.Yes:return
         try:
-            folders=registry.folder_map(registry.load(self.registry_path))
+            folders=self.get_config()["folders"]
             registry.target(destination,cnpj,folders)
         except Exception as e:QMessageBox.warning(self,'Cadastro',str(e));return
         rows=self.sat_result
@@ -2169,11 +2396,15 @@ class Window(QMainWindow):
         except OSError:pass
     def get_config(self):
         cfg={k:(w.currentText() if isinstance(w,QComboBox) else str(w.value()) if isinstance(w,QSpinBox) else w.text()) for k,w in self.fields.items()}; cfg.update(env=self.env.currentText(),format='XML' if self.operation.currentIndex()==1 else 'CONSULTA')
-        cfg['folders']=registry.folder_map(registry.load(self.registry_path))
+        cfg['folders']=commerce.names(self.profiles_ccp)
+        cfg['folders'].update(registry.folder_map(registry.load(self.registry_path)))
         return cfg
     def start(self):
         if self.busy or self.update_busy:return
         cfg=self.get_config()
+        if self.profiles_ccp.get(re.sub(r'\D','',cfg['cnpj']),{}).get('manual'):
+            QMessageBox.information(self,'Faturamento informado','Use Editar receita na Conferência de DAS.')
+            return
         if not valid_cnpj(re.sub(r'\D','',cfg['cnpj'])) or not Path(cfg['cert']).is_file() or not cfg['password']:
             QMessageBox.warning(self,'Consulta','Confira o CNPJ e configure o certificado e a senha.');return
         if cfg['format']=='XML':
@@ -2221,8 +2452,10 @@ class Window(QMainWindow):
         self.refresh_queries()
 
     def start_batch(self,retry):
-        if self.busy or self.update_busy:return
+        if self.busy or self.update_busy or not self.das_button.isEnabled():return
         try:
+            if not self.reload_portfolio():
+                raise ValueError(self.shared_error)
             cfg=self.get_config()
             data=invoices.read(self.base)
             if retry:
@@ -2234,6 +2467,23 @@ class Window(QMainWindow):
                     raise ValueError('Retome as consultas pendentes ou descarte a fila antes de iniciar outra.')
                 companies=parse_companies(self.batch_input.toPlainText())
                 cfg.update(month=self.batch_month.currentText(),year=str(self.batch_year.value()),format='XML' if self.batch_operation.currentIndex()==1 else 'CONSULTA')
+            routes = {c: commerce.route(self.profiles_ccp.get(c)) for c in companies}
+            if self.shared_path and any(c not in self.profiles_ccp for c in companies):
+                raise ValueError('Há CNPJ sem atividade no cadastro CCP. Confira a lista.')
+            if retry and any(data.get('routes',{}).get(c,'NFS-e') != routes[c] for c in companies):
+                raise ValueError('Atividade alterada. Confira e recrie a fila.')
+            if cfg['env'] != 'Produção' and any('SAT' in mode for mode in routes.values()):
+                raise ValueError('Selecione Produção para consultar o SAT-SEF.')
+            skipped = [c for c in companies if routes[c]=='Manual']
+            companies = [c for c in companies if c not in skipped]
+            if skipped and not companies:
+                self.batch_table.setRowCount(0)
+                self.batch_results.clear()
+                self.batch_indices.clear()
+                for c in skipped:
+                    self.batch_update(c,'Faturamento informado',None,0)
+                self.batch_status.setText('Faturamento informado · lance a receita na Conferência de DAS.')
+                return
             if not companies or not Path(cfg['cert']).is_file() or not cfg['password']:raise ValueError('Confira CNPJs e certificado.')
             if cfg['format']=='XML':
                 if cfg['env']!='Produção':raise ValueError('Exportação de testes desabilitada.')
@@ -2246,6 +2496,7 @@ class Window(QMainWindow):
                                         QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
             else:
                 data=invoices.plan(cfg,companies,self.active_profile)
+                data["routes"] = routes
                 invoices.save(self.base,data)
                 self.batch_indices.clear()
                 self.batch_results.clear()
@@ -2263,12 +2514,13 @@ class Window(QMainWindow):
         cfg['nsu']='0'; self.failed=[]; self.control=Control(); self.busy=True
         self.go.setEnabled(False); self.batch_go.setEnabled(False); self.retry.setEnabled(False); self.pause.setEnabled(True); self.stop.setEnabled(True); self.pause.setText('Pausar')
         self.batch_progress.setRange(0,len(companies)); self.batch_progress.setValue(0); self.batch_status.setText('Processando… '+self.batch_run_label)
+        for c in skipped:self.batch_update(c,'Faturamento informado',None,0)
         for c in companies:self.batch_update(c,'Aguardando',None,0)
         def worker():
             def query(config,*args):
                 cnpj=config['cnpj']
                 try:
-                    result=run(config,*args)
+                    result=commerce.query(self.base,config,self.profiles_ccp.get(cnpj),run,args)
                 except Cancelled:
                     try:invoices.record_outcome(self.base,data,cnpj,'Cancelada / pendente')
                     except Exception:
@@ -2304,13 +2556,19 @@ class Window(QMainWindow):
             row=self.batch_table.rowCount()
             self.batch_table.insertRow(row)
             self.batch_indices[cnpj]=row
-        if result:self.batch_results[cnpj]=result
+        evidence = result.get('service',result) if result else None
+        if evidence:self.batch_results[cnpj]=evidence
         else:self.batch_results.pop(cnpj,None)
+        profile = self.profiles_ccp.get(cnpj)
+        if result and 'sat' in result:
+            self.sat_batch_update(cnpj, 'SAT confirmado' if result['sat']['complete'] else 'SAT parcial', result['sat'],done)
         conclusive=bool(result and result.get('complete') is True)
         vals=[cnpj,(result['company'] or 'Razão social indisponível') if result else 'Aguardando identificação',status,
               str(len(result['rows'])) if conclusive else '—',
               str(result['imported']) if conclusive else '—',
               money(result['totals']['NORMAL']) if conclusive else '—']
+        if profile:
+            vals[1] = commerce.label(profile)
         for i,val in enumerate(vals):
             item=QTableWidgetItem(val)
             if i>=3:item.setTextAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
@@ -2320,6 +2578,8 @@ class Window(QMainWindow):
             item=self.batch_table.item(row,i); item.setToolTip(item.text())
         self.refresh_batch_total()
     def _batch_row_values(self,cnpj,company,status,notes,imported,normal):
+        if cnpj in self.profiles_ccp:
+            company = commerce.label(self.profiles_ccp[cnpj])
         return [cnpj, company or 'Razão social indisponível', status,
                 '—' if notes is None else str(notes),
                 '—' if imported is None else str(imported),
@@ -2377,7 +2637,7 @@ class Window(QMainWindow):
         finally:
             if db is not None:db.close()
         if not getattr(self,'batch_run_label',None):
-            op='Consultar e baixar XML' if data['format']=='XML' else 'Somente consultar NFS-e'
+            op=self.batch_operation.itemText(int(data['format']=='XML'))
             self.batch_run_label=f"{data['month']}/{data['year']} — {op}"
         done=set(data['done'])
         for cnpj in data['companies']:
@@ -2394,7 +2654,7 @@ class Window(QMainWindow):
                     notes=imported=normal=None
                 self._fill_batch_row(cnpj,self._batch_row_values(cnpj,rec.get('company') or '',status,notes,imported,normal))
                 continue
-            snap=stats.get(cnpj+'|'+period)
+            snap=stats.get(cnpj+'|'+period) if data.get('routes',{}).get(cnpj,'NFS-e')=='NFS-e' else None
             if cnpj in done and snap is not None:
                 issued=int(snap['issued'] or 0)
                 status='Sem notas localizadas' if issued==0 else 'Consulta concluída'
@@ -2424,7 +2684,15 @@ class Window(QMainWindow):
         if self.control:self.control.cancel(); self.batch_status.setText('Cancelando após a requisição atual…')
     def show_batch_result(self,row,col):
         if self.busy:return
-        r=self.batch_results.get(self.batch_table.item(row,0).text())
+        cnpj=self.batch_table.item(row,0).text()
+        if commerce.route(self.profiles_ccp.get(cnpj))=='SAT':
+            self.sat_cnpj.setText(cnpj)
+            self.sat_month.setValue(int(self.batch_month.currentText()))
+            self.sat_year.setValue(self.batch_year.value())
+            self.navigate(self.stack.indexOf(self.sat_page))
+            self.start_sat(False)
+            return
+        r=self.batch_results.get(cnpj)
         if r:self.operation.setCurrentIndex(int(r.get('download',False))); self.result=r; self.fields['cnpj'].setText(r['cnpj']); self.fields['month'].setCurrentText(f"{r['month']:02d}"); self.fields['year'].setValue(r['year']); self.render(); self.navigate(0)
     def poll(self):
         while not self.q.empty():

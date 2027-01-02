@@ -41,3 +41,10 @@ Prioridades classificadas conforme criticidade.
 
 - Authenticode, SBOM, rollback robusto.
 - Expansão de automações fiscais com mínima intervenção humana.
+
+## Abertura de 2027 · proposta para retomada
+
+- [ ] Validar em piloto os 13 meses de dezembro/2025 a dezembro/2026 com exportação mensal do Domínio, declaração completa de dezembro e folha para Fator R. Complementar lacunas e retificações.
+- [ ] Importar em lote e reconciliar por matriz, competência e documento, diferenciando ausência de receita zero.
+- [ ] Conferir RBA de dezembro, RBT12 e FS12 de janeiro e fevereiro. Tratar início de atividade separadamente.
+- [ ] Atualizar a janela mensalmente, reabrir competências afetadas por correções e homologar o cálculo monetário de 2027.

@@ -1,3 +1,9 @@
+# v0.99-beta.19 · Bridge 0.15.4
+
+- Cadastro CCP compartilhado com o Organizador. Atividade e faturamento informado por empresa.
+- Lote de NFS-e Nacional e SAT-SEF com opção de exportar XMLs. Empresas mistas consultam ambas as fontes.
+- Conferência de DAS com importação em lote, situação dos arquivos mensais, filtro de concluídas e Pendente* para SINTEGRA.
+
 # v0.99-beta.18 · Bridge 0.15.4
 
 - Compara o DAS principal pelas duas bases, com alíquotas, partilha por segregação, retenção e impacto em reais. Recalcula RBA e RBAA pela receita mensal.
