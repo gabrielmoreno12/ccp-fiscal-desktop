@@ -99,5 +99,7 @@ class CommerceTests(unittest.TestCase):
             finally:
                 w.close()
                 backup_ui.release(w)
+                from PySide6.QtCore import QEvent
                 w.deleteLater()
+                qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 qt.processEvents()

@@ -383,7 +383,6 @@ class Window(QMainWindow):
         xp_ui.company_rows(self.batch_table)
         self.batch_panel=xp_ui.BatchPanel(self,batch,batch_form,buttons,saved_bar)
         self.batch_panel.arrange(self,xp_style.is_xp(self.theme.currentText()),int(self.size.currentText()),self.density.currentIndex()==0)
-        self.restore_batch_grid()
         self.log.textChanged.connect(self.refresh_batch_console)
         if self.logfile.exists():self.log.setPlainText(self.logfile.read_text(encoding='utf-8',errors='replace')[-100000:])
         if self.rempw.isChecked() and Path(self.saved_cert).is_file():
@@ -399,7 +398,10 @@ class Window(QMainWindow):
         self.shared_path = ''
         self.shared_error = ''
         self.archive_checks = {}
-        self.build_sat(); self.build_registry(); self.build_das(); self.build_pgdas(); self.setup_terminal(); slate.build(self); self.update_status(); self.apply(); self.navigate(8); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo '+APP_TAG+' | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self)
+        self.build_sat()
+        self.build_registry()
+        self.restore_batch_grid()
+        self.build_das(); self.build_pgdas(); self.setup_terminal(); slate.build(self); self.update_status(); self.apply(); self.navigate(8); self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100); self.record('Aplicativo '+APP_TAG+' | '+platform.system()); self._zoom_wheel_remainder=0; QApplication.instance().installEventFilter(self)
         self.startup_update_timer=QTimer(self)
         self.startup_update_timer.setSingleShot(True)
         self.startup_update_timer.timeout.connect(lambda:self.check_updates(silent=True))
