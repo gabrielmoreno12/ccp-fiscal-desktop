@@ -224,18 +224,81 @@ def compare(period, evidence, companies=(), previous=()):
                 pgdas, reason_p = choose(official, 'pgdas')
         else:
             pgdas, reason_p = choose(official, 'pgdas')
-        diff = pgdas['RBA'] - dom['RBA'] if dom and pgdas else None
-        status = 'Pendente' if diff is None else 'Divergente' if diff else 'Sem diferença'
-        change = ''
+        row = dict(cnpj=cnpj, name=aliases.get(cnpj) or (dom or pgdas or {}).get('name', cnpj),
+                   reason=' · '.join(x for x in (reason_d, reason_p) if x),
+                   dominio=dom, pgdas=pgdas, sources=records)
         prior = old.get(cnpj)
-        if status == 'Divergente':
-            change = 'Nova' if not prior or prior['status'] != status else 'Alterada' if prior.get('diff') != diff else ''
-        elif prior and prior['status'] == 'Divergente' and status == 'Sem diferença':
-            change = 'Resolvida'
-        rows.append(dict(cnpj=cnpj, name=aliases.get(cnpj) or (dom or pgdas or {}).get('name', cnpj),
-                         status=status, reason=' · '.join(x for x in (reason_d, reason_p) if x),
-                         dominio=dom, pgdas=pgdas, diff=diff, change=change, sources=records))
+        if prior and prior.get('manual') and prior['manual'].get('period') == period:
+            # A new source supersedes a local correction, even at the same amount.
+            if can_edit(row) and source_key(row) == source_key(prior):
+                row['manual'] = prior['manual']
+        classify(row, prior)
+        rows.append(row)
     return rows + rejected
+
+
+def can_edit(row):
+    return ('dominio' in row and bool(re.fullmatch(r'\d{14}', row.get('cnpj', '')))
+            and (bool(row['dominio']) or not any(s['source'] == 'dominio' for s in row['sources'])))
+
+
+def source_key(row):
+    doc = row.get('dominio') or {}
+    return doc.get('sha256'), doc.get('RBA')
+
+
+def effective(row):
+    return row['manual']['value'] if row.get('manual') else (row.get('dominio') or {}).get('RBA')
+
+
+def classify(row, prior):
+    value, pgdas = effective(row), row['pgdas']
+    diff = pgdas['RBA'] - value if pgdas and value is not None else None
+    status = 'Pendente' if diff is None else 'Divergente' if diff else 'Sem diferença'
+    change = ''
+    if status == 'Divergente':
+        change = 'Nova' if not prior or prior['status'] != status else 'Alterada' if prior.get('diff') != diff else ''
+    elif prior and prior['status'] == 'Divergente' and status == 'Sem diferença':
+        change = 'Resolvida'
+    row.update(diff=diff, status=status, change=change)
+
+
+def manual_text(row):
+    m = row.get('manual')
+    if not m:
+        return ''
+    return ('RBA manual · ' + money(m['value']) + ' · Domínio original ' +
+            money((row.get('dominio') or {}).get('RBA')) + ' · ' + m['stamp'] +
+            (' · ' + m['note'] if m['note'] else ''))
+
+
+class InvalidAmount(ValueError):
+    pass
+
+
+def adjust(period, run_id, cnpj, text, note=''):
+    """Append a new snapshot, preserving all raw evidence. None restores the source."""
+    import rba_audit
+    runs = history(period)
+    if not runs or runs[0]['id'] != run_id:
+        raise ValueError('Selecione a conferência mais recente desta competência.')
+    rows = runs[0]['rows']
+    row = next((r for r in rows if r['cnpj'] == cnpj and can_edit(r)), None)
+    if not row:
+        raise ValueError('Confira a identificação e os PDFs conflitantes antes de ajustar.')
+    prior = row.copy()
+    if text is None:
+        if not row.pop('manual', None):
+            raise ValueError('Não há ajuste para remover.')
+    else:
+        value = text.strip()
+        if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]{1,2})?', value) or len(value) > 22:
+            raise InvalidAmount('Informe um valor em reais, como 12.345,67, sem sinal.')
+        row['manual'] = dict(value=cents(value), period=period, stamp=datetime.now().isoformat(timespec='seconds'),
+                             note=' '.join(note.split())[:200])
+    classify(row, prior)
+    row['audit'] = rba_audit.audit(period, row, rba_audit.latest(period).get(cnpj, {}))
+    return save(period, rows, expected=run_id)
 
 
 def connect():
@@ -250,9 +313,14 @@ def history(period):
             'SELECT id,stamp,payload FROM runs WHERE period=? ORDER BY stamp DESC,id DESC', (period,))]
 
 
-def save(period, rows):
+def save(period, rows, expected=None):
     stamp = datetime.now().isoformat(timespec='microseconds')
     with closing(connect()) as db, db:
+        if expected is not None:
+            db.execute('BEGIN IMMEDIATE')
+            head = db.execute('SELECT id FROM runs WHERE period=? ORDER BY stamp DESC,id DESC LIMIT 1', (period,)).fetchone()
+            if head != (expected,):
+                raise ValueError('Conferência alterada. Reabra a competência.')
         db.execute('INSERT INTO runs VALUES(?,?,?,?)', (uuid.uuid4().hex, period, stamp,
                    json.dumps(dict(rows=rows), ensure_ascii=False)))
     return stamp
@@ -262,26 +330,28 @@ def export(period, rows, stamp):
     lines = ['CONFERÊNCIA MENSAL DE RBA · ' + period, 'Processamento: ' + stamp,
              'Referência: PGDAS-D. Diferença = PGDAS-D menos Domínio. Valores em reais.',
              'CNPJ               RBA DOMÍNIO         RBA PGDAS-D            DIFERENÇA  EMPRESA']
+    if any(r.get('manual') for r in rows):
+        lines.insert(3, 'A coluna Domínio e seus totais incluem ajustes manuais identificados abaixo.')
     for state in ('Divergente', 'Sem diferença', 'Pendente'):
         group = [r for r in rows if r['status'] == state]
         lines += ['', state.upper() + ' · ' + str(len(group))]
         for row in group:
             d, p = row.get('dominio') or {}, row.get('pgdas') or {}
-            lines.append(f"{row['cnpj']:<14} {money(d.get('RBA')):>20} {money(p.get('RBA')):>20} {money(row['diff'], True):>20}  {row['name']}")
-            lines += ['  ' + x for x in [row.get('reason'), row.get('change'),
+            lines.append(f"{row['cnpj']:<14} {money(effective(row)):>20} {money(p.get('RBA')):>20} {money(row['diff'], True):>20}  {row['name']}")
+            lines += ['  ' + x for x in [manual_text(row), row.get('reason'), row.get('change'),
                       'Declaração: ' + str(p.get('number') or 'não informada') + ' · Transmissão: ' + str(p.get('transmission') or 'não informada')] if x]
-            lines.extend(row.get('audit', {}).get('lines', []))
+            lines.extend(line for line in row.get('audit', {}).get('lines', []) if line != manual_text(row))
             for r in row['sources']:
                 info = ' · '.join(str(r[k]) for k in ('period','number','transmission') if r.get(k))
                 lines.append('  Fonte ' + r['source'] + ': ' + r['path'] + ' · ' + info + ' · SHA256 ' + r.get('sha256', '—'))
             for month in sorted(set(d.get('months', {})) | set(p.get('months', {})), key=lambda x: (x[3:], x[:2])):
                 lines.append(f"  Receita {month} · Domínio {money(d.get('months', {}).get(month)):>16} · PGDAS-D {money(p.get('months', {}).get(month)):>16}")
-        complete = [r for r in group if r.get('dominio') and r.get('pgdas')]
-        lines.append('Totais comparáveis · Domínio ' + money(sum(r['dominio']['RBA'] for r in complete)) +
+        complete = [r for r in group if r.get('diff') is not None]
+        lines.append('Totais comparáveis · Domínio ' + money(sum(effective(r) for r in complete)) +
                      ' · PGDAS-D ' + money(sum(r['pgdas']['RBA'] for r in complete)) +
                      ' · Diferença ' + money(sum(r['diff'] for r in complete), True))
-    matched = [r for r in rows if r.get('dominio') and r.get('pgdas')]
-    lines.append('\nTOTAL COMPARÁVEL · Domínio ' + money(sum(r['dominio']['RBA'] for r in matched)) +
+    matched = [r for r in rows if r.get('diff') is not None]
+    lines.append('\nTOTAL COMPARÁVEL · Domínio ' + money(sum(effective(r) for r in matched)) +
                  ' · PGDAS-D ' + money(sum(r['pgdas']['RBA'] for r in matched)) +
                  ' · Diferença ' + money(sum(r['diff'] for r in matched), True))
     lines.append('Total de registros: ' + str(len(rows)))
