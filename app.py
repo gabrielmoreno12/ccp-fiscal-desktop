@@ -741,6 +741,24 @@ class Window(QMainWindow):
                 from pgdas_manual import service_conflict
                 if service_conflict([self.result,*self.batch_results.values()],c['cnpj'],c['period']):
                     raise ValueError('Há movimento ou pendência em NFS-e. Refaça a conferência.')
+        def confirm_history(keys):
+            from rba_audit import warnings
+            try:
+                alerts = warnings(keys)
+            except Exception as exc:
+                alerts = ['Histórico indisponível · ' + str(exc)]
+            if not alerts:
+                return True
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle('PGDAS-D · Conferência pré-transmissão')
+            dialog.setIcon(QMessageBox.Icon.Warning)
+            dialog.setText(f'{len(alerts)} competência(s) com alerta. Confira o histórico antes de transmitir.')
+            dialog.setInformativeText(alerts[0][:240] + '\n\nConsulte os detalhes. Deseja continuar mesmo assim?')
+            dialog.setDetailedText('\n'.join(alerts))
+            dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            dialog.setDefaultButton(QMessageBox.StandardButton.No)
+            return dialog.exec() == QMessageBox.StandardButton.Yes
+
         def send_job():
             c=selected()
             if not c:return
@@ -765,6 +783,7 @@ class Window(QMainWindow):
                             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
                         if not repeat:return
                 verify_manual_notes(c)
+                if not confirm_history([(c['cnpj'], c['period'])]):return
                 sent=jobs.dispatch(c['report'],desktop_required=True,test_mode=testing,confirm_repeat=repeat,company_name=self.get_config()['folders'].get(c['cnpj'],''))
                 if completed.pop((c['cnpj'], c['period']), None):
                     for column in range(table.columnCount()):
@@ -831,6 +850,7 @@ class Window(QMainWindow):
                 summary.setText('Nenhuma empresa liberada para um novo envio.');return
             if not bridge_root.text():
                 summary.setText('Selecione a superpasta antes de iniciar o lote.');return
+            if not confirm_history([key for key,_ in keys]):return
             if QMessageBox.question(self,'Transmitir lote',f'Transmitir {len(keys)} empresa(s) em sequência no e-CAC? As transmissões são reais.',
                 QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
             try:lot_store.create(keys,bridge_root.text())
@@ -851,6 +871,7 @@ class Window(QMainWindow):
                 selected_keys={key for key,_ in keys}
                 for c in rows:
                     if (c['cnpj'],c['period']) in selected_keys:jobs.eligible(c['report'])
+                if not confirm_history([key for key,_ in keys]):return
                 if QMessageBox.question(self,'Retomar lote',
                     f'Transmitir {len(keys)} empresa(s) ainda não iniciadas em {keys[0][0][1]}? É um envio real. Tentativas anteriores ficam fora da fila.',
                     QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
 
 import rba
 import registry
+import rba_audit
 
 
 class Panel(QWidget):
@@ -22,7 +23,7 @@ class Panel(QWidget):
         self.queue = SimpleQueue()
         self.busy = False
         layout = QVBoxLayout(self)
-        title = QLabel('Conferência mensal de RBA')
+        title = QLabel('Conferência de RBA · Histórico, RBT12 e Fator R')
         title.setObjectName('heading')
         layout.addWidget(title)
         layout.addWidget(QLabel('Referência PGDAS-D · Diferença = PGDAS-D − Domínio · Valores em reais'))
@@ -51,6 +52,10 @@ class Panel(QWidget):
         self.filter.addItems(['Todas', 'Divergente', 'Sem diferença', 'Pendente'])
         self.filter.currentTextChanged.connect(self.render)
         actions.addWidget(self.filter)
+        self.audit_filter = QComboBox()
+        self.audit_filter.addItems(['Toda auditoria', 'Divergente', 'Incompleta', 'Conferida', 'Reprocessar'])
+        self.audit_filter.currentTextChanged.connect(self.render)
+        actions.addWidget(self.audit_filter)
         export = QPushButton('Exportar TXT')
         export.clicked.connect(self.export)
         actions.addWidget(export)
@@ -69,17 +74,19 @@ class Panel(QWidget):
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-        self.table = QTableWidget(0, 8)
+        self.table = QTableWidget(0, 12)
         import slate_ui
         self.table.setItemDelegate(slate_ui.TintedRows(self.table))
-        self.table.setHorizontalHeaderLabels(['Empresa','CNPJ matriz','RBA Domínio','RBA PGDAS-D','Diferença','Situação','Alteração','Motivo'])
+        self.table.setHorizontalHeaderLabels(['Empresa','CNPJ matriz','RBA Domínio','RBA PGDAS-D','Diferença','Situação RBA','Alteração','Auditoria','1ª diferença','RBT12 PGDAS-D calculada','Fator R PGDAS-D','Motivo'])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.currentCellChanged.connect(self.detail)
         layout.addWidget(self.table, 1)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
-        self.details.setMaximumHeight(200)
+        self.details.setMaximumHeight(285)
+        from PySide6.QtGui import QFontDatabase
+        self.details.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         layout.addWidget(self.details)
         self.period.textChanged.connect(self.refresh_history)
         self.timer = QTimer(self)
@@ -153,6 +160,10 @@ class Panel(QWidget):
                 roster = [r for r in roster if r['cnpj'] in selected]
             self.rows = rba.compare(period, self.evidence, roster,
                                     runs[0]['rows'] if runs else [])
+            previous = rba_audit.latest(period)
+            for row in self.rows:
+                if 'dominio' in row:
+                    row['audit'] = rba_audit.audit(period, row, previous.get(row['cnpj'], {}))
             self.stamp = rba.save(period, self.rows)
             self.refresh_history()
         except Exception as exc:
@@ -163,23 +174,32 @@ class Panel(QWidget):
         for row in self.rows:
             if self.filter.currentText() not in ('Todas', row['status']):
                 continue
+            audit = row.get('audit', {})
+            state = audit.get('state', 'Reprocessar')
+            if self.audit_filter.currentText() not in ('Toda auditoria', state):
+                continue
             i = self.table.rowCount()
             self.table.insertRow(i)
             d, p = row.get('dominio') or {}, row.get('pgdas') or {}
             values = [row['name'],row['cnpj'],rba.money(d.get('RBA')),rba.money(p.get('RBA')),
-                      rba.money(row['diff'], True),row['status'],row.get('change',''),row['reason']]
+                      rba.money(row['diff'], True),row['status'],row.get('change',''),state,
+                      audit.get('first',''),rba.money(audit.get('totals',{}).get('pgdas')),
+                      audit.get('factor',''),row['reason']]
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole + 1, row)
                 import slate_ui
                 import xp_style
                 kind = {'Divergente':'diff','Sem diferença':'completed','Pendente':'retained'}[row['status']]
+                if 7 <= col <= 10:
+                    kind = {'Divergente':'diff','Conferida':'completed'}.get(state,'retained')
                 item.setData(Qt.ItemDataRole.UserRole, kind)
                 slate_ui.tint(item, xp_style.is_dark(self.host.theme.currentText()))
                 item.setToolTip(value)
                 self.table.setItem(i, col, item)
         self.table.resizeColumnsToContents()
         counts = [f"{state}: {sum(r['status']==state for r in self.rows)}" for state in ('Divergente','Sem diferença','Pendente')]
+        counts.append('Alertas de auditoria: ' + str(sum(bool(r.get('audit',{}).get('issues')) for r in self.rows)))
         self.summary.setText(' · '.join(counts))
         self.details.clear()
 
@@ -187,7 +207,8 @@ class Panel(QWidget):
         item = self.table.item(row, 0)
         if item:
             record = item.data(Qt.ItemDataRole.UserRole + 1)
-            self.details.setPlainText(rba.export(self.period.text(), [record], self.stamp))
+            self.details.setPlainText('\n'.join(record.get('audit', {}).get('lines', [])) + '\n' +
+                                      rba.export(self.period.text(), [dict(record, audit={})], self.stamp))
 
     def export(self):
         if not self.stamp:
@@ -280,7 +301,7 @@ def company_menu(host, grid, pos, toggle):
         period = host.das_month.currentText()+'/'+str(host.das_year.value())
         try:
             runs = rba.history(period)
-            rows = runs[0]['rows'] if runs else []
+            rows = [r for run in runs for r in run['rows'] if r['cnpj']==cnpj and 'dominio' in r][:1]
             row = next((r for r in rows if r['cnpj']==cnpj and r.get('pgdas')), None)
             lines = ['Indicadores e-CAC · '+cnpj+' · '+period]
             if row:
@@ -288,7 +309,8 @@ def company_menu(host, grid, pos, toggle):
                 lines += [code+' · R$ '+rba.money(data.get(code)) for code in ('RBA','RBAA','RBT12')]
                 lines += ['Declaração · '+str(data.get('number') or 'Não informado'),
                           'Transmissão · '+str(data.get('transmission') or 'Não informada'),
-                          'Fonte · '+data['path'], 'Conferência · '+runs[0]['stamp']]
+                          'Fonte · '+data['path'], 'Conferência · '+next(run['stamp'] for run in runs if row in run['rows'])]
+                lines.extend(row.get('audit', {}).get('lines', []))
             else:
                 lines += ['Importe a declaração transmitida e processe a Conferência RBA para esta competência.']
             host.das_detail.setPlainText('\n'.join(lines))

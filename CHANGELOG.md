@@ -1,5 +1,7 @@
 # Em desenvolvimento · Bridge 0.15.4
 
+- Auditoria mensal de receitas, RBT12 e Fator R na Conferência RBA. Alertas antes de transmitir individualmente, iniciar ou retomar um lote.
+
 - Conferência mensal do RBA por CNPJ matriz, com importação de PDFs, histórico de retificações e TXT.
 - Consulta de declarações pela Bridge com retomada após intervenção. Menu do DAS com cópia do CNPJ e indicadores da declaração processada.
 - A troca de perfil permite três novas tentativas com intervalo de três segundos quando o e-CAC informa suspeita de acesso automatizado.
